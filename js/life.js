@@ -1,0 +1,287 @@
+// LIFE — the shared state of people's bodies and belongings, what happened to them, who saw it, and who answers.
+// Design: §2 Mesh Rule (one shared state), §12/§41 Healthcare & Patient Simulation, §15 Crime (no automatic police,
+// identity is a description until it isn't), §22 bodies are physical, §23 grudge memory, §29 break-ins, §34 temperament
+// (Heat · Nerve · Pride · Conscience), §37 Awareness (perception, not omniscience).
+//
+// Authority: this module owns, for every citizen, `health` (state machine + bleed clock), `inv` (personal possessions),
+// `down` (where their body lies while it can't move), `duty` (officers' current job), and the incident memories it adds to
+// `mem`. It owns S.life: incidents, responder units, home inventories, and scheduled reactions. game.js renders what this
+// module says (walkers, vehicles, crews) and reports physical facts back (positions, LOS, who is standing where).
+// Nothing here polls 1,400 files: it touches only the people in S.life.active and the units with work to do.
+import { S, hooks as SH, dayIndex, sunInfo } from './sim.js';
+import { citizens } from './people.js';
+import * as M from './map.js';
+import * as N from './nemesis.js';
+import { rng, hash2 } from './tex.js';
+
+// The renderer plugs in here. Defaults make the module run headless (node tests, far-away simulation).
+export const host = {
+  observers: (x, z, r) => [],          // [{ cit, x, z, rot (facing, radians), busy: 'phone'|'talk'|null, indoor:boolean }]
+  los: (ax, az, bx, bz) => true,       // line of sight at eye height
+  near: (x, z) => false,               // is this point inside the rendered bubble (bodies and units drawn)?
+  notify: (msg, kind) => {}, feed: (o) => {}, say: (c, line) => {},
+  react: (c, action, ev) => {},        // a perceiver chose a reaction: the walker should flee/approach/phone…
+  unit: (u, phase) => {},              // a unit changed phase: the renderer moves crews/vehicles to match
+  body: (c, what) => {},               // a body was loaded into an ambulance / recovered / woke up: update the scene
+  playerPos: () => ({ x: 0, z: 0 }),
+};
+
+// ---------- state ----------
+export function L() { if (!S.life) S.life = { inc: [], nextInc: 1, nextItem: 1, units: null, props: {}, pend: [], active: [], log: [], lastT: S.t }; return S.life; }
+const cit = id => citizens[id];
+const gmin = () => S.t; // game minutes since the start (10:1 clock: 6 real seconds per game minute)
+export const ALIVE_STATES = ['ok', 'hurt', 'severe', 'down', 'out', 'critical', 'care', 'transport', 'hospital', 'recovering'];
+const CANT_MOVE = new Set(['down', 'out', 'critical', 'care']);         // on the ground: body stays where it fell
+const OFF_STREET = new Set(['transport', 'hospital']);                    // with responders or in a ward
+export const health = c => c.health || (c.alive === false ? { state: 'dead' } : { state: 'ok' });
+export const isDown = c => CANT_MOVE.has(health(c).state) || (health(c).state === 'dead' && !health(c).recovered);
+export const conscious = c => !['out', 'critical', 'dead'].includes(health(c).state);
+export const canAct = c => ['ok', 'hurt', 'recovering'].includes(health(c).state);
+function touch(c) { c.touched = true; const A = L().active; if (!A.includes(c.id)) A.push(c.id); }
+function note(c, what, o = {}) { c.mem = c.mem || []; c.mem.push({ day: dayIndex(), t: gmin(), what, ...o }); if (c.mem.length > 16) c.mem.splice(0, c.mem.length - 16); touch(c); }
+export function remembers(c, pred) { return (c.mem || []).filter(pred); }
+function log(s) { const A = L().log; A.push(`[${Math.round(gmin())}] ${s}`); if (A.length > 120) A.shift(); }
+
+// ---------- temperament (§34): the four dials, read off the file ----------
+export function dials(c) { const D = N.dials(c); return { heat: D.heat, nerve: D.nerve, pride: D.pride, conscience: D.conscience }; }
+
+// ---------- possessions: generated once from the seed and the life, then they are facts ----------
+const ITEM_W = { cash: 0, wallet: .2, phone: .2, keys: .1, jewelry: .1, watch: .1, documents: .3, laptop: 2, tablet: 1, console: 3, tv: 6, collectible: 1, clothes: 1.5, gun: 1.2, bag: 1 };
+export const weightOf = it => ITEM_W[it.kind] ?? 1;
+function mk(kind, name, value, owner, extra = {}) { const Lf = L(); return { id: Lf.nextItem++, kind, name, value: Math.round(value), owner, ...extra }; }
+export function inventoryOf(c) { if (c.inv) return c.inv; const r = rng(hash2(c.id, 2024)), w = c.wealth ?? .4, inv = [];
+  const cash = c.role === 'unhoused' ? r() * 12 : c.role === 'student' ? 5 + r() * 40 : 15 + r() * 90 * (.5 + w * 2.2);
+  inv.push(mk('wallet', 'Wallet', 5, c.id, { cash: Math.round(cash), id_card: true }));
+  if (c.role !== 'unhoused' || r() < .5) inv.push(mk('phone', r() < .3 + w * .5 ? 'Smartphone (new)' : 'Smartphone', r() < .3 + w * .5 ? 520 : 140, c.id));
+  if (c.role !== 'unhoused') inv.push(mk('keys', 'House keys', 0, c.id, { lot: c.home }));
+  if (r() < .1 + w * .45) inv.push(mk('jewelry', r() < .5 ? 'Gold chain' : 'Ring', 90 + r() * 900 * w, c.id));
+  if (r() < .15 + w * .4) inv.push(mk('watch', w > .65 && r() < .4 ? 'Luxury watch' : 'Watch', w > .65 ? 400 + r() * 2600 : 40 + r() * 160, c.id));
+  if (c.job === 'officer') inv.push(mk('gun', 'Service pistol (Glock 19)', 0, c.id, { gun: 'g19', police: true }));
+  c.inv = inv; touch(c); return inv; }
+export const cashOf = c => (inventoryOf(c).find(i => i.kind === 'wallet') || {}).cash || 0;
+
+// Homes keep what's in them: rooms → containers → items, owned by the people who live there. Generated on first look.
+export function homeProps(lot) { const Lf = L(); if (Lf.props[lot.id]) return Lf.props[lot.id];
+  const r = rng(hash2(lot.id, 77)), w = M.ZONES[lot.zone]?.wealth ?? .4; const residents = citizens.filter(c => c.home === lot.id).map(c => c.id); const owner = residents[0] ?? 'landlord';
+  const C = (name, items) => ({ name, items, searched: false });
+  const dresser = [mk('cash', 'Cash in an envelope', 20 + r() * 300 * w, owner)]; if (r() < .35 + w * .5) dresser.push(mk('jewelry', w > .6 ? 'Diamond earrings' : 'Silver bracelet', 60 + r() * 1500 * w, owner)); if (r() < .3 + w * .4) dresser.push(mk('watch', 'Watch', 50 + r() * 700 * w, owner));
+  const desk = []; if (r() < .55 + w * .4) desk.push(mk('laptop', 'Laptop', 250 + r() * 900 * w, owner)); if (r() < .4) desk.push(mk('tablet', 'Tablet', 120 + r() * 380, owner)); desk.push(mk('documents', 'Mail and papers (names, account numbers)', 0, owner, { doc: true }));
+  const living = [mk('tv', 'Flat-screen TV', 180 + r() * 900 * w, owner)]; if (r() < .45) living.push(mk('console', 'Game console', 200 + r() * 250, owner));
+  const closet = []; if (r() < .4 + w * .4) closet.push(mk('clothes', w > .6 ? 'Designer coat' : 'Leather jacket', 80 + r() * 900 * w, owner)); if (r() < .2) closet.push(mk('collectible', ['Signed baseball', 'Vintage vinyl', 'Sneaker collection'][(r() * 3) | 0], 100 + r() * 1200, owner));
+  const P = { lot: lot.id, owner, residents, containers: [C('Bedroom dresser', dresser), C('Desk', desk), C('Living room', living), C('Closet', closet)], burgled: null };
+  Lf.props[lot.id] = P; return P; }
+
+// The player's carried things (stolen or not). Capacity is by weight: pockets and a bag carry about 14 kg of goods.
+export const CARRY_MAX = 14;
+export function playerItems() { if (!S.items) S.items = []; return S.items; }
+export const carried = () => playerItems().reduce((a, i) => a + weightOf(i), 0);
+// Move an item from a citizen / a home container to the player. One place at a time: nothing is ever copied.
+export function take(item, from, how = {}) { const it = from.list.indexOf(item); if (it < 0) return { ok: false, why: 'gone' };
+  if (item.kind !== 'cash' && item.kind !== 'wallet' && carried() + weightOf(item) > CARRY_MAX) return { ok: false, why: 'You can\'t carry any more.' };
+  from.list.splice(it, 1); let got = item;
+  if (item.kind === 'wallet' && item.cash) { S.money = (S.money || 0) + item.cash; got = { ...item, cash: 0 }; }
+  if (item.kind === 'cash') { S.money = (S.money || 0) + item.value; got = null; }
+  if (got) playerItems().push({ ...got, stolen: item.owner !== 'player', from: from.desc, t: gmin() });
+  return { ok: true, cash: item.kind === 'cash' ? item.value : item.cash || 0 }; }
+
+// ---------- health: one lifecycle for everyone ----------
+// states: ok · hurt (walking wounded) · severe (can't run, needs care) · down (incapacitated, conscious) · out (unconscious)
+// · critical (unconscious and bleeding out) · care (being treated where they lie) · transport · hospital · recovering · dead
+function H(c) { if (!c.health) c.health = { state: c.alive === false ? 'dead' : 'ok' }; return c.health; }
+function setState(c, s, why) { const h = H(c), was = h.state; h.state = s; h.since = gmin(); touch(c); log(`${c.name}: ${was} → ${s}${why ? ' (' + why + ')' : ''}`); return was; }
+// o: { kind: 'blunt'|'gunshot'|'vehicle'|'fall', zone, dmg, ko:boolean, by: 'player'|citizenId, inc, x, z, speed }
+export function injure(c, o) { const h = H(c); if (h.state === 'dead') return 'dead'; const r = Math.random; let s = h.state;
+  h.wounds = h.wounds || []; h.wounds.push({ kind: o.kind, zone: o.zone || null, t: gmin(), by: o.by ?? null }); h.inc = o.inc ?? h.inc; h.by = o.by ?? h.by;
+  if (o.x != null) c.down = { x: o.x, z: o.z, rot: c.down?.rot || 0 };
+  if (o.kind === 'gunshot') { const z = o.zone, d = o.dmg || 1;
+    if (z === 'head' && d >= 3.5 || o.fatal) return die(c, 'gunshot wound', o);
+    if (z === 'head' || z === 'torso') { h.bleed = Math.min(h.bleed ?? 1e9, z === 'head' ? 6 + r() * 8 : (d >= 3 ? 9 : 16) + r() * 20); s = 'critical'; }
+    else { h.bleed = Math.min(h.bleed ?? 1e9, 60 + r() * 120); s = rank(s) < rank('severe') ? 'severe' : s; } }
+  else if (o.kind === 'vehicle') { const v = o.speed || 8; if (v > 22 && r() < .5) return die(c, 'struck by a vehicle', o);
+    if (v > 14) { h.bleed = Math.min(h.bleed ?? 1e9, 25 + r() * 40); s = 'critical'; } else if (v > 7) { h.out = 4 + r() * 10; s = rank(s) < rank('out') ? 'out' : s; } else s = rank(s) < rank('hurt') ? 'hurt' : s; }
+  else if (o.kind === 'blunt') { if (o.ko) { h.out = Math.max(h.out || 0, 3 + r() * 9); s = rank(s) < rank('out') ? 'out' : s; } else s = rank(s) < rank('hurt') ? 'hurt' : s; }
+  setState(c, s, o.kind); return s; }
+const ORDER = ['ok', 'recovering', 'hurt', 'severe', 'down', 'out', 'critical'];
+const rank = s => ORDER.indexOf(s);
+export function die(c, cause, o = {}) { const h = H(c); if (h.state === 'dead') return 'dead'; setState(c, 'dead', cause); h.cause = cause; h.recovered = false; h.diedAt = gmin(); h.bleed = null;
+  c.alive = false; c.deadDay = dayIndex(); try { N.onDeath(c); } catch (e) {}
+  // the people in their life hear of it: partner, household, kin — the record carries it, the Wire reports it
+  for (const k of [c.partner >= 0 ? cit(c.partner) : null, ...(c.kin || []).map(q => cit(q.id)), ...citizens.filter(q => q.home === c.home && q !== c && q.alive !== false).slice(0, 3)]) if (k && k.alive !== false) note(k, `lost ${c.name.split(' ')[0]}`, { kind: 'bereaved', who: c.id });
+  if (c.partner >= 0 && cit(c.partner)) { cit(c.partner).status = 'widowed'; }
+  if (c.work >= 0) note(c, 'left their job (died)', { kind: 'record' });
+  const inc = o.inc != null ? incById(o.inc) : null; if (inc) { inc.dead = [...new Set([...(inc.dead || []), c.id])]; if (inc.type !== 'Homicide' && inc.perp) inc.type = c.job === 'officer' ? 'Murder of a police officer' : 'Homicide'; inc.sev = 5; }
+  return 'dead'; }
+
+// ---------- incidents: what happened, where, to whom, who saw, who called ----------
+export const incById = id => L().inc.find(i => i.id === id);
+// Create (or merge into) an incident. Same perpetrator, same place, within a few game minutes = the same incident.
+export function incident(type, o) { const Lf = L(); const t = gmin();
+  let I = Lf.inc.find(i => i.open && i.perp === (o.perp ?? null) && t - i.t < 4 && Math.hypot(i.x - o.x, i.z - o.z) < 45 && (o.perp != null || i.type === type));
+  if (!I) { I = { id: Lf.nextInc++, type, types: [type], x: o.x, z: o.z, t, day: dayIndex(), where: o.where || '', district: o.district || '', lot: o.lot ?? null, victims: [], dead: [], perp: o.perp ?? null, sev: o.sev || 2,
+      desc: o.desc || null, named: !!o.named, witnesses: [], reports: [], status: 'unreported', police: [], ems: [], coroner: null, caseId: o.caseId ?? null, open: true, evidence: [] }; Lf.inc.push(I); if (Lf.inc.length > 60) Lf.inc.splice(0, Lf.inc.findIndex(i => !i.open) + 1 || 1); log(`incident #${I.id} ${type}`); }
+  else { if (!I.types.includes(type)) I.types.push(type); if ((o.sev || 0) > I.sev) { I.sev = o.sev; I.type = type; } if (o.caseId != null && I.caseId == null) I.caseId = o.caseId; }
+  for (const v of [].concat(o.victim ?? [])) if (v != null && !I.victims.includes(v)) I.victims.push(v);
+  if (o.named) I.named = true; return I; }
+
+// ---------- perception (§37): who could know, given distance, light, sound, sight lines, and what they were doing ----------
+// ev: { kind, x, z, inc, actor: 'player'|id, victim, loud (m of sound), sight (m of sight), weapon }
+const SEVERE = new Set(['gunshot', 'shooting', 'murder', 'death', 'stabbing', 'body', 'assault-ko', 'carjack', 'hit']);
+export function perceive(ev) { const night = sunInfo().night > .5; const sightR = (ev.sight ?? 38) * (night ? .55 : 1); const R = Math.max(sightR, ev.loud || 0); const out = [];
+  for (const o of host.observers(ev.x, ev.z, R)) { const c = o.cit; if (!c || c.id === ev.victim || c.id === ev.actor || !conscious(c)) continue; const d = Math.hypot(o.x - ev.x, o.z - ev.z);
+    let saw = false, heard = false;
+    if (d < sightR && (o.indoor === ev.indoor || ev.indoor == null)) { const ang = Math.abs(Math.atan2(Math.sin(Math.atan2(ev.x - o.x, ev.z - o.z) - (o.rot || 0)), Math.cos(Math.atan2(ev.x - o.x, ev.z - o.z) - (o.rot || 0))));
+      const fov = ang < 1.92; /* ~110° each side: what's in front and to the side */ const attn = o.busy === 'phone' ? .45 : o.busy === 'talk' ? .7 : 1;
+      if ((fov || d < 4) && host.los(o.x, o.z, ev.x, ev.z) && Math.random() < attn * (1 - d / sightR * .5)) saw = true; }
+    if (!saw && ev.loud && d < ev.loud) heard = Math.random() < 1 - d / ev.loud * .4;
+    if (!saw && !heard) continue; const p = { cit: c, o, d, saw, heard }; out.push(p); witness(ev, p); }
+  return out; }
+// A perceiver commits it to memory and to the incident, then decides what to do (one decision table for everyone).
+function witness(ev, p) { const c = p.cit, I = ev.inc != null ? incById(ev.inc) : null;
+  const perp = ev.actor === 'player' ? (p.saw ? (S.masked ? 'desc:' + N.description().key : 'player') : null) : ev.actor ?? null;
+  if (I && !I.witnesses.some(w => w.id === c.id)) I.witnesses.push({ id: c.id, saw: p.saw, heard: p.heard, perp, t: gmin() });
+  if (SEVERE.has(ev.kind) || p.saw) note(c, p.saw ? `saw ${ev.what || ev.kind}` : `heard ${ev.what || ev.kind}`, { kind: 'witness', inc: ev.inc ?? null, perp });
+  const act = decide(c, ev, p); p.action = act; host.react(c, act, ev, p);
+  if (act.call != null && I) schedule(act.call, 'call', { by: c.id, inc: I.id, about: ev.kind, saw: p.saw });
+  return act; }
+// The decision table (§34 Integration: one brain, many bodies). Returns { kind, call: delay in game minutes | null }.
+export function decide(c, ev, p) { const D = dials(c), sev = SEVERE.has(ev.kind) || ev.weapon; const knowsVictim = ev.victim != null && (c.partner === ev.victim || (c.kin || []).some(k => k.id === ev.victim) || (c.home === cit(ev.victim)?.home));
+  const officer = c.job === 'officer', medic = ['paramedic', 'nurse', 'medic'].includes(c.job), hurt = !canAct(c);
+  // a stable per-person roll so the same person behaves consistently, mixed with a little of the moment
+  const k = ((hash2(c.id, Math.floor(gmin())) >>> 0) % 1000) / 1000 * .35 + ((c.id * 2654435761 >>> 0) % 1000) / 1000 * .65;
+  if (hurt) return { kind: 'flee', call: D.conscience > .5 ? 2 + k * 4 : null };
+  if (officer && ev.kind !== 'body') return { kind: 'respond', call: 0 }; // an officer who sees it acts and radios it in at once
+  const danger = ev.weapon || ev.kind === 'gunshot' || ev.kind === 'shooting';
+  if (danger) { // a gun changes everything: Nerve decides whether you freeze, run, or move toward it
+    if (knowsVictim && D.nerve > .55) return { kind: 'help', call: .5 }; if (D.nerve > .8 && D.heat > .6 && !p.heard) return { kind: 'confront', call: 2 };
+    return { kind: D.nerve < .35 ? 'flee' : 'shelter', call: D.conscience > .3 || p.saw ? 1 + k * 3 : null }; }
+  if (ev.kind === 'body' || ev.kind === 'death' || ev.kind === 'down') { // someone lying on the ground
+    if (medic || knowsVictim || D.conscience > .62) return { kind: 'help', call: .3 + k };
+    if (D.conscience > .35) return { kind: 'watch', call: 1 + k * 3 }; return { kind: D.nerve < .4 ? 'flee' : 'ignore', call: k < .3 ? 4 : null }; }
+  if (knowsVictim) return D.heat > .5 && D.nerve > .45 ? { kind: 'confront', call: 1 } : { kind: 'help', call: .5 };
+  if (sev) { if (D.heat > .7 && D.pride > .55 && D.nerve > .5 && k > .5) return { kind: 'confront', call: D.conscience > .5 ? 2 : null };
+    if (D.nerve < .3) return { kind: 'flee', call: D.conscience > .4 ? 2 + k * 4 : null }; if (k > .7 && D.conscience < .5) return { kind: 'film', call: null };
+    return { kind: 'watch', call: D.conscience > .3 ? 1 + k * 3 : null }; }
+  // minor stuff (a shove, a lifted wallet, a car broken into): most people let it go; the honest call it in
+  if (D.conscience > .7 && p.saw) return { kind: 'watch', call: 2 + k * 5 }; if (D.heat > .75 && D.pride > .6 && p.saw && k > .6) return { kind: 'confront', call: null };
+  return { kind: D.nerve < .35 && p.saw ? 'flee' : 'ignore', call: null }; }
+
+// ---------- scheduled reactions (event-driven: a list of due times, not a sweep) ----------
+export function schedule(dt, what, data) { L().pend.push({ ...data, at: gmin() + dt, what }); }
+// An emergency report. The first actionable report starts dispatch (§12 Dispatch: "the first request with a usable location").
+export function report(incId, by, o = {}) { const I = incById(incId); if (!I || !I.open) return null; const c = by != null && by !== 'player' ? cit(by) : null;
+  if (c && !conscious(c)) return null; I.reports.push({ by, t: gmin(), what: o.what || I.type });
+  if (c) note(c, `called ${I.dead.length ? 'in a body' : 'it in'} (${I.type.toLowerCase()})`, { kind: 'report', inc: I.id });
+  // the caller's description goes into the case: a name only if they actually knew who it was
+  const w = I.witnesses.find(q => q.id === by); if (w && w.saw && w.perp) { if (w.perp === 'player') I.named = true; else if (!I.desc && String(w.perp).startsWith('desc:')) I.desc = w.perp.slice(5); }
+  if (I.caseId != null) { const cs = (S.cases || []).find(x => x.id === I.caseId); if (cs) { cs.ev += w && w.saw ? 1 : .4; if (I.named && w && w.perp === 'player') cs.named = true; cs.reported = true; } }
+  const first = I.status === 'unreported'; if (first) { I.status = 'reported'; I.reportedAt = gmin(); log(`incident #${I.id} reported by ${by === 'player' ? 'the player' : c ? c.name : by}`); }
+  dispatch(I); return I; }
+
+// ---------- responders: police cars from the precincts, ambulances from the hospitals, the medical examiner ----------
+function mkUnits() { const U = []; for (const Lt of M.lots) { if (!Lt.door) continue; const roster = job => citizens.filter(c => c.work === Lt.id && c.job === job).map(c => c.id);
+    const at = { x: Lt.door.x + Lt.door.nx * 6, z: Lt.door.z + Lt.door.nz * 6 };
+    if (Lt.type === 'precinct') { const ro = roster('officer'); for (let k = 0; k < 2; k++) U.push({ id: `P${Lt.id}-${k}`, kind: 'police', home: Lt.id, name: `${Lt.name} car ${k + 1}`, crew: ro.slice(k * 2, k * 2 + 2), state: 'available', ...at, inc: null }); }
+    if (Lt.type === 'hospital' || Lt.type === 'clinic') { const ro = roster('paramedic'); for (let k = 0; k < (Lt.type === 'hospital' ? 2 : 1); k++) U.push({ id: `A${Lt.id}-${k}`, kind: 'ems', home: Lt.id, name: `${Lt.name} ambulance ${k + 1}`, crew: ro.slice(k * 2, k * 2 + 2).length ? ro.slice(k * 2, k * 2 + 2) : ro.slice(0, 1), state: 'available', ...at, inc: null, clinic: Lt.type === 'clinic' }); }
+    if (Lt.name === 'Exchange General') U.push({ id: `ME${Lt.id}`, kind: 'coroner', home: Lt.id, name: 'Medical Examiner van', crew: roster('nurse').slice(0, 1), state: 'available', ...at, inc: null }); }
+  return U; }
+export function units() { const Lf = L(); if (!Lf.units) Lf.units = mkUnits(); return Lf.units; }
+const SPEED = { police: 15, ems: 14, coroner: 11 };
+function nearestFree(kind, x, z) { let b = null, bd = 1e18; for (const u of units()) { if (u.kind !== kind || !(u.state === 'available' || u.state === 'patrol')) continue; if (u.crew.length && u.crew.every(id => !canAct(cit(id)))) continue; const d = Math.hypot(u.x - x, u.z - z); if (d < bd) { bd = d; b = u; } } return b; }
+export function dispatch(I) { if (!I.open || I.status === 'unreported') return;
+  const crime = !!I.perp || I.dead.length > 0 || /assault|homicide|murder|shoot|robbery|burglary|carjack|theft/i.test(I.type);
+  if (crime && !I.police.length) { const u = nearestFree('police', I.x, I.z); if (u) assign(u, I, 'scene'); else I.queued = true; }
+  // one ambulance per living casualty who isn't already with a crew
+  for (const v of I.victims) { const c = cit(v), s = health(c).state; if (!['hurt', 'severe', 'down', 'out', 'critical'].includes(s) || I.ems.some(e => e.patient === v)) continue; if (s === 'hurt' && I.ems.length) continue;
+    const u = nearestFree('ems', I.x, I.z); if (u) { assign(u, I, 'patient', v); I.ems.push({ unit: u.id, patient: v }); } else I.queued = true; }
+  if (I.dead.length && !I.coroner && (I.police.length || !crime)) { const u = nearestFree('coroner', I.x, I.z); if (u) { assign(u, I, 'body', I.dead[0]); I.coroner = u.id; } else I.queued = true; }
+  if (I.status === 'reported' && (I.police.length || I.ems.length)) I.status = 'responding'; }
+function assign(u, I, job, patient = null) { u.state = 'enroute'; u.inc = I.id; u.job = job; u.patient = patient; u.t0 = gmin(); u.dest = sceneSpot(I); u.route = route(u.x, u.z, u.dest.x, u.dest.z); u.ri = 0;
+  if (u.kind === 'police') I.police.push(u.id); for (const id of u.crew) { const c = cit(id); if (c) { c.duty = { state: 'responding', inc: I.id, unit: u.id, busy: true }; touch(c); } }
+  log(`${u.name} → #${I.id} (${job})`); host.unit(u, 'enroute'); }
+// where a vehicle stops for a scene: the nearest point on the road, a few metres short of the incident
+function sceneSpot(I) { const n = M.nearestNode(I.x, I.z); const [nx, nz] = M.parseNode(n); return { x: nx + (I.x - nx) * .35, z: nz + (I.z - nz) * .35 }; }
+// shortest road path (Dijkstra over the road grid) → [[x,z]...]
+export function route(ax, az, bx, bz) { const a = M.nearestNode(ax, az), b = M.nearestNode(bx, bz); if (!a || !b) return [[bx, bz]]; const dist = new Map([[a, 0]]), prev = new Map(), done = new Set(), hp = [[0, a]];
+  const push = e => { hp.push(e); let i = hp.length - 1; while (i) { const p = (i - 1) >> 1; if (hp[p][0] <= hp[i][0]) break; [hp[p], hp[i]] = [hp[i], hp[p]]; i = p; } };
+  const pop = () => { const top = hp[0], last = hp.pop(); if (hp.length) { hp[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < hp.length && hp[l][0] < hp[m][0]) m = l; if (r < hp.length && hp[r][0] < hp[m][0]) m = r; if (m === i) break; [hp[m], hp[i]] = [hp[i], hp[m]]; i = m; } } return top; };
+  while (hp.length) { const [ud, u] = pop(); if (done.has(u)) continue; done.add(u); if (u === b) break; const [ux, uz] = M.parseNode(u); for (const v of M.nodes.get(u) || []) { if (done.has(v)) continue; const [vx, vz] = M.parseNode(v); const nd = ud + Math.hypot(vx - ux, vz - uz); if (nd < (dist.get(v) ?? 1e18)) { dist.set(v, nd); prev.set(v, u); push([nd, v]); } } }
+  const path = []; let cur = b; while (cur && cur !== a) { path.unshift(M.parseNode(cur)); cur = prev.get(cur); } path.unshift(M.parseNode(a)); path.push([bx, bz]); return path; }
+export const routeLen = p => { let d = 0; for (let i = 1; i < p.length; i++) d += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return d; };
+
+// Advance a unit along its route (far simulation; the renderer moves units it is drawing and sets u.drawn = true).
+function travel(u, dt) { if (u.drawn) return u.arrived; let left = SPEED[u.kind] * dt; while (left > 0 && u.ri < u.route.length) { const [tx, tz] = u.route[u.ri]; const d = Math.hypot(tx - u.x, tz - u.z); if (d <= left) { u.x = tx; u.z = tz; left -= d; u.ri++; } else { u.x += (tx - u.x) / d * left; u.z += (tz - u.z) / d * left; left = 0; } } return u.ri >= u.route.length; }
+// What a crew does on scene runs on real-time timers whether or not anyone is watching; the renderer animates the phases.
+const T = { police: { investigate: 70, secure: 40 }, ems: { assess: 8, treat: 35, load: 10 }, coroner: { collect: 45 }, handoff: 12, restock: 20 };
+function stepUnit(u, dt) { const I = u.inc != null ? incById(u.inc) : null; u.tt = (u.tt || 0) + dt;
+  const go = (state, dest) => { u.state = state; u.tt = 0; if (dest) { u.dest = dest; u.route = route(u.x, u.z, dest.x, dest.z); u.ri = 0; u.arrived = false; } host.unit(u, state); };
+  switch (u.state) {
+    case 'enroute': if (travel(u, dt)) { u.arrived = false; go('onscene'); log(`${u.name} on scene #${u.inc}`); if (I && I.status === 'responding') I.status = 'onscene'; } break;
+    case 'onscene': // crew out of the vehicle, vehicle secured
+      if (u.kind === 'police') { if (u.tt > T.police.investigate) { if (I) { statements(I, u); if (I.dead.length && !I.coroner) dispatch(I); } go('securing'); } }
+      else if (u.kind === 'ems') { const c = u.patient != null ? cit(u.patient) : null; if (!c) { go('clearing'); break; } const s = health(c).state;
+        if (s === 'dead') { note(c, 'pronounced dead at the scene', { kind: 'record' }); if (I) { if (!I.dead.includes(c.id)) I.dead.push(c.id); dispatch(I); } go('clearing'); break; }
+        if (u.tt > T.ems.assess) { setState(c, 'care', 'paramedics treating'); H(c).care = u.id; go('treating'); } }
+      else if (u.kind === 'coroner') { const ok = !I || !I.police.length || I.police.some(id => { const p = units().find(x => x.id === id); return p && p.state !== 'enroute' && p.state !== 'onscene'; }); if (ok && u.tt > 5) go('collecting'); }
+      break;
+    case 'treating': if (u.tt > T.ems.treat) { const c = cit(u.patient); const h = H(c); if (h.state === 'dead') { go('clearing'); break; }
+        const minor = !h.bleed && (h.wounds || []).every(w => w.kind === 'blunt') && !(h.out > 0); // a black eye and a sore jaw: patched up, released
+        if (minor && conscious(c)) { setState(c, 'hurt', 'treated on scene'); note(c, 'treated by paramedics at the scene', { kind: 'care' }); host.body(c, 'released'); go('clearing'); break; }
+        setState(c, 'transport', 'loaded'); h.with = u.id; host.body(c, 'loaded'); const hosp = nearestHospital(u.x, u.z, u.clinic); go('transporting', door(hosp)); u.to = hosp.id; } break;
+    case 'transporting': if (travel(u, dt)) { const c = cit(u.patient); const h = H(c); const Lt = M.lots[u.to]; if (h.state !== 'dead') { admit(c, Lt); } go('handoff'); } break;
+    case 'handoff': if (u.tt > T.handoff) { const I2 = I; if (I2) { const e = I2.ems.find(e => e.unit === u.id); if (e) e.done = true; } returnHome(u); } break;
+    case 'securing': if (u.tt > T.police.secure && (!I || !I.dead.length || I.recovered || !I.coroner || I.coroner && units().find(x => x.id === I.coroner)?.state !== 'onscene')) returnHome(u); break;
+    case 'collecting': if (u.tt > T.coroner.collect) { for (const id of (I ? I.dead : [u.patient])) { const c = cit(id); if (c && !H(c).recovered) { H(c).recovered = true; H(c).where = u.home; c.down = null; host.body(c, 'recovered'); note(c, 'body recovered by the Medical Examiner', { kind: 'record' }); } } if (I) I.recovered = true; returnHome(u); } break;
+    case 'clearing': if (u.tt > 6) returnHome(u); break;
+    case 'returning': if (travel(u, dt)) { u.state = 'available'; u.inc = null; u.job = null; u.patient = null; for (const id of u.crew) { const c = cit(id); if (c && c.duty && c.duty.unit === u.id) c.duty = { state: 'on duty', busy: false }; } host.unit(u, 'available'); closeIfDone(I); } break;
+  } }
+function returnHome(u) { const Lt = M.lots[u.home]; u.state = 'returning'; u.tt = 0; const d = door(Lt); u.route = route(u.x, u.z, d.x, d.z); u.ri = 0; u.arrived = false; host.unit(u, 'returning'); for (const id of u.crew) { const c = cit(id); if (c && c.duty) { c.duty.state = 'returning'; } } }
+function closeIfDone(I) { if (!I || !I.open) return; const busy = units().some(u => u.inc === I.id); const pending = I.victims.some(v => ['down', 'out', 'critical', 'care', 'transport'].includes(health(cit(v)).state)) || I.dead.some(d => !H(cit(d)).recovered); if (!busy && !pending) { I.open = false; I.status = 'closed'; log(`incident #${I.id} closed`); } }
+const door = Lt => ({ x: Lt.door.x + Lt.door.nx * 6, z: Lt.door.z + Lt.door.nz * 6 });
+export function nearestHospital(x, z, clinicOK = false) { let b = null, bd = 1e18; for (const Lt of M.lots) { if (!(Lt.type === 'hospital' || clinicOK && Lt.type === 'clinic') || !Lt.door) continue; const d = Math.hypot(Lt.door.x - x, Lt.door.z - z); if (d < bd) { bd = d; b = Lt; } } return b; }
+// Police on scene take statements: each witness who saw adds to the case; the case gets the best description anyone gave
+function statements(I, u) { let n = 0; for (const w of I.witnesses) { const c = cit(w.id); if (!c || !conscious(c)) continue; n++; if (w.saw && w.perp === 'player') I.named = true; if (w.saw && w.perp && String(w.perp).startsWith('desc:') && !I.desc) I.desc = String(w.perp).slice(5); }
+  I.statements = n; I.processed = true; I.evidence.push(...(I.dead.length ? ['body', 'scene photographs'] : []), ...(n ? [`${n} statement${n > 1 ? 's' : ''}`] : []));
+  if (I.caseId != null) { const cs = (S.cases || []).find(x => x.id === I.caseId); if (cs) { cs.ev += n * .6 + (I.dead.length ? 1.5 : 0); if (I.named) cs.named = true; } } log(`#${I.id} statements: ${n}`); }
+// Hospital: the patient keeps their file, their wounds, and a recovery clock (§41: recovery is a state, not a reset)
+function admit(c, Lt) { const h = H(c); setState(c, 'hospital', 'admitted to ' + Lt.name); h.where = Lt.id; h.bleed = null; h.out = 0; h.care = null;
+  const days = (h.wounds || []).reduce((a, w) => a + (w.kind === 'gunshot' ? (w.zone === 'limb' ? 2 : 5) : w.kind === 'vehicle' ? 3 : .5), 0); h.until = gmin() + Math.max(.4, days) * 1440; note(c, `admitted to ${Lt.name}`, { kind: 'care' }); c.down = null; }
+
+// ---------- the clock: bleeding, waking, recovering, reports coming due ----------
+let acc = 0;
+export function update(dt) { const Lf = L(); const now = gmin(), dm = Math.max(0, now - (Lf.lastT ?? now)); Lf.lastT = now;
+  // health clocks for the people who have one running
+  for (let i = Lf.active.length - 1; i >= 0; i--) { const c = cit(Lf.active[i]); if (!c || !c.health) { Lf.active.splice(i, 1); continue; } const h = c.health;
+    if (h.state === 'critical' || (h.bleed != null && ['severe', 'down', 'hurt'].includes(h.state))) { const rate = h.state === 'care' ? 0 : h.pressure ? .5 : h.where && M.lots[h.where]?.type === 'clinic' ? .25 : 1; h.bleed -= dm * rate;
+      if (h.bleed <= 0) { die(c, 'blood loss', { inc: h.inc }); host.body(c, 'died'); continue; } if (h.state !== 'critical' && h.bleed < 12) setState(c, 'critical', 'blood loss'); }
+    if (h.state === 'out') { h.out -= dm; if (h.out <= 0) wake(c); }
+    if (h.state === 'transport' && h.bleed != null) { h.bleed -= dm * .25; if (h.bleed <= 0) { die(c, 'died in the ambulance', { inc: h.inc }); continue; } } // the crew keeps it slow on the ride (§41: death in care is real)
+    if (h.state === 'hospital' && now >= (h.until || 0)) { setState(c, 'recovering', 'discharged'); h.until = now + 3 * 1440; h.where = null; note(c, 'discharged from hospital', { kind: 'care' }); }
+    else if (h.state === 'recovering' && now >= (h.until || 0)) { setState(c, 'ok', 'recovered'); h.wounds = []; }
+    else if (h.state === 'hurt' && now - (h.since || now) > 6 * 60 && !h.bleed) setState(c, 'ok', 'mended');
+    if (['ok', 'dead'].includes(h.state) && !(h.state === 'dead' && !h.recovered)) Lf.active.splice(i, 1); }
+  // reports and other reactions coming due
+  for (let i = Lf.pend.length - 1; i >= 0; i--) { const p = Lf.pend[i]; if (p.at > now) continue; Lf.pend.splice(i, 1); const c = p.by != null ? cit(p.by) : null;
+    if (p.what === 'call') { if (c && conscious(c) && c.alive !== false) report(p.inc, p.by, { what: p.about }); }
+    else if (p.what === 'discover') discoverBurglary(p.lot); }
+  // units with work to do
+  acc += dt; for (const u of units()) if (u.state !== 'available' && u.state !== 'patrol') stepUnit(u, dt);
+  // queued requests retry when a unit frees up
+  if (acc > 1) { acc = 0; for (const I of Lf.inc) if (I.open && I.queued) { I.queued = false; dispatch(I); } } }
+// Waking up: the body gets back up with everything that happened still in the file (§7.2 / brief: memory survives)
+export function wake(c) { const h = H(c); const st = h.bleed != null ? 'severe' : 'hurt'; setState(c, st, 'came to'); h.out = 0; host.body(c, 'woke');
+  const lost = h.lostWhileOut || []; if (lost.length) { note(c, `woke up robbed (${lost.join(', ')})`, { kind: 'victim', inc: h.inc, perp: null }); h.lostWhileOut = []; }
+  if (c.job === 'officer') onOfficerWakes(c);
+  else if (h.inc != null) { const I = incById(h.inc); const D = dials(c); if (I && I.status === 'unreported' && (D.conscience > .35 || lost.length)) schedule(1 + Math.random() * 3, 'call', { by: c.id, inc: I.id }); } }
+// An officer who was put down does not go back to patrol: they report it, wait for medical, and work the case (brief §10)
+function onOfficerWakes(c) { const h = H(c); const I = h.inc != null ? incById(h.inc) : null; const sawYou = (c.mem || []).some(m => m.inc === h.inc && (m.perp === 'player' || String(m.perp || '').startsWith('desc:')));
+  c.duty = { state: 'injured', inc: I ? I.id : null, busy: true, suspect: sawYou ? (S.masked ? 'desc' : 'player') : null, since: gmin() }; touch(c);
+  note(c, 'came to after being assaulted on duty', { kind: 'victim', inc: I ? I.id : null, perp: sawYou ? (S.masked ? 'desc:' + N.description().key : 'player') : null });
+  if (I) report(I.id, c.id, { what: 'officer down' }); }
+
+// ---------- burglary: owners discover what's gone (§29, §13 of the brief) ----------
+export function burgled(lot, items) { const P = homeProps(lot); P.burgled = P.burgled || { t: gmin(), items: [], discovered: false }; P.burgled.items.push(...items.map(i => i.name)); }
+export function discoverBurglary(lotId) { const P = L().props[lotId]; if (!P || !P.burgled || P.burgled.discovered) return; P.burgled.discovered = true; const Lt = M.lots[lotId];
+  const owner = P.residents.map(cit).find(c => c && conscious(c) && c.alive !== false); const I = incident('Burglary', { x: Lt.door.x, z: Lt.door.z, where: Lt.name, district: Lt.district, lot: lotId, sev: 3, victim: owner ? owner.id : null, perp: P.burgled.perp ?? null, caseId: P.burgled.caseId ?? null });
+  if (owner) { note(owner, `came home to a break-in (${P.burgled.items.slice(0, 3).join(', ')} gone)`, { kind: 'victim', inc: I.id }); report(I.id, owner.id, { what: 'burglary' }); } }
+// called each game hour by the host: residents coming home find a burgled place
+export function hourTick(state) { for (const id in L().props) { const P = L().props[id]; if (!P.burgled || P.burgled.discovered) continue; if (P.residents.some(r => state(cit(r)) === 'home')) schedule(Math.random() * 20, 'discover', { lot: +id }); } }

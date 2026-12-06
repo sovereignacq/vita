@@ -25,7 +25,10 @@ export function dials(c) { const p = c.profile;
   const conscience = Math.max(0, Math.min(1, .45 + (has(c, 'Honest') ? .3 : 0) + (has(c, 'Loyal') ? .1 : 0) + (has(c, 'Generous') ? .1 : 0) - (has(c, 'Sly') ? .25 : 0) - (has(c, 'Rebellious') ? .15 : 0) + (p === 'Peacemaker' ? .2 : 0)));
   const skeptic = Math.max(0, Math.min(1, .4 + (has(c, 'Stubborn') ? .2 : 0) + (has(c, 'Cautious') ? .2 : 0) + (has(c, 'Sly') ? .1 : 0) - (has(c, 'Generous') || has(c, 'Loyal') ? .15 : 0) - (has(c, 'Honest') ? .1 : 0)));
   const rough = (p === 'Bruiser' || p === 'Hothead' || p === 'Wildcard') && (has(c, 'Hot-Headed') || has(c, 'Rebellious') || has(c, 'Sly'));
-  return { heat, pride, conscience, skeptic, rough }; }
+  // NERVE (§34): how much pressure they can stand before they fold, run, or break
+  const nerve = Math.max(0, Math.min(1, (NERVE0[p] ?? .45) + (has(c, 'Stubborn') ? .15 : 0) - (has(c, 'Cautious') ? .12 : 0) + (has(c, 'Athletic') ? .05 : 0) + (c.job === 'officer' ? .25 : 0) + (c.gang ? .15 : 0) - (c.age >= 70 ? .1 : 0)));
+  return { heat, nerve, pride, conscience, skeptic, rough }; }
+const NERVE0 = { Stoic: .8, Bruiser: .8, Protector: .65, Hothead: .55, Wildcard: .5, Schemer: .5, Talker: .45, Peacemaker: .35, Avoider: .22, Bolter: .15 };
 
 // ---------- Archetype: what their life gives them right now (re-read every time) ----------
 const DESK_JOBS = ['officer', 'clerk', 'caseworker', 'instructor', 'guard', 'nurse', 'analyst', 'salesperson', 'pawnbroker'];
