@@ -6,6 +6,7 @@ import * as HB from './human.js';
 import * as SG from './streets.js';
 import { poseGun } from './guns.js';
 import * as AN from './anim.js';
+import * as NM from './names.js';
 
 // ---------- Human model ----------
 const SKIN = ['#f1d3bc', '#e0b897', '#c68c62', '#a86d45', '#7a4a2c', '#4f2f1c'];
@@ -31,6 +32,37 @@ export function randomLook(seed) { const r = rng(seed); return { skin: SKIN[(r()
 const HAIR_M = ['short', 'short', 'short', 'buzz', 'buzz', 'curly', 'none', 'short', 'buzz', 'long'], HAIR_F = ['long', 'long', 'long', 'bun', 'bun', 'curly', 'long', 'short', 'curly', 'bun'];
 export function sexedLook(L, seed) { const r = rng((seed | 0) + 911); L.hairStyle = (L.fem ? HAIR_F : HAIR_M)[(r() * 10) | 0]; if (!L.fem) { L.height = Math.max(L.height, .99 + r() * .1); L.build = Math.max(L.build, .98 + r() * .2); } else L.height = Math.min(L.height, .97 + r() * .06); return L; }
 
+// A citizen's look, from their seed: heritage sets skin and hair; sex sets hair style, height, and build; age and money
+// set the wardrobe's palette. Everything is seeded, so a person looks the same every time they come back on screen.
+const BRIGHT = ['#e63946', '#2a9d8f', '#f1faee', '#e9c46a', '#457b9d', '#f4a261', '#8ecae6', '#b5838d', '#6a4c93', '#ffb703', '#90be6d', '#ef476f', '#118ab2', '#fefae0'];
+const MUTED = ['#1d3557', '#264653', '#6d597a', '#3a3a3a', '#7f5539', '#606c38', '#111111', '#283618', '#9b2226', '#22223b', '#a8dadc', '#8d99ae', '#5e548e', '#bc6c25', '#d4a373', '#495057'];
+const RICH = ['#14213d', '#2b2d42', '#3d405b', '#f8f9fa', '#6c757d', '#4a4e69', '#e5e5e5', '#7b2cbf', '#003049', '#5f0f40', '#adb5bd', '#1b263b'];
+const PANTS = ['#22223b', '#1d3557', '#3a3a3a', '#111111', '#4a4e69', '#283618', '#7f5539', '#2b2d42', '#5c677d', '#c2b280', '#344e41', '#6b705c'];
+export function citizenLook(i, her, fem, age, wealth, grayCol = null, parentSeed = null) {
+  const r = rng(hash2(i, 6007)); const skin = NM.skinFor(her, r);
+  const salt = !grayCol && age >= 42 && r() < (age - 42) / 40; const hair = grayCol || (salt ? '#6e6a66' : NM.hairFor(her, r));
+  let hairStyle = (fem ? HAIR_F : HAIR_M)[(r() * 10) | 0]; if (her === 'black' && r() < .4) hairStyle = fem ? (r() < .5 ? 'curly' : 'bun') : (r() < .55 ? 'buzz' : 'curly');
+  if (!fem && age > 40 && r() < Math.min(.4, (age - 40) / 60)) hairStyle = 'none';
+  const height = (fem ? .9 + r() * .12 : .97 + r() * .13) - (age > 70 ? .02 : 0), build = (fem ? .86 + r() * .26 : .92 + r() * .3) + (age > 45 ? .04 : 0);
+  const pal = age < 30 ? (r() < .65 ? BRIGHT : MUTED) : wealth > .6 && r() < .6 ? RICH : MUTED;
+  return { skin, hair, hairStyle, top: pal[(r() * pal.length) | 0], pants: PANTS[(r() * PANTS.length) | 0], shoes: ['#111111', '#eeeeee', '#5c3d2e', '#2b2b2b', '#8a5a3c'][(r() * 5) | 0],
+    coat: r() < .45 + wealth * .35 + (age > 50 ? .15 : 0), height, build, fem, age, seed: i * 7919 + 13, her, anc: NM.ANC[her], ...(parentSeed != null ? { parentSeed } : {}) };
+}
+// What must be true of a generated citizen before a body is ever built for them. Returns a list of problems (empty = valid).
+const HEX = /^#[0-9a-f]{6}$/i;
+export function validateCitizen(c) { const L = c.look, bad = [];
+  if (!c.name || c.name.split(' ').length < 2) bad.push('name missing a surname');
+  const sx = NM.firstNameSex(c.name.split(' ')[0]); if (sx !== 'u' && (sx === 'f') !== !!L.fem) bad.push(`name ${c.name} doesn't fit a ${L.fem ? 'woman' : 'man'}`);
+  for (const k of ['skin', 'hair', 'top', 'pants', 'shoes']) if (!HEX.test(L[k] || '')) bad.push('bad colour ' + k);
+  if (!(L.fem ? HAIR_F : HAIR_M).concat(['none', 'curly', 'buzz', 'bun', 'long', 'short']).includes(L.hairStyle)) bad.push('hair style ' + L.hairStyle);
+  if (L.fem && L.hairStyle === 'none') bad.push('bald woman from the generator');
+  if (L.height < (L.fem ? .87 : .94) || L.height > (L.fem ? 1.03 : 1.11)) bad.push('height out of range for sex');
+  if (L.build < .8 || L.build > 1.3) bad.push('build out of range');
+  if ((L.hair === '#8c8c8c' || L.hair === '#b9b6b0' || L.hair === '#6e6a66') && c.age < 40) bad.push('grey hair on a young person');
+  if (L.uniform) bad.push('a uniform stored on the citizen (uniforms are put on for shifts, never baked into the file)');
+  if (c.age < 17 || c.age > 95) bad.push('age');
+  if (!c.her || !NM.HERITAGE[c.her]) bad.push('heritage');
+  return bad; }
 export function makeHuman(look) {
   if (HB.ready()) return HB.makeCitizen(look);
   const g = new THREE.Group(); const L = look; const sk = mat(L.skin, .6), top = mat(L.top), pants = mat(L.pants), shoes = mat(L.shoes, .5), hair = mat(L.hair, .9);
@@ -253,7 +285,10 @@ export function genPopulation(count = 1400) {
       role = y < pH ? 'unhoused' : y < pH + pX ? 'hustler' : y < pH + pX + pU ? 'unemployed' : y < pH + pX + pU + pG ? 'gig' : 'worker'; }
     if (role === 'worker') { const near = []; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const L of wb.get(((home.r >> 3) + i) + ',' + ((home.c >> 3) + j)) || []) if (Math.abs(L.r - home.r) + Math.abs(L.c - home.c) < 9) near.push(L); const pool = near.length ? near : works; work = pool[(r() * pool.length) | 0]; }
     const t1 = TRAITS[(r() * 16) | 0]; let t2 = TRAITS[(r() * 16) | 0]; if (t2 === t1) t2 = TRAITS[(TRAITS.indexOf(t1) + 5) % 16];
-    citizens.push({ id: i, name: M.personName(i + 1), age, look: sexedLook({ ...randomLook(i * 31 + 7), age, seed: i * 7919 + 13, ...(age >= 58 && r() < Math.min(.85, (age - 50) / 25) ? { hair: r() < .5 ? '#8c8c8c' : '#b9b6b0' } : {}) }, i), home: role === 'unhoused' && SHELTER ? SHELTER.id : home.id, role, work: work ? work.id : -1, job: work ? (JOBNAME[work.type] || 'staff') : { retired: 'retired', student: 'student', gig: ['drives for Drift', 'drives for Drift', 'freelancer', 'freelancer', age < 40 ? 'model' : 'freelancer', age < 50 ? 'actor, between roles' : 'freelancer'][(r2() * 6) | 0], unhoused: 'no fixed address' }[role] || 'between jobs',
+    // identity: heritage → sex → look; the name is given once households are formed (they share surnames)
+    const gray = age >= 58 && r() < Math.min(.85, (age - 50) / 25), grayCol = gray ? (r() < .5 ? '#8c8c8c' : '#b9b6b0') : null; // (same draws as before, so roles and shifts stay put)
+    const ri = rng(hash2(i, 5150)), her = NM.pickHeritage(ri), fem = ri() < .5;
+    citizens.push({ id: i, name: '', her, age, look: citizenLook(i, her, fem, age, w, grayCol), home: role === 'unhoused' && SHELTER ? SHELTER.id : home.id, role, work: work ? work.id : -1, job: work ? (JOBNAME[work.type] || 'staff') : { retired: 'retired', student: 'student', gig: ['drives for Drift', 'drives for Drift', 'freelancer', 'freelancer', age < 40 ? 'model' : 'freelancer', age < 50 ? 'actor, between roles' : 'freelancer'][(r2() * 6) | 0], unhoused: 'no fixed address' }[role] || 'between jobs',
       shift: 7 + ((r() * 10) | 0), traits: [t1, t2], profile: PROFILES[(r() * 10) | 0], wealth: w, aff: 0, trust: 0, met: false, mem: [], status: 'single', partner: -1, grudge: 0, alive: true, num: false });
   }
   // some people own the places they work: a neighbourhood shop has a real owner you can meet (and buy it from)
@@ -263,6 +298,29 @@ export function genPopulation(count = 1400) {
       if (best) { best.role = 'owner'; best.work = L.id; best.job = 'owner'; best.shift = 8 + (best.id % 3); L.owner = best.id; own++; } } }
   // a few couples
   for (let i = 0; i < count; i += 9) { const a = citizens[i], b = citizens[i + 4]; if (a && b && Math.abs(a.age - b.age) < 12) { a.status = b.status = 'married'; a.partner = b.id; b.partner = a.id; b.home = a.home; } }
+  // families: some young adults still live with a parent — same home, same heritage, a face that echoes theirs
+  { const R = rng(4711); const byZone = new Map(); for (const c of citizens) { const z = M.lots[c.home].zone; if (!byZone.has(z)) byZone.set(z, []); byZone.get(z).push(c); }
+    for (const c of citizens) { if (c.age > 23 || c.role === 'unhoused' || c.status !== 'single' || R() > .35) continue; const pool = byZone.get(M.lots[c.home].zone) || [];
+      for (let k = 0; k < 25; k++) { const p = pool[(R() * pool.length) | 0]; if (!p || p === c || p.role === 'unhoused' || p.age < c.age + 18 || p.age > c.age + 40 || (p.kin && p.kin.some(q => q.rel === 'child'))) continue;
+        c.home = p.home; c.her = p.her; c.look = citizenLook(c.id, p.her, c.look.fem, c.age, c.wealth, null, p.look.seed); c.kin = [{ id: p.id, rel: 'parent' }]; (p.kin = p.kin || []).push({ id: c.id, rel: 'child' }); break; } } }
+  // names last, so households can share a surname; no two unrelated people share a full name
+  { const book = new NM.NameBook(); const sur = n => n.split(' ').slice(-1)[0];
+    const order = [...citizens.filter(c => !(c.kin && c.kin.some(q => q.rel === 'parent'))), ...citizens.filter(c => c.kin && c.kin.some(q => q.rel === 'parent'))]; // parents before their children
+    for (const c of order) { const r = rng(hash2(c.id, 7331)); const par = c.kin && c.kin.find(q => q.rel === 'parent'); const pt = c.partner >= 0 ? citizens[c.partner] : null;
+      const shared = par && citizens[par.id].name ? sur(citizens[par.id].name) : pt && pt.name && r() < .6 ? sur(pt.name) : null; c.name = book.make(r, c.her, !!c.look.fem, shared); } }
+  // uniqueness pass (§34): no two people in the same neighbourhood share a visible look — a clash re-rolls the wardrobe
+  { const seen = new Map(), sig = L => [L.skin, L.hair, L.hairStyle, L.top, L.pants, !!L.coat, !!L.fem].join('|');
+    for (const c of citizens) { const h = M.lots[c.home], k = (h.r >> 3) + ',' + (h.c >> 3); if (!seen.has(k)) seen.set(k, new Set()); const set = seen.get(k);
+      for (let t = 0; t < 12 && set.has(sig(c.look)); t++) { const r = rng(hash2(c.id, 9001 + t)); const pal = c.age < 30 ? BRIGHT : MUTED; c.look.top = pal[(r() * pal.length) | 0]; c.look.pants = PANTS[(r() * PANTS.length) | 0]; c.look.coat = r() < .5; }
+      set.add(sig(c.look)); } }
+  // the civic rosters are staffed at generation, from people who live in the city — never drafted at runtime:
+  // each precinct gets its officers, each hospital its nurses and ambulance crews (§34: role characters are citizens)
+  { const R = rng(9119); const free = c => c.role === 'worker' && c.age >= 22 && c.age <= 58 && !(c.kin && c.kin.some(q => q.rel === 'parent'));
+    const staff = (L, n, job) => { const near = citizens.filter(c => free(c) && c.job !== 'officer' && c.job !== 'paramedic' && c.job !== 'nurse' && Math.abs(M.lots[c.home].r - L.r) + Math.abs(M.lots[c.home].c - L.c) < 60);
+      for (let k = 0; k < n && near.length; k++) { const c = near.splice((R() * near.length) | 0, 1)[0]; c.work = L.id; c.job = typeof job === 'function' ? job(k) : job; c.shift = [7, 11, 15][k % 3]; /* schedules don't wrap midnight yet */ } };
+    for (const L of M.lots) if (L.type === 'precinct') staff(L, 9, 'officer');
+    for (const L of M.lots) if (L.type === 'hospital') staff(L, 10, k => k % 2 ? 'nurse' : 'paramedic');
+    for (const L of M.lots) if (L.type === 'clinic') staff(L, 3, k => k ? 'medic' : 'paramedic'); }
 }
 const ZW = z => M.ZONES[z].wealth; let SHELTER = null;
 // where is this citizen at this hour? 'home' | 'work' | 'out' | 'leisure'
@@ -323,8 +381,7 @@ export class Walkers {
     if (!cit) return false; const w = this.addAt(cit, L.door.x, L.door.z); if (w) { this.fresh(w); w.from = L.id; } return !!w; }
   prime(px, pz, hour, day, target) { let n = 0; for (let k = 0; k < target * 3 && this.list.filter(w => !w.cop).length < target; k++) { this.spawnNear(px, pz, hour, day, false, { min: 12, max: 195, any: true }); n++; } for (const w of this.list) w.life = Math.random() * 200; }
   // officers come from the precincts' rosters; a beat cop is a real citizen with a name and a memory
-  pickOfficer() { const pool = citizens.filter(c => c.job === 'officer' && !c.body && c.alive && !c.jailed); if (pool.length) return pool[(Math.random() * pool.length) | 0];
-    for (let k = 0; k < 60; k++) { const c = citizens[(Math.random() * citizens.length) | 0]; if (!c.body && c.alive && !c.jailed && c.age >= 23 && c.age <= 55 && c.job === 'between jobs') { c.job = 'officer'; return c; } } return null; }
+  pickOfficer() { const pool = citizens.filter(c => c.job === 'officer' && !c.body && c.alive && !c.jailed && (!c.health || c.health.state === 'ok') && !(c.duty && c.duty.busy)); return pool.length ? pool[(Math.random() * pool.length) | 0] : null; } // the precincts' rosters only (staffed at generation)
   update(dt, px, pz, hour, day, density, cars = [], copWant = 0, view = null) {
     const target = Math.round(density * (hour > 6 && hour < 23 ? 34 : 8)); const cops = this.list.reduce((n, w) => n + (w.cop ? 1 : 0), 0);
     const jump = this.last ? Math.hypot(px - this.last[0], pz - this.last[1]) : 1e9; this.last = [px, pz];

@@ -50,21 +50,33 @@ const FACE_AXES = [ // pairs of opposite targets, picked per citizen for face va
   ['nose/nose-curve-convex', 'nose/nose-curve-concave'], ['mouth/mouth-scale-horiz-incr', 'mouth/mouth-scale-horiz-decr'], ['mouth/mouth-lowerlip-height-incr', 'mouth/mouth-lowerlip-height-decr'],
   ['mouth/mouth-upperlip-height-incr', 'mouth/mouth-upperlip-height-decr'], ['chin/chin-prominent-incr', 'chin/chin-prominent-decr'], ['chin/chin-width-incr', 'chin/chin-width-decr'],
   ['eyebrows/eyebrows-trans-up', 'eyebrows/eyebrows-trans-down'], ['forehead/forehead-trans-forward', 'forehead/forehead-trans-backward'], ['neck/neck-scale-horiz-incr', 'neck/neck-scale-horiz-decr'],
+  ['eyebrows/eyebrows-angle-up', 'eyebrows/eyebrows-angle-down'], ['mouth/mouth-trans-up', 'mouth/mouth-trans-down'], ['head/head-fat-incr', 'head/head-fat-decr'],
+  ['head/head-scale-vert-incr', 'head/head-scale-horiz-decr'], ['nose/nose-greek-incr', 'nose/nose-nostrils-width-incr'], ['nose/nose-point-width-incr', 'nose/nose-scale-depth-incr'],
+  ['chin/chin-bones-incr', 'chin/chin-jaw-drop-incr'],
 ];
+// paired left/right features: both sides move together (ears, eye height, cheek volume)
+const FACE_PAIRS = [['ears/l-ear-scale-incr', 'ears/r-ear-scale-incr', 'ears/l-ear-scale-decr', 'ears/r-ear-scale-decr'], ['eyes/l-eye-trans-up', 'eyes/r-eye-trans-up', 'eyes/l-eye-trans-down', 'eyes/r-eye-trans-down'],
+  ['cheek/l-cheek-volume-incr', 'cheek/r-cheek-volume-incr', 'cheek/l-cheek-volume-decr', 'cheek/r-cheek-volume-decr']];
 const HEAD_SHAPES = ['head/head-oval', 'head/head-round', 'head/head-square', 'head/head-triangular', 'head/head-invertedtriangular', 'head/head-diamond'];
+function faceFrom(r) { const face = {};
+  for (const [a, b] of FACE_AXES) { const v = (r() - .5) * 1.1; if (Math.abs(v) > .08) face[v > 0 ? a : b] = Math.abs(v); }
+  face[HEAD_SHAPES[(r() * HEAD_SHAPES.length) | 0]] = .25 + r() * .45;
+  const cheek = (r() - .4) * .8; if (cheek > 0) { face['cheek/l-cheek-bones-incr'] = cheek; face['cheek/r-cheek-bones-incr'] = cheek; }
+  const eye = (r() - .5) * .7; face[eye > 0 ? 'eyes/l-eye-scale-incr' : 'eyes/l-eye-scale-decr'] = Math.abs(eye); face[eye > 0 ? 'eyes/r-eye-scale-incr' : 'eyes/r-eye-scale-decr'] = Math.abs(eye);
+  for (const [a, b, c, d] of FACE_PAIRS) { const v = (r() - .5) * .9; if (Math.abs(v) > .08) { face[v > 0 ? a : c] = Math.abs(v); face[v > 0 ? b : d] = Math.abs(v); } }
+  if (r() < .12) face['chin/chin-cleft-incr'] = .3 + r() * .5; // a sparse anchor (§34 distinctiveness)
+  return face; }
 export function paramsFromLook(L) {
   const seed = L.seed ?? hashStr(JSON.stringify([L.skin, L.hair, L.top, L.pants, L.height, L.build, L.fem]));
   const r = rngFrom(seed);
   const c = new THREE.Color(L.skin || '#c68642'); const lum = c.r * .3 + c.g * .59 + c.b * .11;
   // ancestry blend (drives facial structure); darker skin leans African, lighter leans Caucasian/Asian
   let af = Math.max(0, Math.min(1, (0.5 - lum) * 2.6)), as = (1 - af) * (0.15 + r() * 0.5), ca = 1 - af - as;
+  if (L.anc) { const j = (r() - .5) * .12; af = Math.max(0, L.anc.african + j); as = Math.max(0, L.anc.asian - j / 2); ca = Math.max(0, L.anc.caucasian - j / 2); const t = af + as + ca || 1; af /= t; as /= t; ca /= t; } // heritage from the citizen's file
   const g = L.fem ? 0.04 + r() * 0.08 : 0.9 + r() * 0.1;
   const build = L.build ?? 1;
-  const face = {};
-  for (const [a, b] of FACE_AXES) { const v = (r() - .5) * 1.1; if (Math.abs(v) > .08) face[v > 0 ? a : b] = Math.abs(v); }
-  face[HEAD_SHAPES[(r() * HEAD_SHAPES.length) | 0]] = .25 + r() * .45;
-  const cheek = (r() - .4) * .8; if (cheek > 0) { face['cheek/l-cheek-bones-incr'] = cheek; face['cheek/r-cheek-bones-incr'] = cheek; }
-  const eye = (r() - .5) * .7; face[eye > 0 ? 'eyes/l-eye-scale-incr' : 'eyes/l-eye-scale-decr'] = Math.abs(eye); face[eye > 0 ? 'eyes/r-eye-scale-incr' : 'eyes/r-eye-scale-decr'] = Math.abs(eye);
+  // families look like families: a child's face is half their own draw and half their parent's (§34 Faces)
+  const face = faceFrom(rngFrom(seed ^ 0xface5)); if (L.parentSeed != null) { const pf = faceFrom(rngFrom(L.parentSeed ^ 0xface5)); for (const k of new Set([...Object.keys(face), ...Object.keys(pf)])) face[k] = ((face[k] || 0) + (pf[k] || 0)) / 2; }
   const age = L.age ?? 28 + r() * 20;
   if (age > 52) face['head/head-age-incr'] = Math.min(1, (age - 52) / 30);
   return { seed, gender: g, age, race: { african: af, asian: as, caucasian: ca }, muscle: Math.max(0, Math.min(1, 0.35 + (build - 0.9) * 1.4 + (L.fem ? -.12 : .22) + (r() - .5) * .2)),
