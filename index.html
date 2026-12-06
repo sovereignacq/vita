@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>VITA — Port Sterling</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700&family=Archivo+Narrow:wght@500;700&family=Bodoni+Moda:ital,wght@0,500;0,700;1,500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a prestige life-sim — calm, confident, black and gold like the concept doc.
+   IDEA: the HUD behaves like a citizen's file and a phone: facts, not gauges.
+   PICTURE: the 3D city is the picture; UI sits on glass at the edges.
+   COLOUR and TYPE: ink #0b0b0c, gold #d4af37, cream #f3ead7; Bodoni Moda wordmark, Archivo UI.
+   LAYOUT: full-bleed canvas; clock top-left, minimap top-right, needs bottom-left, prompts bottom-centre. */
+:root{color-scheme:dark;--ink:#0b0b0c;--glass:rgba(12,12,14,.78);--gold:#d4af37;--gold2:#f1d57a;--cream:#f3ead7;--mute:#a59f92;--bad:#e5534b;--good:#57c785;--warn:#e9a23b}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#000;color:var(--cream);font:15px/1.45 Archivo,system-ui,sans-serif;overflow:hidden;user-select:none}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+button{font:600 14px Archivo,sans-serif;color:var(--ink);background:var(--gold);border:0;border-radius:6px;padding:10px 16px;min-height:40px;cursor:pointer}
+button:hover{background:var(--gold2)} button:focus-visible{outline:2px solid var(--cream);outline-offset:2px}
+button.ghost{background:transparent;color:var(--cream);border:1px solid rgba(212,175,55,.5)} button.ghost:hover{background:rgba(212,175,55,.12)}
+button:disabled{opacity:.4;cursor:not-allowed}
+.hide{display:none!important}
+.card{background:var(--glass);backdrop-filter:blur(8px);border:1px solid rgba(212,175,55,.28);border-radius:10px}
+/* Loading + title */
+#load,#title{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 30%,#1b1710,#000 70%);z-index:50}
+.word{font:700 clamp(64px,12vw,150px)/1 'Bodoni Moda',serif;letter-spacing:.32em;color:var(--gold);text-indent:.32em;text-align:center}
+.tag{font:italic 500 clamp(16px,2.2vw,22px)/1.3 'Bodoni Moda',serif;color:var(--cream);text-align:center;margin:10px 0 28px}
+.bar{width:min(420px,80vw);height:3px;background:#2a2620;border-radius:2px;overflow:hidden}.bar i{display:block;height:100%;width:0;background:var(--gold);transition:width .2s}
+#title .menu{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+#title .foot{position:absolute;bottom:18px;left:0;right:0;text-align:center;color:var(--mute);font-size:13px;padding:0 16px}
+/* Intake */
+#intake{position:fixed;inset:0;z-index:45;display:grid;grid-template-columns:minmax(0,460px) minmax(0,1fr);pointer-events:none}#intake .pane,#intake .nav{pointer-events:auto}
+#intake .pane{grid-column:1;overflow:auto;padding:28px 28px 90px;border-right:1px solid rgba(212,175,55,.25);background:rgba(10,10,11,.94)}
+#intake h2{font:700 30px/1.1 'Bodoni Moda',serif;color:var(--gold);margin:0 0 4px}
+#intake .sub{color:var(--mute);margin:0 0 18px}
+#intake .blk{margin:0 0 18px}#intake .blk>b{display:block;font:700 13px 'Archivo Narrow';color:var(--gold);letter-spacing:.04em;margin-bottom:8px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}.chip{background:#17161a;color:var(--cream);border:1px solid #39352c;border-radius:20px;padding:8px 13px;font:500 14px Archivo;min-height:38px}
+.chip.on{background:var(--gold);color:var(--ink);border-color:var(--gold)}.chip small{display:block;color:inherit;opacity:.7;font-size:12px}
+#intake input[type=text],#intake input[type=number]{width:100%;font:16px Archivo;padding:10px 12px;border-radius:6px;border:1px solid #39352c;background:#141316;color:var(--cream)}
+.swatches{display:flex;gap:6px;flex-wrap:wrap}.sw{width:30px;height:30px;border-radius:50%;border:2px solid transparent;cursor:pointer}.sw.on{border-color:var(--gold);box-shadow:0 0 0 2px #000 inset}
+#intake .nav{position:fixed;bottom:0;left:0;width:min(460px,100vw);display:flex;gap:10px;justify-content:space-between;padding:14px 28px;background:rgba(10,10,11,.97);border-top:1px solid rgba(212,175,55,.25)}
+.read{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;margin:8px 0 16px}.read dt{color:var(--mute)}.read dd{margin:0}
+@media(max-height:500px) and (orientation:landscape){#intake{grid-template-columns:minmax(0,54vw) minmax(0,1fr)}#intake .pane{padding:14px 18px 76px}#intake .nav{width:54vw;padding:10px 18px}#intake h2{font-size:24px}}
+@media(max-width:760px) and (orientation:portrait){#intake{grid-template-columns:1fr;grid-template-rows:40vh minmax(0,1fr)}#intake .pane{grid-column:1;grid-row:2;border-right:0;border-top:1px solid rgba(212,175,55,.25);padding:18px 18px 84px;background:rgba(10,10,11,.96)}#intake .nav{width:100vw;padding:12px 18px}}
+/* HUD — GTA-style corners, Sims-style self card */
+#hud{position:fixed;inset:0;pointer-events:none;z-index:10;--glass:rgba(9,9,11,.58)}
+#hud .k{font-size:10px;padding:0 5px;margin-right:5px}
+#topr{position:absolute;top:16px;right:18px;text-align:right;pointer-events:auto}
+#money{font:700 30px/1 'Archivo Narrow';color:#7ddc8f;text-shadow:0 2px 8px #000,0 0 1px #000;letter-spacing:.01em}
+#clock{display:flex;flex-direction:column;align-items:flex-end;margin-top:4px;text-shadow:0 1px 5px #000}#cT{font:700 20px/1.1 'Archivo Narrow';color:#fff}#cD,#cW{font-size:12px;color:#e8e2d2}
+#speed{display:inline-flex;gap:2px;margin-top:6px;background:var(--glass);border-radius:6px;padding:2px}#speed button{min-height:24px;padding:2px 8px;font-size:11px;background:transparent;color:#ddd;border:0;border-radius:4px}#speed button.on{background:var(--gold);color:var(--ink)}
+#toasts{position:absolute;right:18px;top:150px;display:flex;flex-direction:column;gap:6px;align-items:flex-end;width:min(340px,60vw)}
+.toast{padding:9px 13px;font-size:13px;animation:tin .3s ease-out;max-width:100%;background:var(--glass);backdrop-filter:blur(6px);border:0;border-left:3px solid #888;border-radius:4px}.toast.gold{border-left-color:var(--gold)}.toast.warn{border-left-color:var(--warn)}.toast.bad{border-left-color:var(--bad)}
+@keyframes tin{from{transform:translateX(20px);opacity:0}}
+#radar{position:absolute;left:18px;bottom:18px;width:270px}
+#mapbox{position:relative;width:270px;height:170px;border-radius:10px;overflow:hidden;box-shadow:0 6px 22px rgba(0,0,0,.55);border:2px solid rgba(0,0,0,.6)}#mini{width:100%;height:100%;object-fit:cover;display:block}
+#compass{position:absolute;left:0;right:0;bottom:0;padding:3px 8px;font:700 11px 'Archivo Narrow';color:#fff;background:linear-gradient(transparent,rgba(0,0,0,.7));text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#needs{margin-top:6px}#nlist{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 6px}
+.need{display:flex;flex-direction:column;gap:2px;min-width:0;white-space:nowrap;font:700 10px 'Archivo Narrow';color:#eee;text-shadow:0 1px 3px #000;letter-spacing:.02em}.need i{height:5px;border-radius:3px;background:rgba(0,0,0,.55);overflow:hidden;display:block;box-shadow:0 0 0 1px rgba(0,0,0,.4)}.need i u{display:block;height:100%}
+#me{position:absolute;right:18px;bottom:18px;display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:center;background:var(--glass);backdrop-filter:blur(8px);padding:10px 12px;border-radius:12px;pointer-events:auto;min-width:250px}
+#plumb{width:22px;height:22px;transform:rotate(45deg) scaleY(1.35);border-radius:3px;background:linear-gradient(135deg,#b9ffb0,#2fb24c);box-shadow:0 0 14px rgba(80,230,110,.65);margin:4px 6px;animation:bob 3s ease-in-out infinite}
+@keyframes bob{50%{translate:0 -3px}}
+.mi b{display:block;font:700 16px 'Archivo Narrow';color:#fff}.mi span{font-size:12px;color:#cfc9b8}
+#quick{grid-column:1/-1;display:flex;gap:4px;margin-top:4px}#quick button{flex:1;min-height:30px;padding:3px 6px;font-size:11px;background:rgba(255,255,255,.06);color:#eee;border:1px solid rgba(255,255,255,.08);border-radius:6px}#quick button:hover{border-color:var(--gold)}
+#where{position:absolute;right:22px;bottom:150px;text-align:right;transition:opacity .8s;opacity:0}
+#where b{display:block;font:italic 700 30px/1 'Bodoni Moda',serif;color:#fff;text-shadow:0 2px 14px #000,0 0 2px #000}#where span{font-size:12px;color:#e8e2d2;text-shadow:0 1px 6px #000}
+#prompt{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);padding:9px 16px;font-weight:600;white-space:nowrap;background:var(--glass);backdrop-filter:blur(6px);border-radius:999px;color:#fff;font-size:14px}
+#prompt kbd,.k{display:inline-block;background:var(--gold);color:var(--ink);border-radius:4px;padding:1px 7px;margin-right:6px;font:700 12px Archivo}
+body.driving #me{display:none}
+#reticle{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;border:2px solid rgba(255,255,255,.85);border-radius:50%;box-shadow:0 0 4px #000;pointer-events:none}
+#reticle::after{content:'';position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px 0 0 -2px;background:#fff;border-radius:50%}
+#lockMark{position:absolute;width:34px;height:34px;margin:-17px 0 0 -17px;border:2px solid #ff4d4d;border-radius:50%;pointer-events:none;box-shadow:0 0 6px #000;transition:left .05s,top .05s}
+#gunHud{position:absolute;right:22px;bottom:150px;text-align:right;color:#fff;font:600 14px/1.3 Inter,sans-serif;text-shadow:0 1px 4px #000;pointer-events:none}
+#gunHud b{font:700 30px/1 'Archivo Narrow'}
+#hurtFx{position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 45%,rgba(160,0,0,.55));opacity:0;transition:opacity .5s;z-index:5}
+#speedo{position:absolute;right:22px;bottom:22px;text-align:right;font:700 44px/1 'Archivo Narrow';color:#fff;text-shadow:0 2px 10px #000}#speedo small{display:block;font:600 12px Archivo;color:#ddd}
+#obj{position:absolute;left:18px;top:16px;max-width:340px;padding:10px 14px 11px;background:var(--glass);backdrop-filter:blur(8px);border-left:3px solid var(--gold);border-radius:4px}
+#obj .oh{font:700 11px 'Archivo Narrow';color:var(--gold);letter-spacing:.08em;text-transform:uppercase}#obj .ot{font:700 17px/1.2 'Archivo Narrow';color:#fff;margin-top:2px}#obj .od{font-size:12px;color:#d6d0c0;margin-top:3px}
+#tip{position:absolute;left:18px;top:110px;max-width:340px;padding:10px 14px;background:rgba(0,0,0,.72);border-radius:4px;font-size:13px;line-height:1.45;color:#eee}#tip b{color:var(--gold)}
+#wants{position:absolute;left:18px;top:16px;width:250px;padding:9px 12px;background:var(--glass);backdrop-filter:blur(8px);border-radius:8px;pointer-events:auto}
+#wants h6{margin:0 0 5px;font:700 11px 'Archivo Narrow';color:var(--gold);letter-spacing:.08em;text-transform:uppercase}.want{display:grid;grid-template-columns:14px 1fr auto;gap:6px;align-items:start;font-size:12px;padding:3px 0;color:#eee}.want i{width:9px;height:9px;margin-top:3px;border:1.5px solid var(--gold);transform:rotate(45deg)}.want.done i{background:var(--gold)}.want em{font-style:normal;color:#7ddc8f;font-weight:700;font-size:11px}
+#obj:not(.hide)~#wants{top:auto;bottom:250px}
+#banner{position:absolute;left:0;right:0;top:28%;text-align:center;animation:bin .6s ease-out}#banner small{display:block;font:700 13px 'Archivo Narrow';letter-spacing:.2em;color:#fff;text-shadow:0 2px 8px #000}#banner b{display:block;font:italic 700 54px/1.05 'Bodoni Moda',serif;color:var(--gold);text-shadow:0 4px 24px #000}#banner span{font:600 15px Archivo;color:#7ddc8f;text-shadow:0 2px 8px #000}
+@keyframes bin{from{opacity:0;transform:scale(1.15)}}
+#call{position:absolute;right:18px;bottom:150px;width:330px;padding:14px;background:rgba(10,10,12,.9);border-radius:16px;border:1px solid rgba(212,175,55,.35);pointer-events:auto;animation:tin .35s ease-out}
+#call .cv{display:flex;gap:10px;align-items:center}#call i{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font:700 16px 'Archivo Narrow';font-style:normal;color:#111;background:var(--gold)}#call b{display:block;color:#fff}#call small{color:var(--mute);font-size:12px}#call p{margin:10px 0 0;font-size:14px;line-height:1.5;color:#eee;min-height:42px}#call .row{margin-top:10px}#call button{min-height:36px;padding:6px 14px}
+#hud:has(#call:not(.hide)) #where{opacity:0!important}
+#hud:has(#call:not(.hide)) #prompt{display:none}
+#beaconLbl{position:absolute;transform:translate(-50%,-100%);font:700 12px 'Archivo Narrow';color:#111;background:var(--gold);padding:2px 8px;border-radius:999px;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.5)}
+#hint{display:none}
+/* Panels */
+#panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,94vw);max-height:84vh;overflow:auto;z-index:30;padding:20px 22px}
+#panel h3{font:700 24px/1.15 'Bodoni Moda',serif;color:var(--gold);margin:0 0 4px}#panel .sub{color:var(--mute);margin:0 0 14px;font-size:14px}
+#panel .opts{display:grid;gap:8px}#panel .opts button{text-align:left;display:flex;justify-content:space-between;gap:10px;background:#1a1916;color:var(--cream);border:1px solid #3a352a}#panel .opts button:hover{border-color:var(--gold)}#panel .opts button span{color:var(--gold)}
+#panel .line{background:#151412;border-left:3px solid var(--gold);padding:10px 12px;margin:10px 0;border-radius:4px}
+.meter{display:grid;grid-template-columns:80px 1fr 40px;gap:8px;align-items:center;font-size:13px;margin:4px 0}.meter i{height:7px;background:#2a2722;border-radius:4px;overflow:hidden;display:block;position:relative}.meter i u{position:absolute;top:0;bottom:0;left:50%;background:var(--gold)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+/* Phone */
+#phone{position:fixed;right:24px;bottom:24px;width:340px;height:640px;max-height:calc(100vh - 48px);z-index:28;border-radius:34px;background:#0a0a0b;border:2px solid #333;box-shadow:0 20px 60px rgba(0,0,0,.7),0 0 0 6px #18181a;display:flex;flex-direction:column;overflow:hidden}
+#phone .top{display:flex;justify-content:space-between;padding:14px 22px 6px;font:600 13px Archivo}
+#phone .scr{flex:1;overflow:auto;padding:6px 16px 16px}
+#phone .apps{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;padding:16px 4px}
+.app{display:flex;flex-direction:column;align-items:center;gap:5px;font-size:11px;color:var(--cream);background:none;padding:0;min-height:0}.app i{width:56px;height:56px;border-radius:14px;display:grid;place-items:center;font:700 20px 'Archivo Narrow';color:#fff;font-style:normal}
+.app:hover{background:none}.app:hover i{filter:brightness(1.15)}
+#phone h4{font:700 20px 'Archivo Narrow';margin:6px 0 10px;color:var(--gold)}
+.post{border-bottom:1px solid #222;padding:10px 0}.post b{color:var(--cream)}.post .who{font-size:12px;color:var(--mute)}.post img{width:100%;border-radius:8px;margin-top:6px}.post.news b{color:var(--gold)}
+.li{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #222;font-size:13px;align-items:center}.li .r{color:var(--gold);white-space:nowrap}
+#phone .home{align-self:center;width:120px;height:5px;border-radius:3px;background:#555;margin:8px;cursor:pointer;min-height:5px;padding:0}
+/* Minigame */
+#mg{position:fixed;inset:0;z-index:40;display:grid;place-items:center;background:rgba(0,0,0,.55)}
+#mg .box{width:min(560px,94vw);padding:22px}#mg h3{font:700 24px 'Bodoni Moda',serif;color:var(--gold);margin:0 0 4px}
+.track{position:relative;height:34px;background:#221f1a;border-radius:6px;margin:18px 0;overflow:hidden}.track .zone{position:absolute;top:0;bottom:0;background:rgba(87,199,133,.55)}.track .needle{position:absolute;top:-4px;bottom:-4px;width:4px;background:var(--cream);box-shadow:0 0 8px #fff}
+.ticket{background:#f3ead7;color:#111;border-radius:6px;padding:12px;font:600 16px 'Archivo Narrow';margin:10px 0;min-height:60px}
+.big{font:700 40px 'Archivo Narrow';color:var(--gold)}
+#fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .45s;z-index:60;display:grid;place-items:center;font:italic 500 22px 'Bodoni Moda',serif;color:var(--gold)}
+#fade.on{opacity:1}
+/* Character sheet & big map */
+#sheet{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(860px,96vw);max-height:88vh;overflow:auto;z-index:29;padding:22px;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px}
+#sheet h3{grid-column:1/-1;margin:0;font:700 28px 'Bodoni Moda',serif;color:var(--gold)}#sheet h5{margin:0 0 8px;color:var(--gold);font:700 14px 'Archivo Narrow';letter-spacing:.05em}
+#bigmap{position:fixed;inset:4vh 4vw;z-index:29;padding:12px;display:flex;flex-direction:column}#bigmap canvas{flex:1;width:100%;min-height:0;cursor:crosshair;border-radius:6px;touch-action:none;-webkit-user-select:none;user-select:none}
+#bigmap .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);padding:8px 4px 0}#bigmap .legend{align-items:center;gap:8px}#bigmap .legend button{font:700 12px Inter,sans-serif;color:#eee;background:#1c1b19;border:1px solid #3a3730;border-radius:14px;padding:5px 10px;cursor:pointer}#bigmap .legend button:hover{border-color:var(--gold)}
+@media(max-width:700px){#phone{right:8px;left:8px;width:auto;bottom:8px}#radar{width:200px}#mapbox{width:200px;height:130px}#me{min-width:0}#obj,#tip{max-width:min(340px,calc(100vw - 150px))}}
+
+#touch{display:none}
+body.touch #touch{display:block;position:fixed;inset:0;pointer-events:none;z-index:35;-webkit-user-select:none;user-select:none}
+body.touch #touch.off{display:none}
+#touch button{pointer-events:auto;touch-action:none;font:700 13px Archivo;color:#f3ecd8;background:rgba(10,10,11,.62);border:1.5px solid rgba(212,175,55,.55);border-radius:999px;min-width:48px;min-height:48px;padding:0 14px;-webkit-tap-highlight-color:transparent}
+#touch button:active{background:rgba(212,175,55,.85);color:#111}
+#tTop{position:absolute;display:grid;grid-template-columns:1fr 1fr;gap:6px;top:calc(env(safe-area-inset-top) + 214px);left:calc(env(safe-area-inset-left) + 10px);width:150px}
+#touch.busy #tTop{top:calc(env(safe-area-inset-top) + 8px);left:50%;transform:translateX(-50%);display:flex;width:auto}#touch.busy #tTop button:not(#tClose){display:none}
+#tTop button{min-height:34px;min-width:0;padding:0 8px;font-size:12px;border-radius:8px}
+#tClose{display:none}
+#touch.busy #stick,#touch.busy #tAct{display:none}
+#touch.busy #tClose{display:inline-block;background:rgba(212,175,55,.9);color:#111}
+#stick{pointer-events:auto;touch-action:none;position:absolute;left:calc(env(safe-area-inset-left) + 22px);bottom:calc(env(safe-area-inset-bottom) + 22px);width:140px;height:140px;border-radius:50%;background:radial-gradient(circle,rgba(0,0,0,.15),rgba(0,0,0,.45));border:2px solid rgba(212,175,55,.5)}
+#knob{position:absolute;left:43px;top:43px;width:54px;height:54px;border-radius:50%;background:rgba(212,175,55,.85);box-shadow:0 2px 10px rgba(0,0,0,.5);pointer-events:none}
+#tAct{position:absolute;right:calc(env(safe-area-inset-right) + 16px);bottom:calc(env(safe-area-inset-bottom) + 18px);display:grid;grid-template-columns:repeat(2,auto);gap:10px;align-items:end}
+#tAct .big{grid-row:span 2;width:84px;height:84px;font-size:16px;background:rgba(212,175,55,.82);color:#111}
+body.touch #me,body.touch #where{display:none}
+/* phone, portrait — four zones: map+needs+menu (top-left) | money+objective+toasts (top-right) | messages (middle-bottom) | controls (bottom 190px) */
+body.touch #radar{left:calc(env(safe-area-inset-left) + 10px);top:calc(env(safe-area-inset-top) + 10px);bottom:auto;width:150px}body.touch #mapbox{width:150px;height:110px}
+body.touch #nlist{grid-template-columns:repeat(2,1fr);gap:3px 8px}body.touch .need{font-size:9px}
+body.touch #topr{top:calc(env(safe-area-inset-top) + 10px);right:10px}body.touch #money{font-size:22px}body.touch #cT{font-size:16px}body.touch #cD{display:none}
+body.touch #obj{left:auto;right:10px;top:calc(env(safe-area-inset-top) + 112px);max-width:min(220px,calc(100vw - 186px));padding:8px 10px}body.touch #obj .ot{font-size:14px}body.touch #obj .od{display:none}
+body.touch #toasts{top:calc(env(safe-area-inset-top) + 196px);bottom:auto;right:10px;width:min(260px,calc(100vw - 186px))}
+body.touch #wants{display:block;left:10px;right:auto;top:calc(env(safe-area-inset-top) + 298px);bottom:auto;width:min(190px,46vw);padding:7px 9px}body.touch #wants .want{font-size:11px;padding:2px 0}body.touch #wants h6{cursor:pointer}#wants h6 .car{float:right;opacity:.7}#wants h6 .car::after{content:'▾'}#wants.flip h6 .car::after{content:'▸'}#wants.flip .want{display:none}#wants h6 .cnt{color:var(--mute);margin-left:6px;font-weight:600}
+body.touch #prompt{bottom:calc(env(safe-area-inset-bottom) + 200px);white-space:normal;max-width:calc(100vw - 40px);text-align:center}
+body.touch #tip{left:10px;right:10px;top:auto;bottom:calc(env(safe-area-inset-bottom) + 252px);max-width:none;font-size:12px}
+body.touch #call{left:10px;right:10px;width:auto;bottom:calc(env(safe-area-inset-bottom) + 200px)}
+#hud:has(#call:not(.hide)) #tip{display:none}
+body.touch #speedo{right:auto;left:50%;transform:translateX(-50%);bottom:auto;top:calc(env(safe-area-inset-top) + 12px);font-size:28px}
+body.touch #banner b{font-size:36px}
+/* phone, landscape — menu row top-centre, messages bottom-centre between the stick and the buttons */
+@media(orientation:landscape) and (max-height:500px){
+ body.touch #tTop{top:calc(env(safe-area-inset-top) + 8px);left:50%;transform:translateX(-50%);display:flex;width:auto}
+ body.touch #obj{top:calc(env(safe-area-inset-top) + 106px);max-width:min(230px,28vw)}
+ body.touch #toasts{top:calc(env(safe-area-inset-top) + 100px);right:auto;left:50%;transform:translateX(-50%);width:min(340px,40vw);align-items:center}
+ body.touch #prompt{bottom:calc(env(safe-area-inset-bottom) + 14px);max-width:min(420px,50vw)}
+ body.touch #tip{left:50%;right:auto;transform:translateX(-50%);width:min(420px,50vw);bottom:calc(env(safe-area-inset-bottom) + 64px)}
+ body.touch #call{left:50%;right:auto;transform:translateX(-50%);width:min(400px,52vw);bottom:calc(env(safe-area-inset-bottom) + 10px);padding:10px 12px}
+ body.touch #speedo{top:calc(env(safe-area-inset-top) + 54px)}
+ body.touch #stick{width:120px;height:120px}body.touch #knob{left:33px;top:33px}
+ body.touch #wants{left:calc(env(safe-area-inset-left) + 196px);right:auto;top:calc(env(safe-area-inset-top) + 60px);width:auto;min-width:118px;max-width:min(280px,36vw)}body.touch #wants .want{display:none}body.touch #wants.flip .want{display:grid}body.touch #wants.flip h6 .car::after{content:'▾'}body.touch #wants h6 .car::after{content:'▸'}body.touch #wants.flip{background:rgba(10,10,11,.88)}}
+#mg button{min-height:44px}
+.seq{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:16px 0 6px}.seq .sq{display:grid;place-items:center;width:62px;height:62px;border-radius:12px;background:#221f1a;border:2px solid #3a342b;font:700 26px 'Archivo Narrow',sans-serif;color:var(--cream);transition:transform .12s,background .12s}
+.seq .sq b{font-size:26px;line-height:1}.seq .sq i{font-style:normal;font-size:12px;opacity:.6;line-height:1}.seq .sq.cur{border-color:var(--gold);transform:scale(1.12);box-shadow:0 0 14px rgba(212,175,55,.45)}.seq .sq.ok{background:#1f4d33;border-color:#57c785;opacity:.75}.seq .sq.bad{background:#5a1f1c;border-color:#e5534b;animation:sqshake .25s}
+@keyframes sqshake{0%,100%{translate:0}25%{translate:-5px}75%{translate:5px}}
+.dpad{display:grid;grid-template-columns:repeat(3,64px);grid-template-rows:repeat(3,56px);gap:6px;justify-content:center;margin:8px 0}.dpad button{font-size:24px;padding:0;min-height:0!important}.dpad .dp-up{grid-area:1/2}.dpad .dp-left{grid-area:2/1}.dpad .dp-right{grid-area:2/3}.dpad .dp-down{grid-area:3/2}
+body:not(.touch) .dpad{grid-template-columns:repeat(3,48px);grid-template-rows:repeat(3,40px);opacity:.8}
+.toast.say{font-style:italic;border-left:3px solid var(--gold)}
+.padfocus{outline:3px solid var(--gold)!important;outline-offset:2px}
+html,body{overscroll-behavior:none}canvas#c{touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="load"><div><div class="word">VITA</div><div class="tag">Building Port Sterling…</div><div class="bar"><i id="lbar"></i></div><p id="lmsg" style="text-align:center;color:var(--mute);font-size:13px;margin-top:10px">Pouring the streets</p></div></div>
+<div id="title" class="hide"><div><div class="word">VITA</div><div class="tag">A life in Port Sterling. The city writes the story.</div>
+  <div class="menu"><button id="bNew">Start a new life</button><button id="bCont" class="ghost">Continue</button><button id="bHelp" class="ghost">Controls</button></div></div>
+  <div class="foot">Browser prototype of the VITA concept — systems proof ahead of the Unreal Engine 5 build. Port Sterling at 1:13 scale: 2.4 km region, 2,400+ enterable buildings, 1,400 named citizens.</div></div>
+<div id="intake" class="hide"><div class="pane" id="ipane"></div><div class="nav"><button class="ghost" id="iBack">Back</button><button id="iNext">Next</button></div></div>
+<div id="hud" class="hide"><div id="reticle" style="display:none"></div><div id="lockMark" style="display:none"></div><div id="gunHud" style="display:none"></div>
+  <div id="obj" class="hide"><div class="oh" id="oH"></div><div class="ot" id="oT"></div><div class="od" id="oD"></div></div>
+  <div id="tip" class="hide"></div>
+  <div id="wants" class="hide"></div>
+  <div id="topr"><div id="money">$0</div><div id="clock"><span id="cT">8:00 AM</span><span id="cD"></span><span id="cW"></span></div>
+    <div id="speed"><button data-s="0" title="Pause">❚❚</button><button data-s="1" class="on" title="Normal">1×</button><button data-s="6" title="Fast">6×</button><button data-s="30" title="Faster">30×</button></div></div>
+  <div id="toasts"></div>
+  <div id="radar"><div id="mapbox"><canvas id="mini" width="400" height="400"></canvas><div id="compass">N</div></div><div id="needs"><div id="nlist"></div></div></div>
+  <div id="me"><div id="plumb"></div><div class="mi"><b id="meName"></b><span id="mood"></span></div>
+    <div id="quick"><button data-q="p"><span class="k">P</span>Phone</button><button data-q="m"><span class="k">M</span>Map</button><button data-q="c"><span class="k">C</span>You</button><button data-q="h"><span class="k">H</span>Help</button></div></div>
+  <div id="where"><b id="wName"></b><span id="wBlurb"></span></div>
+  <div id="prompt" class="hide"></div>
+  <div id="speedo" class="hide"></div>
+  <div id="banner" class="hide"><small id="bnS"></small><b id="bnT"></b><span id="bnR"></span></div>
+  <div id="call" class="hide"><div class="cv"><i id="callAv"></i><div><b id="callWho"></b><small id="callSub"></small></div></div><p id="callLine"></p><div class="row" id="callBtns"></div></div>
+  <div id="beaconLbl" class="hide"></div>
+</div>
+<div id="hurtFx"></div>
+<div id="touch" class="off">
+  <div id="tTop"><button data-t="p">Phone</button><button data-t="m">Map</button><button data-t="c">You</button><button data-t="h">?</button><button data-t="x" id="tClose">Close</button></div>
+  <div id="stick"><div id="knob"></div></div>
+  <div id="tAct"><button data-t="e" class="big">Use</button><button data-t="f">Talk</button><button data-t="jump" id="tJump">Jump</button><button data-t="q" id="tFight">Fight</button><button data-t="r" id="tGun" style="display:none">Gun</button><button data-t="g">Mask</button></div>
+</div>
+<div id="panel" class="card hide"></div>
+<div id="phone" class="hide"><div class="top"><span id="pT">8:00</span><span>Loop+ ▮▮▮</span></div><div class="scr" id="pScr"></div><button class="home" id="pHome" aria-label="Home"></button></div>
+<div id="mg" class="hide"><div class="box card" id="mgBox"></div></div>
+<div id="sheet" class="card hide"></div>
+<div id="bigmap" class="card hide"><canvas id="bmc"></canvas><div class="legend"><span>Click to set a GPS waypoint</span><span style="color:#c0306a">■ El</span><span style="color:#d4af37">● You</span><span style="color:#57c785">● Home</span><span style="color:#5aa9e6">● Work</span><span>Esc to close</span></div></div>
+<div id="fade"></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module" src="js/game.js"></script>
+</body>
+</html>

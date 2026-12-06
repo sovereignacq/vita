@@ -1,0 +1,21 @@
+{
+  "note": "Canon El service lines (user-supplied Dec 6, 2026). Stations listed in running order. 139 listings, 25 transfer stations, 107 distinct stations. Ash Courts station (Red + Brown) sits 192 m from the Ash Courts entrance. Every district has at least 3 stations; Mesquite has 3 and Crown Island 4.",
+  "lines": [
+    { "id": "R", "color": "Red", "name": "River Line", "km": 18.2, "route": "Bell Basin Range to Iron Reach Jail: down Bell Lake's east shore through West Mercy, Ash Courts and Morrow, across the river to The Exchange, then east to Iron Reach",
+      "stations": ["Bell Basin Range", "Bell Basin", "Bell Lake", "Bell Basin School", "West Mercy", "Ash Courts", "Morrow", "Foundry Crossing", "The Exchange", "Exchange General", "Courthouse", "Sterling Zoo", "Iron Reach Bridge", "Iron Reach Jail", "Iron Reach Port", "South Docks", "Smelter Row", "Iron Reach School"] },
+    { "id": "B", "color": "Blue", "name": "Meridian Line", "km": 20.4, "route": "Northgate to Palma South: the airport line, through The Exchange, Southworks and Meridian International to Palma",
+      "stations": ["Northgate", "North Borough", "Canal Row", "Soundview", "North Exchange", "The Exchange", "Exchange General", "Bullion Row", "Southworks Market", "Southworks Stadium", "Southworks", "Southworks School", "Arcadia North", "Meridian North", "Meridian International", "Meridian School", "Quay School", "Quay Market", "Palma School", "Palma", "Palma South"] },
+    { "id": "G", "color": "Green", "name": "Bayshore Line", "km": 22.1, "route": "Sunset Pier to Sable Key School: along Pacific Row and the south coast, across the three causeways",
+      "stations": ["Sunset Pier", "Pacific Row", "Beach Gym", "Pacific North", "The Studios", "Arcadia South", "Arcadia Boulevard", "Meridian West", "Palma", "Palm Row", "Palma North", "Quay Junction", "Sterling Quay", "Harborwalk", "Quay Aquarium", "Sterling Quay Ferry Terminal", "Quay Marina", "Causeway Gate", "Hotel Strip", "Sable Key Marina", "Sable Key", "Sable Key School"] },
+    { "id": "O", "color": "Orange", "name": "Crosstown Line", "km": 17.6, "route": "Lumen Hills to Sterling Zoo: through Arcadia, Morrow and Southworks to The Exchange",
+      "stations": ["Lumen Hills", "Lumen Hills School", "Lumen Market", "Sterling Park Cemetery", "Arcadia", "Arcadia School", "Morrow South", "Morrow", "Foundry", "Champion Row", "Southworks Stadium", "Southworks East", "Quay Junction", "Exchange South", "The Exchange", "Courthouse", "Viaduct Park", "Lakefront Park", "Sterling Zoo"] },
+    { "id": "P", "color": "Purple", "name": "Crown Line", "km": 8.9, "route": "Exchange School to Crown Island: the only line crossing the Sound",
+      "stations": ["Exchange School", "The Exchange", "North Exchange", "Soundview", "North Borough", "Borough Heights", "Sound Gate", "Crown Park", "Crown Medical", "Crown Island"] },
+    { "id": "K", "color": "Pink", "name": "Northwest Line", "km": 21.8, "route": "The Exchange to Mesquite Clinic: the long arm through Lone Star and the wind farm",
+      "stations": ["The Exchange", "North Exchange", "North Borough", "Borough Market", "North Borough School", "Northgate", "Lone Star South", "Lone Star", "Lone Star Substation", "Lone Star School", "Ranch Row", "Wind Farm", "Mesquite", "Mesquite School", "Mesquite Clinic"] },
+    { "id": "Y", "color": "Yellow", "name": "West Side Line", "km": 19.3, "route": "Bell Basin North to Sunset Pier, past Sterling Park Cemetery",
+      "stations": ["Bell Basin North", "Bell Basin", "Bell Shore Preserve", "Bell Lake", "West Mercy", "West Morrow", "Lumen Ridge", "Lumen Hills", "Sterling Park Cemetery", "Ridgeview", "Arcadia West", "Arcadia", "The Studios", "Pacific Row School", "Shoreline", "Pacific Row", "Dune Row", "Sunset Pier"] },
+    { "id": "N", "color": "Brown", "name": "Southern Crosstown Line", "km": 16.2, "route": "Morrow Riverfront to Sterling Quay: through Ash Courts and the airport, the west side to the waterfront without going downtown",
+      "stations": ["Morrow Riverfront", "Morrow School", "Ash Courts School", "Ash Courts", "Arcadia East", "Ridge Junction", "Southworks South", "Warehouse Row", "Meridian West", "Meridian International", "Meridian East", "Palma East", "Palma Heights", "Palma", "Quay Junction", "Sterling Quay"] }
+  ]
+}

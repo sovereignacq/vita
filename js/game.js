@@ -1,0 +1,1536 @@
+// VITA prototype — main: renderer, player, camera, interactions, UI, phone, minigames, intake.
+import * as THREE from 'three';
+import * as M from './map.js';
+import * as AT from './atlas.js';
+import * as W from './world.js';
+import * as P from './people.js';
+import * as IN from './interiors.js';
+import * as Sim from './sim.js';
+import * as ST from './story.js';
+import * as A from './audio.js';
+import * as HB from './human.js';
+import * as TX from './tex.js';
+import * as PR from './props.js';
+import * as SG from './streets.js';
+import * as N from './nemesis.js';
+import * as GG from './gangs.js';
+import * as EM from './empire.js';
+import * as GN from './guns.js';
+import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+const { citizens } = P;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let S = null;
+
+// ---------- Renderer & scene ----------
+const renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6)); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05; renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(); scene.fog = new THREE.Fog(0xb8c4cf, 120, 900);
+const camera = new THREE.PerspectiveCamera(58, 1, .1, 5000);
+const sun = new THREE.DirectionalLight(0xfff1dc, 2.6); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); const sc = sun.shadow.camera; sc.left = sc.bottom = -70; sc.right = sc.top = 70; sc.near = 1; sc.far = 400; sun.shadow.bias = -.0004; sun.shadow.normalBias = .03; scene.add(sun, sun.target);
+const hemi = new THREE.HemisphereLight(0xcfe0f0, 0x4a4238, .9); scene.add(hemi);
+const pmrem = new THREE.PMREMGenerator(renderer); const envScene = new THREE.Scene(); const envSky = new THREE.Mesh(new THREE.SphereGeometry(10, 24, 12), new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true }));
+envScene.add(envSky); let envRT = null, envKey = -1;
+function refreshEnvMap() { const g = envSky.geometry; const pos = g.attributes.position; const cols = new Float32Array(pos.count * 3); const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) { const y = pos.getY(i) / 10; if (y > 0) c.copy(env.skyHor).lerp(env.skyTop, Math.pow(y, .6)); else c.setRGB(.18, .17, .16).lerp(env.skyHor, Math.max(0, 1 + y * 3) * .5); c.multiplyScalar(1 - env.night * .75); cols.set([c.r, c.g, c.b], i * 3); }
+  if (hdrMat) { hdrMat.color.setRGB(1, 1, 1).lerp(tmpC.set(0xffb27a), env.golden * .55).lerp(tmpC.set(0xaab4c0), env.overcast * .5).multiplyScalar(Math.max(.045, 1 - env.night * .955)); }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3)); if (envRT) envRT.dispose(); envRT = pmrem.fromScene(envScene, .04); scene.environment = envRT.texture; }
+const lampLights = []; for (let i = 0; i < 6; i++) { const l = new THREE.PointLight(0xffc77a, 0, 26, 1.6); scene.add(l); lampLights.push(l); }
+const headlight = new THREE.SpotLight(0xfff3d8, 0, 60, .5, .5, 1.2); scene.add(headlight, headlight.target);
+// Real-world light: a photographed city sky (CC0, Poly Haven via pmndrs/assets), tinted by time of day, feeds reflections + ambient.
+let hdrMat = null; import('../assets/city.js').then(m => { const bin = atob(m.default); const buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  const d = new EXRLoader().parse(buf.buffer); const tex = new THREE.DataTexture(d.data, d.width, d.height, d.format, d.type); tex.colorSpace = THREE.LinearSRGBColorSpace; tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.generateMipmaps = false; tex.flipY = false; tex.needsUpdate = true;
+  hdrMat = new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide }); envSky.material = hdrMat; envKey = -1; }).catch(e => console.warn('hdri', e));
+// Post: GTAO contact shading + bloom on capable machines; plain MSAA on phones.
+let GFX = (() => { try { return localStorage.getItem('vita_gfx') || (matchMedia('(pointer: coarse)').matches ? 'low' : 'high'); } catch (e) { return 'high'; } })();
+let fx = null;
+function setupFx() { if (GFX !== 'high') return; try { const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: 4 }); const comp = new EffectComposer(renderer, rt); const rp = new RenderPass(scene, camera); comp.addPass(rp);
+  const ao = new GTAOPass(scene, camera, innerWidth, innerHeight); ao.blendIntensity = .85; ao.updateGtaoMaterial({ radius: .6, distanceExponent: 1.4, thickness: 1, scale: 1 }); comp.addPass(ao); comp.addPass(new ShaderPass({ uniforms: { tDiffuse: { value: null } }, vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main() { vec4 c = texture2D(tDiffuse, vUv); bvec4 bad = isnan(c); if (any(bad) || any(isinf(c))) c = vec4(0.0, 0.0, 0.0, 1.0); gl_FragColor = clamp(c, 0.0, 48.0); }' })); // guard: one bad pixel must never black out the frame through bloom
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), .32, .55, .92); comp.addPass(bloom); comp.addPass(new OutputPass()); fx = { comp, rp, ao, bloom }; } catch (e) { console.warn('fx off', e); fx = null; } }
+function disposeFx() { if (!fx) return; try { fx.ao.dispose?.(); fx.bloom.dispose?.(); fx.comp.dispose?.(); fx.comp.renderTarget1?.dispose(); fx.comp.renderTarget2?.dispose(); } catch (e) {} fx = null; }
+// switch graphics live (no reload): High builds the post chain, Fast tears it down
+function setGfx(v) { GFX = v; try { localStorage.setItem('vita_gfx', v); } catch (e) {} disposeFx(); if (v === 'high') { setupFx(); resize(); } }
+// a phone that can't keep up on High drops itself to Fast instead of grinding
+let slowT = 0; function watchFps(raw) { if (!fx) { slowT = 0; return; } slowT = raw > .055 && raw < .25 ? slowT + raw : Math.max(0, slowT - raw * .5); if (slowT > 4) { slowT = 0; setGfx('low'); notify('Graphics switched to Fast — this device was struggling on High.', 'warn'); } }
+function render(sc) { if (fx) { fx.rp.scene = sc; fx.ao.scene = sc; fx.comp.render(); } else renderer.render(sc, camera); }
+function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (fx) fx.comp.setSize(w, h); }
+setupFx(); addEventListener('resize', resize); resize();
+
+// ---------- Boot ----------
+const cv = document.getElementById('c'); let mode = 'load'; let speed = 1; const input = {}; let yaw = Math.PI, pitch = .32, dist = 6.5; let player = null; let interior = null; let carMesh = null, hotMesh = null; let driving = null;
+const walkers = new P.Walkers(scene), traffic = new P.Traffic(scene); const parkedMeshes = new Map();
+let mapCanvas = null, bigMapCanvas = null;
+setTimeout(async () => {
+  // real skinned citizens (MakeHuman CC0 kit); the old primitive figures remain as a fallback
+  const surfP = TX.loadSurfaces().catch(e => { console.warn('photo surfaces failed to load; keeping drawn ones', e); return null; }); // decode in parallel
+  try { $('lmsg').textContent = 'Loading people…'; await HB.load(); } catch (e) { console.warn('citizen body kit failed to load; using simple figures', e); }
+  try {
+    W.build(scene, p => { $('lbar').style.width = (p * 100) + '%'; });
+    { const S = await surfP; if (S) W.applySurfaces(S); } SG.build(scene);
+    PR.load(scene).then(n => console.info('props placed', JSON.stringify(n))).catch(e => console.warn('props failed to load', e));
+    P.genPopulation(2600); GG.init(); P.genParked(); mapCanvas = renderRegionMap(false); bigMapCanvas = renderRegionMap(true);
+  } catch (e) { $('lmsg').textContent = 'Error: ' + e.message; console.error(e); return; }
+  $('load').classList.add('hide'); showTitle();
+}, 60);
+
+// ---------- Title ----------
+function showTitle() { mode = 'title'; $('title').classList.remove('hide'); $('hud').classList.add('hide'); $('bCont').disabled = !Sim.hasSave();
+  { const ex = M.stationByName('The Exchange').pos, mo = M.stationByName('Morrow Riverfront').pos; camShow = { x: mo[0] + 30, z: mo[1] + 70, tx: ex[0], tz: ex[1], y: 22 }; } envHour = 15.3; }
+let camShow = null, envHour = null;
+$('bNew').onclick = () => { $('title').classList.add('hide'); startIntake(); };
+$('bCont').onclick = () => { const s = Sim.load(); if (!s) { notify('No save found.'); return; } $('title').classList.add('hide'); beginPlay(s); };
+$('bHelp').onclick = () => showHelp();
+
+// ---------- Intake: your file, not a questionnaire ----------
+const FILE = { name: '', age: 24, household: 'own', livelihood: 'working', circumstance: 'newintown', want: 'condo', traits: [], look: P.randomLook(Date.now() % 9999 | 0), noms: [], swap: false };
+FILE.look.coat = true;
+const BLOCKS = {
+  household: [['own', 'On your own'], ['family', 'With family'], ['partner', 'With a partner']],
+  livelihood: [['working', 'Working'], ['school', 'In school'], ['between', 'Between things'], ['hustling', 'Hustling']],
+  circumstance: [['graduated', 'Just graduated'], ['released', 'Just released'], ['newintown', 'New in town'], ['splitup', 'Just split up'], ['caring', 'Caring for somebody'], ['aname', 'A name in this town'], ['nobody', 'Nobody knows you']],
+  want: [['condo', 'The condo'], ['name', 'The name'], ['debtfree', 'Debt-free'], ['out', 'Getting out']],
+};
+let iStep = 0; let preview = null;
+function nominations() { const t = {}; const add = (...a) => a.forEach(x => t[x] = (t[x] || 0) + 1);
+  ({ working: () => add('Practical', 'Ambitious'), school: () => add('Bookish', 'Creative'), between: () => add('Patient', 'Loner'), hustling: () => add('Sly', 'Rebellious') })[FILE.livelihood]();
+  ({ graduated: () => add('Ambitious', 'Bookish'), released: () => add('Stubborn', 'Cautious', 'Sly'), newintown: () => add('Charmer', 'Cautious'), splitup: () => add('Loyal', 'Hot-Headed'), caring: () => add('Generous', 'Patient', 'Loyal'), aname: () => add('Charmer', 'Ambitious'), nobody: () => add('Loner', 'Practical') })[FILE.circumstance]();
+  ({ own: () => add('Stubborn'), family: () => add('Loyal'), partner: () => add('Generous') })[FILE.household]();
+  ({ condo: () => add('Ambitious'), name: () => add('Creative', 'Charmer'), debtfree: () => add('Practical', 'Patient'), out: () => add('Rebellious', 'Athletic') })[FILE.want]();
+  const list = Object.entries(t).sort((a, b) => b[1] - a[1]).map(x => x[0]); for (const x of ['Honest', 'Athletic', 'Creative', 'Loyal']) if (list.length < 6 && !list.includes(x)) list.push(x); return list.slice(0, 6); }
+function startIntake() { mode = 'intake'; iStep = 0; $('intake').classList.remove('hide'); if (!preview) { preview = P.makeHuman(FILE.look); scene.add(preview); } renderIntake(); }
+function rebuildPreview() { if (preview) scene.remove(preview); preview = P.makeHuman(FILE.look); scene.add(preview); }
+function chipRow(key, opts, sel, multi) { return `<div class="chips">${opts.map(([v, l, s]) => `<button class="chip ${(multi ? sel.includes(v) : sel === v) ? 'on' : ''}" data-k="${key}" data-v="${v}">${esc(l)}${s ? `<small>${esc(s)}</small>` : ''}</button>`).join('')}</div>`; }
+function renderIntake() {
+  const p = $('ipane'); $('iBack').disabled = iStep === 0; $('iNext').textContent = iStep === 4 ? 'Begin your life' : 'Next';
+  if (iStep === 0) p.innerHTML = `<h2>The Intake</h2><p class="sub">Your file, not a questionnaire. Plain facts — the city reads the life out of them.</p>
+    <div class="blk"><b>Name</b><input type="text" id="fName" maxlength="24" value="${esc(FILE.name)}" placeholder="First and last name"></div>
+    <div class="blk"><b>Sex</b>${chipRow('fem', [['0', 'Male'], ['1', 'Female']], FILE.look.fem ? '1' : '0')}</div>
+    <div class="blk"><b>Age</b><input type="number" id="fAge" min="17" max="70" value="${FILE.age}"><p class="sub" style="margin-top:6px">Players control characters from 17 up.</p></div>
+    <div class="blk"><b>Household — who's in the house on day one</b>${chipRow('household', BLOCKS.household, FILE.household)}</div>`;
+  if (iStep === 1) p.innerHTML = `<h2>Your file</h2><p class="sub">Nobody picks Rich, Mid, or Broke. Money, debt, district and network are outputs of this — never picks.</p>
+    <div class="blk"><b>Livelihood — how money comes in</b>${chipRow('livelihood', BLOCKS.livelihood, FILE.livelihood)}</div>
+    <div class="blk"><b>Circumstance — the one defining fact</b>${chipRow('circumstance', BLOCKS.circumstance, FILE.circumstance)}</div>
+    <div class="blk"><b>The Want — direction, not placement</b>${chipRow('want', BLOCKS.want, FILE.want)}</div>`;
+  if (iStep === 2) { FILE.noms = nominations(); FILE.traits = FILE.traits.filter(t => FILE.noms.includes(t) || FILE.swap === t);
+    p.innerHTML = `<h2>Trait nominations</h2><p class="sub">Your life surfaced these. Pick three. They follow you for life and cut both ways.</p>
+    <div class="blk"><b>Nominated (${FILE.traits.length}/3)</b>${chipRow('trait', FILE.noms.map(t => [t, t]), FILE.traits, true)}</div>
+    <div class="blk"><b>One swap from the full list (optional)</b>${chipRow('swap', P.TRAITS.filter(t => !FILE.noms.includes(t)).map(t => [t, t]), FILE.traits, true)}</div>`; }
+  if (iStep === 3) { const L = FILE.look; const sw = (k, arr) => `<div class="swatches">${arr.map(c => `<span class="sw ${L[k] === c ? 'on' : ''}" data-look="${k}" data-c="${c}" style="background:${c}"></span>`).join('')}</div>`;
+    p.innerHTML = `<h2>Create-a-Style</h2><p class="sub">Any colour, any piece. The full wheel is yours.</p>
+    <div class="blk"><b>Sex</b>${chipRow('fem', [['0', 'Male'], ['1', 'Female']], FILE.look.fem ? '1' : '0')}</div><div class="blk"><b>Skin</b>${sw('skin', P.PALETTES.SKIN)}</div><div class="blk"><b>Hair colour</b>${sw('hair', P.PALETTES.HAIR)}</div>
+    <div class="blk"><b>Hair</b>${chipRow('hairStyle', ['short', 'long', 'buzz', 'bun', 'curly', 'none'].map(x => [x, x[0].toUpperCase() + x.slice(1)]), L.hairStyle)}</div>
+    <div class="blk"><b>Top / coat · Pants · Shoes</b><div class="chips"><input type="color" id="cTop" value="${L.top}"><input type="color" id="cPants" value="${L.pants}"><input type="color" id="cShoes" value="${L.shoes}"></div></div>
+    <div class="blk"><b>Height</b><input type="range" id="cH" min="0.9" max="1.1" step="0.01" value="${L.height}" style="width:100%"></div>
+    <div class="blk"><b>Build</b><input type="range" id="cB" min="0.85" max="1.2" step="0.01" value="${L.build}" style="width:100%"></div>`; }
+  if (iStep === 4) { FILE.name = FILE.name || 'Alex Rivera'; resetPreviewNetwork(); const s = Sim.newState(FILE); window.__preview = s; const home = s.home >= 0 ? M.lots[s.home] : null; const job = s.jobs[0];
+    p.innerHTML = `<h2>The Read</h2><p class="sub">Deterministic placement. This is where the math lands a life like yours.</p>
+    <dl class="read"><dt>Name</dt><dd>${esc(s.name)}, ${s.age} · ${FILE.look.fem ? 'Female' : 'Male'}</dd><dt>Traits</dt><dd>${s.traits.join(' · ')}</dd>
+    <dt>Housing</dt><dd>${home ? `${esc(home.name)}, ${esc(home.district)} — ${s.lease === 'own' ? 'owned' : s.lease === 'family' ? 'the family home' : M.lots[s.home].rent.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }) + '/mo lease'}` : 'Somebody\'s couch. It isn\'t yours.'}</dd>
+    <dt>Cash</dt><dd>${Sim.fmtMoney(s.money)}</dd><dt>Debt</dt><dd>${s.debts.length ? s.debts.map(d => `${d.name} ${Sim.fmtMoney(d.bal)}`).join(', ') : 'None'}</dd>
+    <dt>Work</dt><dd>${job ? `${Sim.jobDef(job).title} at ${esc(M.lots[job.venue].name)} — ${Sim.fmtMoney(Sim.wageOf(job))}/hr, shifts at ${job.start}:00` : 'Nothing lined up'}</dd>
+    <dt>Record</dt><dd>${s.record.length ? 'Yes — it\'s already written' : 'Clean'}</dd>
+    <dt>Who knows you</dt><dd>${s.contacts.map(id => esc(citizens[id].name) + (citizens[id].rel === 'partner' ? ' (partner)' : citizens[id].rel === 'family' ? ' (family)' : '')).join(', ') || 'Nobody yet'}</dd>
+    <dt>Warm skills</dt><dd>${Object.entries(s.skills).filter(([, v]) => v > 0).map(([k, v]) => k + ' ' + v).join(', ') || 'None — everything starts cold'}</dd></dl>
+    <p class="sub">The pressure in Sterling comes from wanting more. Work pays — $22–$38 an hour at the bottom of the ladders. Crime pays faster and risks everything. It's your call.</p>`; }
+  p.querySelectorAll('.chip').forEach(b => b.onclick = () => { const k = b.dataset.k, v = b.dataset.v;
+    if (k === 'trait' || k === 'swap') { const has = FILE.traits.includes(v); if (has) FILE.traits = FILE.traits.filter(x => x !== v); else if (FILE.traits.length < 3) { if (k === 'swap') { FILE.traits = FILE.traits.filter(x => FILE.noms.includes(x)); if (FILE.traits.length >= 3) return; FILE.swap = v; } FILE.traits.push(v); } }
+    else if (k === 'hairStyle') { FILE.look.hairStyle = v; rebuildPreview(); } else if (k === 'fem') { const f = v === '1'; if (f !== !!FILE.look.fem) { FILE.look.fem = f; const hs = FILE.look.hairStyle; if (f && (hs === 'buzz' || hs === 'short' || hs === 'none')) FILE.look.hairStyle = 'long'; if (!f && (hs === 'long' || hs === 'bun')) FILE.look.hairStyle = 'short'; FILE.look.seed = undefined; } if (preview) rebuildPreview(); } else FILE[k] = v; renderIntake(); });
+  p.querySelectorAll('.sw').forEach(s => s.onclick = () => { FILE.look[s.dataset.look] = s.dataset.c; rebuildPreview(); renderIntake(); });
+  const bind = (id, k, num) => { const e = $(id); if (e) e.oninput = () => { FILE.look[k] = num ? +e.value : e.value; rebuildPreview(); }; };
+  bind('cTop', 'top'); bind('cPants', 'pants'); bind('cShoes', 'shoes'); bind('cH', 'height', 1); bind('cB', 'build', 1);
+  const n = $('fName'); if (n) n.oninput = () => FILE.name = n.value; const a = $('fAge'); if (a) a.oninput = () => FILE.age = Math.max(17, Math.min(70, +a.value || 17));
+}
+function resetPreviewNetwork() { const s = window.__preview; if (!s) return; for (const id of s.contacts) { const c = citizens[id]; c.met = c.num = false; c.aff = c.trust = 0; c.rel = null; if (id === s.partner) c.status = 'single'; } for (const j of s.jobs) {} window.__preview = null; }
+$('iNext').onclick = () => { if (iStep === 0 && !FILE.name.trim()) { $('fName').focus(); $('fName').placeholder = 'Your file needs a name'; return; } if (iStep === 2 && FILE.traits.length !== 3) { notify('Pick exactly three traits.'); return; }
+  if (iStep === 4) { const s = window.__preview; window.__preview = null; scene.remove(preview); preview = null; $('intake').classList.add('hide'); beginPlay(s, true); return; } iStep++; renderIntake(); };
+$('iBack').onclick = () => { if (iStep > 0) { if (iStep === 4) resetPreviewNetwork(); iStep--; renderIntake(); } };
+
+// ---------- Play ----------
+function beginPlay(s, fresh) {
+  S = s; Sim.setState(s); mode = 'play'; camShow = null; envHour = null; $('hud').classList.remove('hide');
+  player = { g: P.makeHuman(S.look), x: 0, z: 0, y: 0, vy: 0, rot: 0, spd: 0, phase: 0 }; scene.add(player.g);
+  const spawnLot = S.home >= 0 ? M.lots[S.home] : S.couch >= 0 ? M.lots[S.couch] : M.lots.find(L => L.type === 'shelter');
+  if (S.pos) { player.x = S.pos.x; player.z = S.pos.z; } else { player.x = spawnLot.door.x + spawnLot.door.nx * 2; player.z = spawnLot.door.z + spawnLot.door.nz * 2; yaw = Math.atan2(-spawnLot.door.nx, -spawnLot.door.nz); player.rot = Math.atan2(spawnLot.door.nx, spawnLot.door.nz); }
+  N.migrate(); GN.bind(S); S.gunSel = -1; setMaskVisual(); if (S.car) spawnOwnCar(); lastHourAbs = Math.floor(S.t / 60); lastDistrict = '';
+  if (fresh) { S.born = S.t; Sim.save(); }
+  $('meName').textContent = S.name; ST.begin(S, !!fresh); A.start();
+  if (S.inside != null) { const L = M.lots[S.inside]; S.inside = null; enterLot(L, true); }
+}
+
+// ---------- Input ----------
+addEventListener('keydown', e => { const k = e.key.toLowerCase(); if (e.target.tagName === 'INPUT') return; input[k] = true;
+  if (mode !== 'play') return; if (mgActive) { mgKey(k, e); return; }
+  if (k === 'escape') { closeAll(); return; }
+  if (!$('panel').classList.contains('hide') && k !== 'p') return;
+  if (k === 'e') interact(); if (k === 'f') talkNearest(); if (k === 'q') { if (GN.drawn() && !driving) fireHeld = true; else punch(); } if (k === 'r') cycleGun(); if (k === 'p' || k === 'tab') { e.preventDefault(); togglePhone(); } if (k === 'm') toggleBigMap(); if (k === 'c') toggleSheet(); if (k === 'h') showHelp(); if (k === 'g') toggleMask();
+  if (k === ' ' && !driving && player && player.y <= 0.01) { player.vy = 4.2; Sim.addXp('Movement', .2); }
+});
+addEventListener('keyup', e => { input[e.key.toLowerCase()] = false; if (e.key.toLowerCase() === 'q') fireHeld = false; });
+// mouse: with a gun out, the left button fires (hold for automatic fire)
+$('c').addEventListener('pointerdown', e => { if (mode === 'play' && e.pointerType === 'mouse' && e.button === 0 && GN.drawn() && !driving && !mgActive && $('panel').classList.contains('hide')) fireHeld = true; });
+addEventListener('pointerup', e => { if (e.pointerType === 'mouse') fireHeld = false; });
+// ---------- Touch controls ----------
+const stick = { x: 0, y: 0, brake: false };
+const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+if (isTouch) { document.body.classList.add('touch'); setupTouch(); }
+function setupTouch() {
+  const T = $('touch'), base = $('stick'), knob = $('knob'); let sid = null, cx = 0, cy = 0; const R = 56;
+  const move = e => { let dx = e.clientX - cx, dy = e.clientY - cy; const l = Math.hypot(dx, dy); if (l > R) { dx *= R / l; dy *= R / l; } stick.x = dx / R; stick.y = dy / R; knob.style.transform = `translate(${dx}px,${dy}px)`; };
+  base.addEventListener('pointerdown', e => { e.preventDefault(); sid = e.pointerId; base.setPointerCapture(sid); const r = base.getBoundingClientRect(); cx = r.left + r.width / 2; cy = r.top + r.height / 2; move(e); });
+  base.addEventListener('pointermove', e => { if (e.pointerId === sid) move(e); });
+  const end = e => { if (e.pointerId !== sid) return; sid = null; stick.x = stick.y = 0; knob.style.transform = ''; };
+  base.addEventListener('pointerup', end); base.addEventListener('pointercancel', end);
+  const acts = { g: () => toggleMask(), e: () => interact(), f: () => talkNearest(), q: () => { if (GN.drawn() && !driving) fireHeld = true; else punch(); }, r: () => cycleGun(), p: () => togglePhone(), m: () => toggleBigMap(), c: () => toggleSheet(), h: () => showHelp(), x: () => closeAll(),
+    jump: () => { if (!driving && player && player.y <= 0.01) { player.vy = 4.2; Sim.addXp('Movement', .2); } } };
+  T.querySelectorAll('[data-t]').forEach(b => { const k = b.dataset.t;
+    b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (mode !== 'play' || mgActive) return; if (k === 'jump' && driving) { stick.brake = true; return; } acts[k] && acts[k](); });
+    const up = () => { if (k === 'jump') stick.brake = false; if (k === 'q') fireHeld = false; }; b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); });
+  $('needs').addEventListener('click', () => $('needs').classList.toggle('open'));
+  setInterval(() => { $('tClose').style.visibility = mgActive ? 'hidden' : ''; const busy = mode !== 'play' || !!mgActive || !$('panel').classList.contains('hide') || !$('phone').classList.contains('hide') || !$('sheet').classList.contains('hide') || !$('bigmap').classList.contains('hide');
+    T.classList.toggle('busy', busy); T.classList.toggle('off', mode !== 'play'); $('tJump').textContent = driving ? 'Brake' : 'Jump'; if (busy && sid == null) { stick.x = stick.y = 0; } }, 150);
+  // pinch to zoom
+  const pts = new Map(); let pd = 0;
+  cv.addEventListener('pointerdown', e => { pts.set(e.pointerId, e); if (pts.size === 2) { const [a, b] = [...pts.values()]; pd = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); } });
+  cv.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, e); if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (pd) dist = Math.max(2.5, Math.min(interior ? 26 : 40, dist * pd / d)); pd = d; drag = null; } });
+  const pe = e => { pts.delete(e.pointerId); pd = 0; }; cv.addEventListener('pointerup', pe); cv.addEventListener('pointercancel', pe);
+}
+// ---------- Controller (standard gamepad mapping) ----------
+// On foot: left stick move, right stick camera, A use, X talk, Y jump, RB punch, LB character, View map, Menu phone, B close.
+// Driving: left stick steer, RT gas, LT brake/reverse, X handbrake, A get out. Menus: d-pad / stick to move, A select, B back.
+const pad = { prev: [], t: -1e9, owns: false, focus: 0, rep: 0 };
+function padUsedRecently() { return performance.now() - pad.t < 20000; }
+function padOverlay() { for (const id of ['mg', 'call', 'panel', 'phone', 'sheet', 'bigmap', 'intake', 'title']) { const el = $(id); if (el && !el.classList.contains('hide') && el.getClientRects().length) return el; } return null; }
+function padButtons(el) { return [...el.querySelectorAll('button, .chip, [data-app]')].filter(b => !b.disabled && b.getClientRects().length && !b.closest('.hide')); }
+function padPoll(dt) { const gps = navigator.getGamepads ? navigator.getGamepads() : []; let g = null; for (const q of gps) if (q && q.connected) { g = q; break; } if (!g) return;
+  const B = g.buttons.map(b => b.pressed || b.value > .5), ax = g.axes, dz = v => Math.abs(v) < .18 ? 0 : v; const down = i => B[i] && !pad.prev[i];
+  if (B.some(x => x) || ax.some(v => Math.abs(v) > .4)) { pad.t = performance.now(); document.body.classList.add('pad'); }
+  const lx = dz(ax[0] || 0), ly = dz(ax[1] || 0), rx = dz(ax[2] || 0), ry = dz(ax[3] || 0);
+  const ov = padOverlay();
+  // stick or d-pad as a 4-way pulse for menus and minigames
+  pad.rep -= dt; let nav = null; const dU = B[12] || ly < -.6, dD = B[13] || ly > .6, dL = B[14] || lx < -.6, dR = B[15] || lx > .6;
+  if ((dU || dD || dL || dR) && pad.rep <= 0) { nav = dU ? 'up' : dD ? 'down' : dL ? 'left' : 'right'; pad.rep = pad.navHeld ? .16 : .35; pad.navHeld = true; } if (!(dU || dD || dL || dR)) { pad.navHeld = false; pad.rep = 0; }
+  if (mgActive && mgActive.seq) { // sequence minigame: d-pad or the face-button diamond
+    const face = down(3) ? 'up' : down(1) ? 'right' : down(0) ? 'down' : down(2) ? 'left' : null; const dp = down(12) ? 'up' : down(15) ? 'right' : down(13) ? 'down' : down(14) ? 'left' : null;
+    if (face || dp) mgActive.dir(face || dp); if (down(8) || down(9)) $('mgSkip')?.click(); pad.prev = B; return; }
+  if (ov) { const bs = padButtons(ov); if (bs.length) { pad.focus = Math.max(0, Math.min(bs.length - 1, pad.focus));
+      if (nav) { const cur = bs[pad.focus].getBoundingClientRect(), cx = cur.left + cur.width / 2, cy = cur.top + cur.height / 2; let best = -1, bd = 1e9;
+        bs.forEach((b, i) => { if (i === pad.focus) return; const r = b.getBoundingClientRect(), x = r.left + r.width / 2 - cx, y = r.top + r.height / 2 - cy; const along = nav === 'up' ? -y : nav === 'down' ? y : nav === 'left' ? -x : x, side = nav === 'up' || nav === 'down' ? Math.abs(x) : Math.abs(y); if (along < 4) return; const sc = along + side * 2.5; if (sc < bd) { bd = sc; best = i; } });
+        if (best < 0) best = (pad.focus + (nav === 'up' || nav === 'left' ? bs.length - 1 : 1)) % bs.length; pad.focus = best; }
+      bs.forEach((b, i) => b.classList.toggle('padfocus', i === pad.focus)); bs[pad.focus].scrollIntoView({ block: 'nearest' });
+      if (down(0)) { const b = bs[pad.focus]; b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); b.click(); pad.focus = 0; } }
+    if (down(1)) { if (mgActive) $('mgSkip')?.click(); else if (mode === 'play') closeAll(); else $('iBack')?.click(); }
+    if (mode === 'play' && down(9) && ov.id === 'phone') togglePhone(); if (mode === 'play' && down(8) && ov.id === 'bigmap') toggleBigMap(); if (mode === 'play' && down(4) && ov.id === 'sheet') toggleSheet();
+    if (pad.owns) { stick.x = stick.y = 0; pad.owns = false; } pad.prev = B; return; }
+  document.querySelectorAll('.padfocus').forEach(b => b.classList.remove('padfocus')); pad.focus = 0;
+  if (mode !== 'play' || !player) { pad.prev = B; return; }
+  // camera
+  if (rx || ry) { yaw -= rx * 2.6 * dt; pitch = Math.max(-.2, Math.min(1.25, pitch + ry * 1.6 * dt)); }
+  if (B[10] || B[11]) { dist = Math.max(2.5, Math.min(interior ? 26 : 40, dist * (1 + (B[11] ? 1 : -1) * dt))); }
+  // movement / driving
+  const rt = g.buttons[7] ? g.buttons[7].value : 0, lt = g.buttons[6] ? g.buttons[6].value : 0;
+  let sx = lx, sy = ly; if (driving) { sy = rt > .08 || lt > .08 ? -(rt - lt) : 0; if (Math.abs(sy) < .15 && Math.abs(ly) > .5) sy = ly; stick.brake = B[2]; }
+  if (Math.hypot(sx, sy) > .12) { stick.x = sx; stick.y = sy; pad.owns = true; } else if (pad.owns) { stick.x = stick.y = 0; if (!driving) stick.brake = false; pad.owns = false; }
+  if (down(0)) interact(); if (!driving && down(2)) talkNearest(); if (down(13)) toggleMask(); if (down(12) && !driving) cycleGun(); if (GN.drawn() && !driving) { const f = B[5] || rt > .5; if (f) { fireHeld = true; pad.fire = true; } else if (pad.fire) { fireHeld = false; pad.fire = false; } } else if (down(5)) punch(); if (down(9)) togglePhone(); if (down(8)) toggleBigMap(); if (down(4)) toggleSheet();
+  if (down(3) && !driving && player.y <= 0.01) { player.vy = 4.2; Sim.addXp('Movement', .2); }
+  pad.prev = B; }
+addEventListener('gamepadconnected', () => { pad.t = performance.now(); document.body.classList.add('pad'); notify('Controller connected. A use · X talk · Y jump · RB punch/fire · D-pad up gun · Menu phone · View map.'); });
+
+let drag = null;
+cv.addEventListener('pointerdown', e => { if (drag && e.pointerType === 'touch') return; drag = { x: e.clientX, y: e.clientY, id: e.pointerId }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => { if (!drag || (e.pointerType === 'touch' && e.pointerId !== drag.id)) return; yaw -= (e.clientX - drag.x) * .005; pitch = Math.max(-.2, Math.min(1.25, pitch + (e.clientY - drag.y) * .004)); drag.x = e.clientX; drag.y = e.clientY; });
+cv.addEventListener('pointerup', e => { if (drag && drag.id === e.pointerId) drag = null; }); cv.addEventListener('pointercancel', () => drag = null);
+cv.addEventListener('wheel', e => { dist = Math.max(2.5, Math.min(interior ? 26 : 40, dist * (1 + Math.sign(e.deltaY) * .1))); }, { passive: true });
+document.querySelectorAll('#speed button').forEach(b => b.onclick = () => setSpeed(+b.dataset.s));
+function setSpeed(s) { speed = s; document.querySelectorAll('#speed button').forEach(b => b.classList.toggle('on', +b.dataset.s === s)); }
+
+// ---------- Notifications & panels ----------
+function notify(text, kind = '') { A.sfx(kind === 'bad' ? 'bad' : 'notify'); const t = document.createElement('div'); t.className = 'toast card ' + kind; t.textContent = text; $('toasts').prepend(t); setTimeout(() => t.remove(), 6500); while ($('toasts').children.length > 5) $('toasts').lastChild.remove(); }
+Sim.hooks.notify = notify;
+Sim.hooks.feed = p => { S.feed.unshift({ ...p, t: S.t }); S.feed.length = Math.min(S.feed.length, 80); };
+Sim.hooks.say = (c, line) => notify(line, 'say');
+Sim.hooks.text = (k, msg) => { notify(`📱 ${k.name.split(' ')[0]}: ${msg}`, 'say'); N.mail(k.name, 'Text message', msg); };
+Sim.hooks.audience = () => interior ? interior.people.length : walkers.list.filter(w => !w.ko && Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z) < 8).length;
+Sim.hooks.event = (kind, d) => {
+  if (kind === 'caseOpened') { let n = 0; for (const cs of S.cases) if (!cs.closed && cs.named !== false && cs.ev > 0) { cs.ev += 2; n++; } if (n) N.mail('Sterling PD', 'Request for interview', `Detectives would like to speak with you regarding an open matter.\n— Case officer ${d.c.name.split(' ').map(s => s[0]).join('.')}.`); }
+  if (kind === 'complaint') { const cs = { id: S.cases.length + 1, kind: `Complaint filed by ${d.c.name} (${d.why})`, sev: 1, day: Sim.dayIndex(), ev: 6.5, where: 'a formal complaint', district: M.lots[d.c.home].district, closed: false, named: true };
+    S.cases.push(cs); notify(`A letter from Sterling County: ${d.c.name} has filed a formal complaint about ${d.why}.`, 'warn'); }
+  if (kind === 'promo') panel('Promotion', `You're now ${d.title}.`, [{ label: 'Good', fn: closePanel }], `<p>Reliable shifts got noticed. New wage: <b>${Sim.fmtMoney(d.wage)}/hr</b>.</p>`);
+  if (kind === 'eviction' && d.stage === 'filed') panel('Eviction filed', 'Sterling County Courthouse', [{ label: 'Understood', fn: closePanel }], `<p>Your landlord filed for eviction. You have 15 days to pay what you owe before you're locked out. Friends with trust might take you in; Harbor Light Shelter in Morrow is open 24 hours.</p>`);
+  if (kind === 'eviction' && d.stage === 'out') panel('Locked out', 'The process ran its course.', [{ label: 'Figure something out', fn: closePanel }], `<p>The locks are changed. You're out. Call people you trust (Contacts → ask to crash), or head to Harbor Light Shelter. Sterling winters are dangerous at the wrong address.</p>`);
+  if (kind === 'proposal') { const c = d.c; panel('They said yes', c.name, [{ label: 'Move in together', fn: () => { c.status = 'married'; c.datingYou = false; S.partner = c.id; c.rel = 'partner'; if (S.home >= 0) c.home = S.home; notify(`${c.name} joined your household.`, 'gold'); closePanel(); } }], `<p>Marriage in Sterling joins a family: ${esc(c.name)} becomes part of your household. Their paycheck helps, their life becomes part of yours.</p>`); }
+};
+function panel(title, sub, opts, html = '') { const p = $('panel'); p.innerHTML = `<h3>${esc(title)}</h3>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}${html}<div class="opts">${opts.map((o, i) => `<button data-i="${i}" ${o.disabled ? 'disabled' : ''}>${esc(o.label)}${o.right ? `<span>${esc(o.right)}</span>` : ''}</button>`).join('')}</div>`;
+  p.classList.remove('hide'); p.querySelectorAll('.opts button').forEach(b => b.onclick = () => opts[+b.dataset.i].fn()); }
+function closePanel() { $('panel').classList.add('hide'); }
+function closeAll() { closePanel(); $('phone').classList.add('hide'); $('sheet').classList.add('hide'); $('bigmap').classList.add('hide'); }
+// ---------- Guide: tips for every system, plus the controls ----------
+const GUIDE = {
+  start: ['Start here', `<p>Port Sterling is a life, not a mission list. Nobody picks rich or broke — the Intake read your file and placed you. From here it's yours: work, love, hustle, build something, or fall apart.</p>
+    <ul><li><b>Wants</b> (top left, or the Wants tab on a phone) are small things your character feels like doing. Finishing them lifts your mood — they never pay money.</li>
+    <li><b>Needs</b> (food, energy, hygiene, social, fun, warmth) drain all day. Eat, sleep, shower, see people, get out, stay warm. Sterling winters can hurt you.</li>
+    <li><b>Money</b> comes from work, crime, lending, gifts — and businesses you own. Rent and bills come out on the 1st.</li>
+    <li><b>The clock</b>: speed it up with 6× / 30× (top right) when you're waiting for a shift.</li>
+    <li><b>GPS</b>: open the Map, tap any place, follow the gold line.</li></ul>`],
+  work: ['Work & money', `<ul><li>Find work in the <b>Jobs</b> app or walk into a place and ask at the counter / front desk.</li>
+    <li>Clock-in opens 45 minutes before your shift. <b>Work it straight</b> for base pay, or <b>play the shift</b> (a short button-sequence minigame) for skill and faster promotion.</li>
+    <li>Three missed shifts and you're let go. Promotions follow attendance and mastery.</li>
+    <li>With a car, <b>Drift</b> (phone) pays you to drive people around.</li>
+    <li>Pay starts around $22–$38/hr. A working life covers rent and leaves something to climb with — coasting doesn't.</li></ul>`],
+  body: ['Body & skills', `<p>Open <b>You</b> to see what's growing (▲) and what's slipping (▼), and why.</p>
+    <ul><li><b>Strength, Stamina, Speed, Agility</b> grow by doing: the gym, running, fighting. Take more than 4 days off and they start to slide.</li>
+    <li><b>Condition</b> follows how you live — eating, sleep, hygiene, warmth. Injury and illness drag it down. Care at clinics and hospitals is free; it costs time.</li>
+    <li><b>Skills</b> rise with use. Leave one alone for two weeks and it rusts — but never below 70% of your best, and it comes back 2.2× faster than learning it.</li></ul>`],
+  people: ['People', `<ul><li>Walk up to anyone and <b>Talk</b>. Everyone is a real person with a home, a schedule and a temperament — some work, some study, some are out of work, some hustle, some own the shop on the corner.</li>
+    <li>Two meters matter: <b>Affection</b> (do they like you) and <b>Trust</b> (do they rely on you). Chemistry is computed, not picked.</li>
+    <li>Get their number, hang out (Contacts app), date, move in, borrow a couch or $200 — if they trust you enough.</li>
+    <li>Wrong someone and they remember. Most grudges stay cold; a few don't. Apologising, making it right, or a truce can end one.</li></ul>`],
+  loop: ['Loop & fame', `<p>Loop isn't a slot machine. Every post is scored, and Loop tells you how it did:</p>
+    <ul><li><b>Place</b> — clubs, bars, gyms and rich districts beat a blank wall. <b>Timing</b> — evenings land best; 3 AM doesn't.</li>
+    <li><b>Look</b> — your Condition, hygiene, and a fresh haircut or outfit in the last few days. <b>Company</b> — a crowd, and a friend in the shot.</li>
+    <li><b>The week's trend</b> (shown in the Loop app, e.g. #NightOut, #GymLife, #Foodie) multiplies a post that fits it. <b>Craft</b> — Music & Art skill, the Creative trait, and work you made on a computer.</li>
+    <li><b>Consistency</b> — a post a day builds a streak; posting again within a few hours wears people out. A little luck on top.</li>
+    <li>Followers raise <b>Fame</b>. Past 5,000 followers brands start paying for posts. Fame opens bigger castings.</li>
+    <li>A geotag is a public claim about where you were. Post near a crime you just did and you've handed the case a witness that never sleeps.</li>
+    <li>Posting from a business you own grows <b>its</b> page — and its customers.</li></ul>`],
+  castings: ['Modeling & acting', `<ul><li>Open <b>Castings</b> on your phone: open calls for shoots, shows, background work and roles, each with a place, a time and a fee.</li>
+    <li>Your chance of getting booked is shown on the Apply button. It rises with how you look today (Condition, hygiene, a fresh cut or outfit), your Fame, your skills (Agility and Condition for modeling; Social and Music & Art for acting), and your record for showing up.</li>
+    <li>Booked? Be there on time (GPS is set for you) and the shoot starts. Do it straight or play it for a better fee.</li>
+    <li>Credits plus Fame move you up: Catalog Model → Commercial → Runway → Brand Face; Background Extra → Bit Part → Supporting → Lead. Every shoot also brings followers.</li>
+    <li>Miss a booking and word gets around — fewer callbacks for a while.</li></ul>`],
+  crime: ['Crime & police', `<ul><li>Crime is a choice, never a requirement. There's no wanted level: crimes create <b>witnesses</b>, witnesses create <b>cases</b>, and cases build over time.</li>
+    <li>A <b>mask</b> (Mask button / G) means witnesses describe your clothes, not your face — unless they know you. Change clothes afterwards.</li>
+    <li>Patrol officers on foot and in cars react to what they see, including red lights.</li>
+    <li>Robbing a register, shoplifting, pickpocketing, carjacking and fights are all possible — and all remembered by somebody.</li></ul>`],
+  drugs: ['The drug trade', `<ul><li><b>Buy</b>: legal cannabis at dispensaries (21+), or ask a street hustler if they're holding — cheaper, but the bag's strength is a guess.</li>
+    <li><b>Sell</b>: pick up five to move (from a hustler, or the back room of a pawn shop), then talk to people and offer them product. Nights and some temperaments buy more; cautious people may report you.</li>
+    <li>Every sale is a witness event. A season on a watched corner becomes a case.</li>
+    <li>Corners belong to someone. Dealing inside a set's colors gets you warned once — after that, they remember.</li>
+    <li><b>Past the corner — there's no ceiling.</b> Move product and learn the street (Street Smarts 2+), then ask a dealer who trusts you about <b>real weight</b>. They'll plug you in with a <b>connect</b> who meets at the Iron Reach container port, 10 PM–2 AM. Bigger buys are cheaper per package and open up as your crew grows and the connect trusts you; a trusted connect will front you product (pay it back on time).</li>
+    <li><b>Stashes</b>: rent a spare apartment, or use your home (free, but a raid there is a raid on you). Spread product across more than one.</li>
+    <li><b>Crew</b>: put adults you know on — hustlers and people out of work say yes most. They sell from your stashes every day on the corner you choose. Their <b>cut</b> buys loyalty; loyal people don't talk when they get picked up. Some people you ask will report you. Some are police.</li>
+    <li><b>Lieutenant</b>: hands the day-to-day to someone loyal — re-ups, the count. Two weeks without touching product yourself and you're much harder to reach.</li>
+    <li><b>Whose ground</b>: crew on a set's turf get run off and robbed, and the set remembers. Sit down with them (once you're moving real volume) and 20% buys peace.</li>
+    <li><b>Money</b>: a business you own takes drug money in as sales — bars, clubs, laundromats, car washes and diners take the most. Cash you can't explain piles up, and detectives notice.</li>
+    <li><b>The case</b>: there's no wanted meter. One slow file grows from corner arrests, people who talk, re-up runs and unexplained money, and it cools when you run quiet. Thick enough, they raid a stash; thicker, they come for you.</li>
+    <li><b>Products</b>: cannabis sells everywhere. With mature content on (the prototype default; Settings on your phone): <b>pills</b> move around the clubs, <b>powder</b> sells high in rich districts, <b>rock</b> moves in volume in poor ones and brings the most police attention. Each has its own wholesale price and street price, and harder product means longer time when someone gets picked up.</li>
+    <li><b>Using</b>: every product has its own high and crash. Tolerance builds, so the same dose does less; a habit drags your Condition and mood on the days you go without; too much at once and you collapse. The street bag is a guess — sometimes it's stronger than they said.</li>
+    <li>Your standing — Corner, Crew, Block, Distributor, Kingpin — is just the street value you've moved this week. Prices swing: a port seizure spikes them, a flood craters them.</li>
+    <li>There is no selling to minors. The option does not exist, and crew are adults.</li></ul>`],
+  guns: ['Guns', `<p>Guns follow the roster in the design doc (Section 31): real classes, calibres and legal tiers under Sterling names. There's no wanted meter. Every shot is a witness event, and police answer what they see.</p>
+    <ul><li><b>Buying legally</b>: a gun store sells only the tiers you're licensed for. A <b>sporting licence</b> ($45, at the counter) covers shotguns and hunting rifles. A <b>long-gun licence</b> ($95) runs a background check and covers carbines. A <b>handgun permit</b> comes from a police precinct ($150, background check, good in three days). Pawn shops sell used guns on the same check.</li>
+    <li><b>The street</b>: a hustler or someone in the colors who trusts you can sell you a piece. No check and no paperwork, and no telling what that gun has done. Buying is a crime, and so is carrying it.</li>
+    <li><b>Using it</b>: R (or the Gun button, or d-pad up) draws, switches and puts away. Q, left click, Shoot, RB or RT fires; hold it for automatic. Turn the camera to aim: the red ring marks your target. Ammunition is sold by the box at gun stores.</li>
+    <li><b>What a shot does</b>: where it lands decides it. An arm or leg wounds, the body can put someone down, and the head can kill. People run from gunfire. Police who hear it come with guns drawn and hold fire once yours is away. People in the colors may shoot back.</li>
+    <li><b>The law</b>: shots fired, assault with a firearm and homicide are the most serious cases in the game. An arrest takes your guns, and an unlicensed one adds to the charge. Children are never targets.</li></ul>`],
+  gangs: ['Gangs & colors', `<ul><li>Sets hold ground in and around Ash Courts, Morrow and Southworks; a motorcycle club runs the Mesquite and Bell Basin roads.</li>
+    <li>The map shows their ground as a <b>wash of color</b>. Nobody hands you a roster — you'll notice who wears that color on those blocks.</li>
+    <li>Members are ordinary people with homes and families. Most gang life is quiet: corners, cookouts, being known.</li>
+    <li>Respect the ground. Working someone's corner, or wronging one of theirs, is remembered by the whole web.</li></ul>`],
+  biz: ['Your own business', `<ul><li>Walk into a café, diner, bodega, bar, club, barber, gym, clothing store, liquor store, dispensary or grocery and go to the <b>work desk / back office</b>.</li>
+    <li>Talk to the owner about buying. Pay cash, or put 25% down with a business loan from Sterling Mutual.</li>
+    <li>Every night it takes in money and pays its costs; the difference lands in your account. The <b>Business</b> app shows how each place is doing.</li>
+    <li>Set prices (low / fair / premium), keep a manager or mind it yourself (stop by every few days or staff coast), work the floor for a sales bump, and post it on Loop to grow its page.</li>
+    <li>You can sell any time for about 85% of what it's worth.</li></ul>`],
+  controls: ['Controls', null],
+};
+function showHelp(tab = 'start') { const [title, html] = GUIDE[tab]; const tabs = Object.entries(GUIDE).map(([k, [t]]) => `<button class="chip ${k === tab ? 'on' : ''}" data-tip="${k}">${t}</button>`).join('');
+  panel('Guide', 'Tips for living in Port Sterling.', [{ label: 'Close', fn: closePanel }], `<div class="chips" style="margin:6px 0 10px">${tabs}</div><h4 style="margin:4px 0 8px">${title}</h4><div class="guide">${html || controlsHtml()}</div>`);
+  $('panel').querySelectorAll('[data-tip]').forEach(b => b.onclick = () => showHelp(b.dataset.tip)); if (mode !== 'play') { $('panel').style.zIndex = 70; } }
+function controlsHtml() { return `<div class="read" style="display:grid;grid-template-columns:auto 1fr;gap:6px 14px">
+  <span class="k">W A S D</span><span>Move / drive (arrows also work)</span><span class="k">Shift</span><span>Run (costs energy) · Space: jump · handbrake in a car</span><span class="k">Mouse drag</span><span>Look around · Wheel: zoom</span>
+  <span class="k">E</span><span>Interact: enter buildings, use objects, drive cars, ride the El</span><span class="k">F</span><span>Talk to the nearest person</span><span class="k">Q</span><span>Throw a punch (it's a crime, and they remember)</span><span class="k">R</span><span>Draw / switch / put away a gun</span><span class="k">Q · click</span><span>With a gun out: fire (hold for automatic). Aim with the camera; the red ring is your target</span>
+  <span class="k">P</span><span>Phone: Loop, Drift, Bank, Jobs, Homes, Contacts, Calendar, Map</span><span class="k">M</span><span>Region map — click to set a GPS route</span><span class="k">C</span><span>Your file: stats, skills, relationships, record</span><span class="k">G</span><span>Mask up / take it off (takes a moment; witnesses then describe your clothes, not your face)</span><span class="k">Esc</span><span>Close windows</span></div>
+  <h4 style="margin:14px 0 6px">Controller</h4><div class="read" style="display:grid;grid-template-columns:auto 1fr;gap:6px 14px">
+  <span class="k">Left stick</span><span>Move (push all the way to run) · steer in a car</span><span class="k">Right stick</span><span>Look around · L3/R3 zoom</span>
+  <span class="k">A</span><span>Interact · select in menus</span><span class="k">B</span><span>Back / close</span><span class="k">X</span><span>Talk · handbrake in a car</span><span class="k">Y</span><span>Jump</span>
+  <span class="k">RB</span><span>Punch · with a gun out, fire (RT too)</span><span class="k">D-pad up</span><span>Draw / switch / put away a gun</span><span class="k">RT / LT</span><span>Gas / brake and reverse</span><span class="k">Menu</span><span>Phone</span><span class="k">View</span><span>Map</span><span class="k">LB</span><span>Your file</span><span class="k">D-pad</span><span>Move between buttons in menus · d-pad down: mask</span></div>
+  <p class="sub" style="margin-top:10px">Minigames: press the buttons in the order shown. Keyboard: W A S D or arrows. Controller: d-pad or Y B A X. Phone: tap the arrows. A wrong press only costs a little time.</p>
+  <p class="sub" style="margin-top:14px">Top left: your current objective, or your <b>Wants</b> (finish them for mood and fun; money only comes from work, crime, lending and gifts). Bottom left: map and needs. Bottom right: you, your mood and quick buttons. Top right: money and time. Phone → Settings switches graphics quality.</p>`; }
+
+// ---------- Time ----------
+let lastHourAbs = 0;
+function advance(mins, ctx) { // used for both real-time and skips
+  let left = mins; while (left > 0) { const step = Math.min(left, 30); Sim.needsTick(step / 60, ctx); S.t += step; left -= step;
+    const ha = Math.floor(S.t / 60); while (lastHourAbs < ha) { lastHourAbs++; if (lastHourAbs % 24 === 0) Sim.dayTick(); Sim.hourTick(); if (lastHourAbs % 2 === 0) Sim.save(); } }
+}
+async function skip(mins, label, ctx = {}) { $('fade').textContent = label || ''; $('fade').classList.add('on'); await wait(500); advance(mins, { outside: false, ...ctx }); await wait(700); $('fade').classList.remove('on'); }
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+// ---------- Environment ----------
+const tmpC = new THREE.Color(); const env = { sunDir: new THREE.Vector3(), skyTop: new THREE.Color(), skyHor: new THREE.Color(), night: 0, snow: 0, golden: 0, overcast: 0 };
+function updateEnv(t) {
+  const fakeT = envHour != null ? envHour * 60 : (S ? S.t : 16 * 60); const si = Sim.sunInfo(fakeT); const w = S && !envHour ? Sim.weatherOf() : { snow: 0, name: 'Clear' };
+  const el = si.el, night = si.night; env.night = night; env.snow = interior ? 0 : w.snow;
+  env.sunDir.set(Math.sin(si.az) * Math.cos(Math.max(el, .05)), Math.max(el, .05), -Math.cos(si.az) * .6).normalize();
+  const overcast = w.name === 'Overcast' || w.snow >= 1 ? 1 : w.snow > 0 ? .5 : 0; const golden = Math.max(0, 1 - Math.abs(el) / .22) * (1 - night); env.golden = golden; env.overcast = overcast;
+  env.skyTop.setHSL(.59, .55 - overcast * .4, .42 - night * .4 - overcast * .06); env.skyHor.set(0xa9bfd1).lerp(tmpC.set(0xf0a560), golden * (1 - overcast * .5)).lerp(tmpC.set(0xb9c0c6), overcast * .45 * (1 - golden)).multiplyScalar(1 - night * .8);
+  if (night > .5) env.skyHor.lerp(tmpC.setHex(0x1a2235), .6);
+  sun.intensity = (1 - night) * (2.8 - overcast * 1.7); sun.color.setHSL(.09, .5 + golden * .4, .9 - golden * .15); hemi.intensity = (.3 + (1 - night) * (1.05 + overcast * .35)) * (hdrMat ? .45 : 1); hemi.color.copy(env.skyTop).lerp(tmpC.setHex(0xffffff), .4);
+  if (night > .5) { hemi.intensity = .28; hemi.color.setHex(0x52627e); }
+  const ek = Math.round(fakeT / 30) + (w.name.length * 1000); if (ek !== envKey) { envKey = ek; refreshEnvMap(); }
+  scene.fog.color.copy(env.skyHor); scene.fog.near = 60 - w.snow * 30; scene.fog.far = 950 - w.snow * 420 - night * 200; renderer.toneMappingExposure = 1.05 + night * .1;
+}
+
+// ---------- Player update ----------
+let lastDistrict = '', whereTimer = 0, promptObj = null, promptT = 0, lampT = 0, parkedT = 0;
+const v3 = new THREE.Vector3();
+function updatePlayer(dt) {
+  let fw = (input.w || input.arrowup ? 1 : 0) - (input.s || input.arrowdown ? 1 : 0), st = (input.d || input.arrowright ? 1 : 0) - (input.a || input.arrowleft ? 1 : 0);
+  const tm = Math.hypot(stick.x, stick.y); let tMag = 1; if (tm > .12) { fw = -stick.y; st = stick.x; tMag = Math.min(1, tm * 1.25); }
+  // physics runs in small fixed-size sub-steps (≤1/120 s): no tunnelling at speed, same feel at 30 or 144 fps
+  const n = Math.min(8, Math.ceil(dt / (1 / 120) - 1e-6)) || 1, h = dt / n;
+  if (driving) { for (let i = 0; i < n; i++) carPhysics(h, fw, st); return carFrame(dt); }
+  if (player.ko) { const r = P.stepKO(player, dt); P.animateHuman(player.g, 0, 0, dt); const k = player.ko; player.x = k ? k.cx : player.g.position.x; player.z = k ? k.cz : player.g.position.z; player.spd = 0; player.lean = 0; if (r === 'up') player.y = 0; return; }
+  if (player.lock > 0) { player.lock -= dt; fw = st = 0; }
+  const run = (input.shift || tm > .92) && S.needs.energy > 5; const condMul = .7 + S.stats.Condition * .03 + (S.stats.Speed - 3) * .03; const maxS = (run ? 6.4 : 3.1) * condMul * (S.injury > 1 ? .6 : 1) * (interior ? .55 : 1);
+  let mx = 0, mz = 0; if (fw || st) { const a = yaw; mx = -Math.sin(a) * fw + Math.cos(a) * st; mz = -Math.cos(a) * fw - Math.sin(a) * st; const l = Math.hypot(mx, mz); mx /= l; mz /= l; }
+  // camera yaw convention: camera sits behind at +yaw direction; forward = -dir
+  const rot0 = player.rot, spd0 = player.spd;
+  const aimR = GN.drawn() ? aimRotation() : null; // gun out: face the aim, walk (strafe) in the stick direction
+  for (let i = 0; i < n; i++) {
+    let turnSlow = 1;
+    if (aimR != null) { let d = aimR - player.rot; d = Math.atan2(Math.sin(d), Math.cos(d)); player.rot += d * (1 - Math.exp(-h * 16)); }
+    else if (fw || st) { const desired = Math.atan2(mx, mz); let d = desired - player.rot; d = Math.atan2(Math.sin(d), Math.cos(d));
+      player.rot += d * (1 - Math.exp(-h * 13)); turnSlow = 1 - .6 * Math.max(0, Math.min(1, (Math.abs(d) - 1.2) / 1.4)); } // a hard reversal plants a foot and pivots
+    const target = fw || st ? maxS * tMag * turnSlow * (aimR != null ? .6 : 1) : 0; player.spd += (target - player.spd) * (1 - Math.exp(-h * (target > player.spd ? 7 : 10)));
+    const hx = aimR != null && (fw || st) ? mx : Math.sin(player.rot), hz = aimR != null && (fw || st) ? mz : Math.cos(player.rot); const nx = player.x + hx * player.spd * h, nz = player.z + hz * player.spd * h;
+    if (interior) { const p = { x: nx, z: nz }; if (interior.seamless && seam && p.z > interior.D / 2 - .34 && p.z > player.z && Math.abs(p.x) < .8) { player.x = p.x; player.z = p.z + .1; exitSeam(); continue; } IN.collideInterior(interior, p); player.x = p.x; player.z = p.z; }
+    else { const p = { x: nx, z: nz }; W.collide(p, .35); pushOutOfCars(p, .38);
+      if (M.walkable(p.x, p.z)) { player.x = p.x; player.z = p.z; }
+      else if (M.walkable(p.x, player.z)) player.x = p.x; else if (M.walkable(player.x, p.z)) player.z = p.z; // slide along the water's edge
+      else { const q = { x: player.x, z: player.z }; if (pushOutOfCars(q, .38) && M.walkable(q.x, q.z)) { player.x = q.x; player.z = q.z; } } }
+    if (!interior && seam) seamCrossIn();
+    player.vy -= 12 * h; player.y = Math.max(0, player.y + player.vy * h); if (player.y === 0) player.vy = 0;
+  }
+  if (run && player.spd > 4) { S.needs.energy -= dt * .02 * speedMul(); if (Math.random() < dt * .2) { Sim.trainStat('Stamina', .004); Sim.trainStat('Speed', .003); } }
+  // body lean: into turns, forward when speeding up, back when stopping — eased so it never pops
+  const yr = dt > 0 ? Math.atan2(Math.sin(player.rot - rot0), Math.cos(player.rot - rot0)) / dt : 0, acc = dt > 0 ? (player.spd - spd0) / dt : 0;
+  const k = 1 - Math.exp(-dt * 8); player.lean = (player.lean || 0) + (Math.max(-.14, Math.min(.14, -yr * player.spd * .018)) - (player.lean || 0)) * k; player.pitchL = (player.pitchL || 0) + (Math.max(-.06, Math.min(.08, acc * .012)) - (player.pitchL || 0)) * k;
+  const g = player.g; g.position.set(player.x, player.y + (interior ? 0 : .07), player.z); g.rotation.y = player.rot; g.rotation.x = player.pitchL; g.rotation.z = player.lean;
+  player.phase += P.gaitRate(player.spd) * dt; P.animateHuman(g, player.phase, player.spd, dt, player.pose);
+  if (S.intox > 1.2) g.rotation.z += Math.sin(performance.now() / 500) * .06 * S.intox;
+}
+const speedMul = () => speed / 6;
+// ---------- Car collision (oriented boxes; cars face local +z) ----------
+function carBodies(except) { const a = []; for (const m of parkedMeshes.values()) a.push(m); if (carMesh) a.push(carMesh); if (hotMesh) a.push(hotMesh); for (const c of traffic.list) a.push(c.g); return except ? a.filter(m => m !== except) : a; }
+// push circle p (radius rad) out of one car box; returns the push normal (world) or null
+function obbPush(p, rad, m) { const dx = p.x - m.position.x, dz = p.z - m.position.z; if (dx * dx + dz * dz > 49) return null; const r = m.rotation.y, c = Math.cos(r), s = Math.sin(r);
+  const lx = dx * c - dz * s, lz = dx * s + dz * c, hx = m.userData.wid / 2 + rad, hz = m.userData.len / 2 + rad; if (Math.abs(lx) >= hx || Math.abs(lz) >= hz) return null;
+  let nx = lx, nz = lz, n; if (hx - Math.abs(lx) < hz - Math.abs(lz)) { nx = Math.sign(lx || 1) * hx; n = { x: Math.sign(lx || 1) * c, z: -Math.sign(lx || 1) * s }; } else { nz = Math.sign(lz || 1) * hz; n = { x: Math.sign(lz || 1) * s, z: Math.sign(lz || 1) * c }; }
+  p.x = m.position.x + nx * c + nz * s; p.z = m.position.z - nx * s + nz * c; return n; }
+function pushOutOfCars(p, rad, except) { let hit = null; for (const m of carBodies(except)) { const n = obbPush(p, rad, m); if (n) hit = { m, n }; } return hit; }
+// the car you drive: three circles along its length against every other car
+function carVsCars(m, p, rot) { const L = m.userData.len, W2 = m.userData.wid / 2, fx = Math.sin(rot), fz = Math.cos(rot); let hit = null;
+  for (const off of [L / 2 - W2, 0, -(L / 2 - W2)]) { const q = { x: p.x + fx * off, z: p.z + fz * off }; const h = pushOutOfCars(q, W2 * .92, m); if (h) { p.x += q.x - (p.x + fx * off); p.z += q.z - (p.z + fz * off); hit = h; } } return hit; }
+// camera occlusion: is this ground point inside a building footprint? (ignores posts/trees)
+function inBuilding(x, z) { const a = W.world.grid.get(Math.floor(x / 40) + ',' + Math.floor(z / 40)); if (!a) return false; for (const b of a) if (b.tag && b.tag.kind && b.tag.kind !== 'shell' && !b.tag.open && (b.tag.h || 0) > 3 && x > b.x0 - .3 && x < b.x1 + .3 && z > b.z0 - .3 && z < b.z1 + .3) return true; return false; }
+// ---------- Cars ----------
+function spawnOwnCar() { if (carMesh) scene.remove(carMesh); const spec = P.carById(S.car.spec); carMesh = P.makeCar(spec.type, S.car.color); scene.add(carMesh);
+  if (S.car.x == null) { const h = M.lots[S.home >= 0 ? S.home : 0]; const near = nearestRoadPoint(h.door.x, h.door.z); S.car.x = near.x; S.car.z = near.z; S.car.rot = near.rot; } carMesh.position.set(S.car.x, 0, S.car.z); carMesh.rotation.y = S.car.rot; }
+function nearestRoadPoint(x, z) { let best = null, bd = 1e9; for (const s of M.roads) { if (s.bridge) continue; const vert = s.x1 === s.x2; const t = vert ? Math.max(s.z1 + 10, Math.min(s.z2 - 10, z)) : Math.max(s.x1 + 10, Math.min(s.x2 - 10, x)); const px = vert ? s.x1 + P.PARK * Math.sign(x - s.x1 || 1) : t, pz = vert ? t : s.z1 + P.PARK * Math.sign(z - s.z1 || 1); const d = (px - x) ** 2 + (pz - z) ** 2; if (d < bd) { bd = d; best = { x: px, z: pz, rot: vert ? 0 : Math.PI / 2 }; } } return best; }
+function enterCar(kind, ref) { if (kind === 'own' && S.car && S.car.keyed) { S.car.keyed = false; notify('Someone has keyed a long line down the whole side of your car.', 'warn'); } const mesh = kind === 'own' ? carMesh : ref.mesh; const spec = P.carById(kind === 'own' ? S.car.spec : ref.spec);
+  driving = { kind, mesh, spec, v: 0, vx: 0, vz: 0, yr: 0, slip: 0, steer: 0, rot: mesh.rotation.y, data: kind === 'own' ? S.car : ref.data }; player.g.visible = false; $('speedo').classList.remove('hide'); dist = 9; }
+function exitCar() { const d = driving; const side = new THREE.Vector3(Math.cos(d.rot), 0, -Math.sin(d.rot)).multiplyScalar(-2.2); player.x = d.mesh.position.x + side.x; player.z = d.mesh.position.z + side.z; player.g.visible = true;
+  d.data.x = d.mesh.position.x; d.data.z = d.mesh.position.z; d.data.rot = d.rot; driving = null; $('speedo').classList.add('hide'); dist = 6.5; Sim.save(); }
+let driveAcc = 0;
+// Driving model: velocity lives in world space; the tyres can only pull it toward the car's heading with a limited
+// sideways force, so fast turns and the handbrake slide naturally and then catch. Weight shifts onto the springs.
+function carPhysics(dt, fw, st) {
+  const d = driving, m = d.mesh, sp = d.spec; const top = sp.top * (d.data.damage > 2 ? .6 : 1); const fuel = d.data.fuel ?? 1; const hb = input[' '] || stick.brake;
+  const fx = Math.sin(d.rot), fz = Math.cos(d.rot), lx = Math.cos(d.rot), lz = -Math.sin(d.rot);
+  let vf = d.vx * fx + d.vz * fz, vl = d.vx * lx + d.vz * lz; const vf0 = vf;
+  const gripMul = 1 - (env.snow || 0) * .4; const wb = m.userData.wb || 2.7;
+  // longitudinal: power fades toward top speed; brakes are strong; coasting has rolling + air drag
+  let a = 0; const power = 4.6 + Math.max(0, sp.top - 40) * .12; // beater ≈4.6 m/s², supercar ≈10
+  // pedals are analog: a stick pushed a little is a little gas; a wobble while steering is nothing (deadzone)
+  const ped = Math.abs(fw) < .22 ? 0 : Math.sign(fw) * Math.min(1, (Math.abs(fw) - .22) / .6);
+  if (fuel > 0 && ped > 0) a = vf < -.5 ? 14 * ped : power * ped * Math.max(0, 1 - (vf / top) ** 2);
+  else if (fuel > 0 && ped < 0) a = vf > .5 ? -14 * -ped : -6 * -ped * Math.max(0, 1 - (vf / -10) ** 2);
+  else a = -Math.sign(vf) * Math.min(Math.abs(vf) / dt, 1.3 + Math.abs(vf) * .045);
+  if (hb) a -= Math.sign(vf) * Math.min(Math.abs(vf) / dt, 6);
+  vf += a * dt;
+  // steering: eased, and less lock at speed so highway lane changes are calm
+  const lock = .58 / (1 + Math.abs(vf) * .055); const sT = -st * lock; d.steer += (sT - d.steer) * (1 - Math.exp(-dt * (Math.abs(sT) < Math.abs(d.steer) ? 9 : 6)));
+  // yaw follows the steering geometry, but only as fast as the tyres can hold (grip-limited); handbrake lets the tail come round
+  const aLat = (hb ? 3.2 : 10) * gripMul; let yT = vf * Math.tan(d.steer) / wb * (hb ? 1.45 : 1); const yMax = (10 * gripMul * (hb ? 1.8 : 1.15)) / Math.max(2, Math.abs(vf)); yT = Math.max(-yMax, Math.min(yMax, yT)); // handbrake: rear lets go, nose swings in
+  d.yr += (yT - d.yr) * (1 - Math.exp(-dt * (hb ? 5 : 11))); d.rot += d.yr * dt;
+  // tyres kill sideways slide, capped at the grip limit → drift that recovers smoothly
+  const corr = Math.min(Math.abs(vl), aLat * dt * (Math.abs(vl) > 2.5 ? .8 : 1.6)); vl -= Math.sign(vl) * corr;
+  d.vx = fx * vf + lx * vl; d.vz = fz * vf + lz * vl; d.slip = Math.abs(vl);
+  // integrate + collide (three circles along the body, against buildings and other cars); slide along what you hit
+  const m0x = m.position.x, m0z = m.position.z; const p = { x: m0x + d.vx * dt, z: m0z + d.vz * dt }; const ex = p.x, ez = p.z;
+  const L = m.userData.len, W2 = m.userData.wid / 2, nfx = Math.sin(d.rot), nfz = Math.cos(d.rot);
+  for (const off of [L / 2 - W2, 0, -(L / 2 - W2)]) { const q = { x: p.x + nfx * off, z: p.z + nfz * off }; const q0x = q.x, q0z = q.z; W.collide(q, W2 * .95); p.x += q.x - q0x; p.z += q.z - q0z; }
+  const cc = carVsCars(m, p, d.rot);
+  if (!M.walkable(p.x, p.z)) { if (M.walkable(p.x, m0z)) p.z = m0z; else if (M.walkable(m0x, p.z)) p.x = m0x; else { p.x = m0x; p.z = m0z; } }
+  const px = p.x - ex, pz = p.z - ez, pl = Math.hypot(px, pz);
+  if (pl > 1e-5) { const nx = px / pl, nz = pz / pl, vn = d.vx * nx + d.vz * nz;
+    if (vn < 0) { const impact = -vn; d.vx -= 1.2 * vn * nx; d.vz -= 1.2 * vn * nz; const tf = 1 - Math.min(.5, impact * .02); d.vx *= tf; d.vz *= tf; // lose the head-on part, keep sliding along
+      d.yr += (nx * lx + nz * lz) * impact * .05 * Math.sign(vf || 1);
+      if (impact > 3) { P.bumpCar(m, Math.min(.5, impact * .025)); shake = Math.max(shake, Math.min(1, impact / 18)); }
+      if (impact > 5 && (d.lastHit || 0) < t - .35) { d.lastHit = t; A.sfx('bad'); if (cc && impact <= 12) notify('You bumped another car.', 'warn');
+        if (impact > 12) { d.data.damage = (d.data.damage || 0) + impact / 20; notify(impact > 22 ? 'Hard crash. You\'re hurt.' : 'Crunch. That\'ll cost you.', 'warn'); if (impact > 22) { S.injury += 1; S.stats.Condition -= 1.5; } } } } }
+  m.position.x = p.x; m.position.z = p.z; m.rotation.y = d.rot;
+  vf = d.vx * Math.sin(d.rot) + d.vz * Math.cos(d.rot); d.v = vf;
+  P.carSuspension(m, (vf - vf0) / dt, vf * d.yr, dt);
+  for (const w of m.userData.wheels) w.rotation.x += vf * dt / .36; m.userData.wheels[0].rotation.y = m.userData.wheels[1].rotation.y = d.steer;
+  driveAcc += Math.abs(vf) * dt; if (driveAcc > 400) { driveAcc = 0; Sim.addXp('Driving', 1); } d.data.fuel = Math.max(0, fuel - Math.abs(vf) * dt / 60000);
+}
+function carFrame(dt) { const d = driving, m = d.mesh; const fuel = d.data.fuel ?? 1;
+  // pedestrians step aside; if you hit someone it's a crime
+  for (const w of walkers.list) { if (w.ko) continue; const dx = w.g.position.x - m.position.x, dz = w.g.position.z - m.position.z, dd = Math.hypot(dx, dz); if (dd < 7 && Math.abs(d.v) > 3) w.flee = 1.5;
+    if (dd < 4.5) { const c = Math.cos(d.rot), s = Math.sin(d.rot), lx = dx * c - dz * s, lz = dx * s + dz * c, hx = m.userData.wid / 2 + .35, hz = m.userData.len / 2 + .35;
+      if (Math.abs(lx) < hx && Math.abs(lz) < hz) { if (Math.abs(d.v) > 2.2) { hitPedestrian(w, d, lx); break; }
+        // creeping: they get nudged out of the way (and the car is held back a little) instead of being driven through
+        const ox = hx - Math.abs(lx), oz = hz - Math.abs(lz); let nx, nz; if (ox < oz) { nx = Math.sign(lx || 1) * ox * c; nz = -Math.sign(lx || 1) * ox * s; } else { nx = Math.sign(lz || 1) * oz * s; nz = Math.sign(lz || 1) * oz * c; }
+        w.off = { x: (w.off?.x || 0) + nx, z: (w.off?.z || 0) + nz }; w.px = (w.px ?? w.g.position.x) + nx; w.pz = (w.pz ?? w.g.position.z) + nz; w.flee = Math.max(w.flee, 2); d.vx *= .85; d.vz *= .85; } } }
+  for (const w of walkers.list) { if (!w.ko || w.ko.phase === 'air') continue; const k = w.ko, dx = k.cx - m.position.x, dz = k.cz - m.position.z; if (dx * dx + dz * dz > 16) continue; const c = Math.cos(d.rot), s = Math.sin(d.rot), lx = dx * c - dz * s, lz = dx * s + dz * c, hx = m.userData.wid / 2 + .3, hz = m.userData.len / 2 + .3;
+    if (Math.abs(lx) < hx && Math.abs(lz) < hz) { const ox = hx - Math.abs(lx); k.cx += Math.sign(lx || 1) * ox * c; k.cz -= Math.sign(lx || 1) * ox * s; d.vx *= .8; d.vz *= .8; P.bumpCar(m, .25); } } // a body on the road: you bump against it, it's pushed aside
+  $('speedo').innerHTML = `${Math.round(Math.abs(d.v) * 2.237)}<span style="font-size:16px"> mph</span><small>${d.spec.brand} ${d.spec.model} · fuel ${Math.round(fuel * 100)}%</small>`;
+  if (d.data.fuel <= 0 && Math.random() < dt) notify('Out of gas. Walk to a Petro+ or call Drift.', 'warn');
+}
+
+function hitPedestrian(w, d, lx) { const sp = Math.abs(d.v), dir = Math.sign(d.v) || 1, fx = Math.sin(d.rot) * dir, fz = Math.cos(d.rot) * dir, side = Math.sign(lx || 1) * .25;
+  const sx = Math.cos(d.rot) * side, sz = -Math.sin(d.rot) * side; const c = w.cit; const bad = sp > 14;
+  w.g.rotation.y = Math.atan2(fx, fz); // swept off their feet in the car's direction, falling back onto the hood
+  P.knock(w, (fx + sx) * sp * .55, (fz + sz) * sp * .55, Math.min(5, 1 + sp * .2), { spin: -(3 + sp * .22), rollV: (Math.random() - .5) * sp * .25, stay: bad, down: 3 });
+  A.sfx('bad'); { const k = bad ? .7 : .5; d.v *= k; if (d.vx != null) { d.vx *= k; d.vz *= k; } if (d.mesh) P.bumpCar(d.mesh, Math.min(.4, sp * .02)); } d.data.damage = (d.data.damage || 0) + sp / 60; shake = Math.min(1, sp / 20);
+  notify(bad ? `You hit ${c.name}. They're not getting up.` : `You knocked ${c.name} down.`, 'bad'); c.aff -= bad ? 60 : 35; c.trust -= bad ? 60 : 35; if (bad) c.injured = true;
+  Sim.makeNemesis(c, 'you hit them with a car', bad ? 4 : 3, { injured: true }); Sim.crime(bad ? 'Hit-and-run' : 'Reckless driving', bad ? 3 : 2, crimeCtx('the street')); }
+let shake = 0;
+// ---------- Interaction ----------
+function crimeCtx(where) { const [r, c] = M.toCell(player.x, player.z); const z = M.zoneAt(r, c); const wit = interior ? interior.people.map(p => p.cit).filter(Boolean) : walkers.witnesses(player.x, player.z);
+  return { x: player.x, z: player.z, cop: interior || chase ? null : nearestCop(player.x, player.z), wealth: interior ? M.ZONES[interior.lot.zone].wealth * .9 : M.ZONES[z]?.wealth || .3, witnesses: wit, night: Sim.sunInfo().night > .5, where: interior ? interior.lot.name : where, district: interior ? interior.lot.district : M.districtName(r, c) }; }
+function computePrompt() {
+  if (mgActive || !$('panel').classList.contains('hide')) return null;
+  if (driving) return { k: 'E', label: 'Get out', fn: exitCar };
+  if (interior) { let b = null, bd = 1.5; for (const a of interior.acts) { const d = Math.hypot(a.p.x - player.x, a.p.z - player.z); if (d < bd) { bd = d; b = a; } } const np = nearestPerson(); return b ? { k: 'E', label: b.label, fn: () => doAct(b), talk: np } : np ? { k: 'F', label: 'Talk to ' + np.cit.name, fn: talkNearest } : null; }
+  if (S.car && carMesh && Math.hypot(carMesh.position.x - player.x, carMesh.position.z - player.z) < 3.2) { const spec = P.carById(S.car.spec); return { k: 'E', label: `Drive your ${spec.brand} ${spec.model}`, fn: () => enterCar('own') }; }
+  if (S.hot && hotMesh && Math.hypot(hotMesh.position.x - player.x, hotMesh.position.z - player.z) < 3.2) return { k: 'E', label: 'Drive the stolen car', fn: () => enterCar('hot', { mesh: hotMesh, spec: S.hot.spec, data: S.hot }) };
+  { let jc = null, jd = 3.4; for (const c of traffic.list) { if (c.x == null || c.cur > 3 || c.police) continue; const d = Math.hypot(c.x - player.x, c.z - player.z); if (d < jd) { jd = d; jc = c; } } if (jc) return { k: 'E', label: `Carjack the ${jc.spec.brand} ${jc.spec.model} (crime)`, fn: () => carjack(jc) }; }
+  for (const [id, mesh] of parkedMeshes) if (Math.hypot(mesh.position.x - player.x, mesh.position.z - player.z) < 3) { const pc = P.parked[id]; const spec = P.carById(pc.spec); return { k: 'E', label: `${spec.brand} ${spec.model} — break in (crime)`, fn: () => stealCar(pc) }; }
+  for (const st of M.STATIONS) if (st.door && Math.abs(st.door.x - player.x) < 4 && Math.abs(st.door.z - player.z) < 4) return { k: 'E', label: `Ride the El from ${st.name} — $2.50`, fn: () => elMenu(st) };
+  { const ft = M.stationByName('Sterling Quay Ferry Terminal'); if (ft && ft.door && Math.hypot(ft.door.x + 8 - player.x, ft.door.z - player.z) < 5) return { k: 'E', label: 'Take the ferry — $4', fn: ferryMenu }; }
+  let best = null, bd = 2.8; for (const L of W.nearby(W.world.doorGrid, player.x, player.z)) { const d = Math.hypot(L.door.x - player.x, L.door.z - player.z); if (d < bd) { bd = d; best = L; } }
+  if (best) { const open = M.openNow(best, Sim.hourOf()); const mine = best.id === S.home || best.id === S.couch; return { k: 'E', label: mine ? 'Go inside — home' : best.kind === 'res' ? `${best.name}` : `${best.name}${open ? '' : ' (closed)'}`, fn: () => tryEnter(best), sub: best.kind !== 'res' ? M.hoursText(best) : '' }; }
+  const np = nearestPerson(); if (np) return { k: 'F', label: 'Talk to ' + (np.cit.met ? np.cit.name : 'a stranger'), fn: talkNearest };
+  return null;
+}
+function interact() { promptObj = computePrompt(); if (promptObj && promptObj.fn) promptObj.fn(); }
+function nearestPerson() { if (interior) { let b = null, bd = 1.9; for (const p of interior.people) { const d = Math.hypot(p.g.position.x - player.x, p.g.position.z - player.z); if (d < bd) { bd = d; b = p; } } return b; } return walkers.nearest(player.x, player.z); }
+
+// ---------- Buildings ----------
+const interiorCache = new Map();
+function tryEnter(L) {
+  if (S.banned.includes(L.id)) { notify(`${L.name} banned you after last time.`, 'warn'); return; }
+  const mine = L.id === S.home || L.id === S.couch; const open = M.openNow(L, Sim.hourOf());
+  if (mine) return enterLot(L);
+  if (L.kind === 'res') { const host = citizens.find(c => c.home === L.id && S.contacts.includes(c.id) && c.aff >= 30 && Sim.citizenState ? true : false);
+    const opts = []; if (host && P.citizenState(host, Sim.hourOf(), Sim.dayIndex()) === 'home') opts.push({ label: `Knock — ${host.name} lives here`, fn: () => { closePanel(); enterLot(L, false, host); } });
+    opts.push({ label: 'Knock', fn: () => { closePanel(); notify('Nobody you know answers.'); } }, { label: 'Pick the lock (burglary)', right: 'crime', fn: () => { closePanel(); burgle(L); } }, { label: 'Leave', fn: closePanel });
+    return panel(L.name, `${L.district} · ${L.type === 'projects' ? 'Ash Courts unit' : L.type} · ${Sim.fmtMoney(L.rent)}/mo`, opts); }
+  if (!open) return panel(L.name, `Closed — ${M.hoursText(L)}`, [{ label: 'Pick the lock (burglary)', right: 'crime', fn: () => { closePanel(); burgle(L); } }, { label: 'Leave', fn: closePanel }]);
+  enterLot(L);
+}
+async function burgle(L) { const sc = await runMini('lockpick', 'Pick the lock', { skill: S.skills['Street Smarts'] + S.skills.Repair / 2, reps: 3 });
+  if (sc == null) return; if (sc < .5) { const r = Sim.crime('Attempted break-in', 2, crimeCtx(L.name)); notify(r.seen ? 'The lock fought you and someone saw.' : 'You couldn\'t get it open.', 'warn'); return; }
+  const r = Sim.crime('Burglary', 3, crimeCtx(L.name)); enterLot(L, false, null, true); notify(r.seen ? 'You\'re in. Someone may have seen you.' : 'You\'re in. Quiet.', r.seen ? 'warn' : ''); }
+function maskedArrival(L) { if (!S.masked || !interior || L.kind === 'res') return; interior.maskedEntry = S.t; S.misc.seenMasked = { lot: L.id, t: S.t, desc: N.description().key };
+  const who = interior.people.find(p => (interior.staff || []).includes(p.cit)) || interior.people[0]; if (!who) return;
+  notify(pick2([`${who.cit.name.split(' ')[0]} looks up, and their eyes go straight to your mask.`, 'The room goes a little quieter. Everybody clocks the mask.', `${who.cit.name.split(' ')[0]}'s hand drifts under the counter.`]), 'say'); }
+const pick2 = a => a[(Math.random() * a.length) | 0];
+// ---------- Walk-in buildings: no loading cut ----------
+// The open building nearest you gets a real ground floor (World.openLot) and its room is placed inside the footprint.
+// Walking through the doorway is the whole transition: the camera rises into the cutaway view as you step in.
+let seam = null, seamT = 0, seamEase = 0; const seamFocus = new THREE.Vector3();
+const seamLights = [0, 1, 2].map(() => { const l = new THREE.PointLight(0xffd9a8, 0, 14, 1.6); scene.add(l); return l; });
+const SEAM_SKIP = new Set(['stadium', 'port', 'projects', 'warehouse', 'jail', 'barn', 'ranch', 'mansion']);
+function seamOK(L) { if (!L || SEAM_SKIP.has(L.type) || S.banned.includes(L.id) || L.fixed && L.type === 'stadium') return false; if (L.kind === 'res') return L.id === S.home || L.id === S.couch; return M.openNow(L, Sim.hourOf()) || !!Sim.ownedBiz(L.id); }
+function seamFit(L) { const nx = L.door.nx; return { W: (nx ? L.d : L.w) - 1, D: (nx ? L.w : L.d) - 1 }; }
+function toLocal(x, z) { const c = Math.cos(seam.ry), s = Math.sin(seam.ry), dx = x - seam.cx, dz = z - seam.cz; return { x: dx * c - dz * s, z: dx * s + dz * c }; }
+function toWorld(x, z) { const c = Math.cos(seam.ry), s = Math.sin(seam.ry); return { x: seam.cx + x * c + z * s, z: seam.cz - x * s + z * c }; }
+function openSeam(L) { const f = seamFit(L); if (f.W < 5 || f.D < 5) return; const key = 's' + L.id; let I = interiorCache.get(key);
+  if (!I) { I = IN.buildInterior(L, f); const lights = []; I.scene.traverse(o => { if (o.isLight) lights.push(o); }); I.lightPos = lights.filter(o => o.isPointLight).map(o => o.position.clone()); I.lightCol = lights.find(o => o.isPointLight)?.color.getHex() ?? 0xffd9a8;
+    lights.forEach(o => o.removeFromParent()); I.seamless = true; interiorCache.set(key, I); } // the room's own lights would change the world's light count (a shader rebuild): pooled lights stand in
+  const o = W.openLot(L, I.H + .3); if (!o) return; const n = L.door, ry = Math.atan2(n.nx, n.nz), back = .6 + .35 + I.D / 2;
+  seam = { L, I, o, ry, cx: n.x - n.nx * back, cz: n.z - n.nz * back };
+  I.scene.position.set(seam.cx, .09, seam.cz); I.scene.rotation.set(0, ry, 0); scene.add(I.scene); I.scene.updateMatrixWorld(true);
+  const saved = interior; interior = I; populateInterior(I, L, null, false); interior = saved; for (const p of I.people) P.animateHuman(p.g, 0, 0, 0, p.pose);
+  I.lightPos.slice(0, 3).forEach((p, i) => { const w = toWorld(p.x, p.z); seamLights[i].position.set(w.x, p.y + .09, w.z); seamLights[i].color.setHex(I.lightCol); seamLights[i].distance = Math.max(I.W, I.D) * 1.1; seamLights[i].intensity = L.type === 'club' ? 8 : 20; }); }
+function closeSeam() { if (!seam) return; if (seam.cutOut) W.lotHidden(seam.o, false); W.closeLot(seam.o); scene.remove(seam.I.scene); seamLights.forEach(l => { l.intensity = 0; }); seam = null; }
+function enterSeam() { const I = seam.I, L = seam.L, lp = toLocal(player.x, player.z);
+  interior = I; I.burglar = false; S.inside = L.id; { const ob = Sim.ownedBiz(L.id); if (ob) ob.visit = Sim.dayIndex(); } setTimeout(() => { if (interior === I) maskedArrival(L); }, 600);
+  scene.remove(player.g); I.scene.add(player.g); player.x = lp.x; player.z = lp.z; player.rot -= seam.ry; yaw -= seam.ry; W.lotHidden(seam.o, true); seam.cutOut = false; seamEase = 1.6; A.sfx('door');
+  showWhere(L.name, L.kind === 'res' ? L.district : (M.hoursText(L) + ' · ' + L.district)); }
+function exitSeam() { const w = toWorld(player.x, player.z); seam.I.scene.remove(player.g); scene.add(player.g); interior = null; S.inside = null; player.x = w.x; player.z = w.z; player.rot += seam.ry; yaw += seam.ry; seam.cutOut = true; seamEase = 1.6; Sim.save(); }
+function updateSeam(dt) { seamT -= dt; if (seamT > 0 || interior || driving || !player) return; seamT = .3;
+  let best = null, bd = 20; for (const L of W.nearby(W.world.doorGrid, player.x, player.z)) { const d = Math.hypot(L.door.x - player.x, L.door.z - player.z); if (d < bd && seamOK(L)) { bd = d; best = L; } }
+  if (seam && (seam.L === best || (!best && Math.hypot(seam.L.door.x - player.x, seam.L.door.z - player.z) < 28))) return; // keep the one you're at
+  if (seam) closeSeam(); if (best) try { openSeam(best); } catch (e) { reportErr(e); seam = null; } }
+// walking across the threshold, either way
+function seamCrossIn() { if (!seam || interior) return; const lp = toLocal(player.x, player.z); if (Math.abs(lp.x) < .95 && lp.z < seam.I.D / 2 - .1 && lp.z > seam.I.D / 2 - 2) enterSeam(); }
+function enterLot(L, silent, host, burglar) {
+  if (!host && !burglar && seam && seam.L === L && !interior) { enterSeam(); const I = seam.I; player.x = I.entry.x; player.z = I.entry.z; player.rot = Math.PI; return; }
+  if (driving) exitCar(); if (seam) closeSeam(); let I = interiorCache.get(L.id); if (!I) { I = IN.buildInterior(L); interiorCache.set(L.id, I); if (interiorCache.size > 4) { const k = interiorCache.keys().next().value; interiorCache.delete(k); } }
+  interior = I; I.burglar = !!burglar; S.inside = L.id; { const ob = Sim.ownedBiz(L.id); if (ob) ob.visit = Sim.dayIndex(); } setTimeout(() => { if (interior === I) maskedArrival(L); }, 600); scene.remove(player.g); I.scene.add(player.g); player.x = I.entry.x; player.z = I.entry.z; player.rot = Math.PI; yaw = Math.PI * .85; pitch = .85; dist = Math.max(I.W, I.D) * .95;
+  populateInterior(I, L, host, burglar);
+  if (!silent) { fadeQuick(); } const def = L.kind === 'biz' ? '' : ''; showWhere(L.name, L.kind === 'res' ? L.district : (M.hoursText(L) + ' · ' + L.district));
+  walkers.clear(); traffic.clear();
+}
+function populateInterior(I, L, host, burglar) {
+  // people: workers on shift, patrons, household
+  for (const p of I.people || []) { I.scene.remove(p.g); if (p.sign) I.scene.remove(p.sign); } I.people = [];
+  const h = Sim.hourOf(), d = Sim.dayIndex(); const add = (cit, pos, pose) => { const g = P.makeHuman(cit.look); g.position.set(pos.x, 0, pos.z); g.rotation.y = Math.atan2(player.x - pos.x, player.z - pos.z); g.userData.pose = pose; I.scene.add(g); P.animateHuman(g, 0, 0, 0, pose); I.people.push({ cit, g, pose }); };
+  if (!burglar) { if (L.kind !== 'res') { const workers = P.workersAt(L.id, h, d); workers.slice(0, I.staffSpots.length).forEach((c, i) => add(c, I.staffSpots[i]));
+      if (!workers.length && I.staffSpots.length && L.type !== 'stadium') { const fill = citizens[(L.id * 7) % citizens.length]; add(fill, I.staffSpots[0]); }
+      I.staff = I.people.map(p => p.cit);
+      // a manager stands at every "work" counter, so there is always a person to ask about jobs
+      for (const a of I.acts) if (a.act === 'work') { const ex = a.p.x - I.entry.x, ez = a.p.z - I.entry.z, el = Math.hypot(ex, ez) || 1; const pos = new THREE.Vector3(a.p.x + ex / el * 1.5, 0, a.p.z + ez / el * 1.5);
+        const boss = P.workersAt(L.id, h, d).find(c => !I.people.some(q => q.cit === c)) || citizens[(L.id * 13 + 5) % citizens.length]; add(boss, pos); const mp = I.people[I.people.length - 1]; mp.role = 'manager';
+        a.label = S.jobs.some(j => j.venue === L.id) ? 'Manager: clock in / your job' : 'Talk to the manager about work';
+        if (!S.jobs.some(j => j.venue === L.id) && Sim.JOBS.some(j => j.venues.includes(L.type))) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: TX.signTex('NOW HIRING', { bg: '#1d6f42', fg: '#ffffff', glow: true }), depthTest: !!I.seamless })); sp.scale.set(1.6, .4, 1); sp.position.set(pos.x, 2.35, pos.z); I.scene.add(sp); mp.sign = sp; } }
+      const pats = P.patronsAt(L, h, d, Math.min(I.seats.length, L.type === 'club' ? 8 : 4)); pats.forEach((c, i) => add(c, I.seats[i % I.seats.length], L.type === 'club' ? null : 'sit')); }
+    else { if (S.partner >= 0 && L.id === S.home && P.citizenState(citizens[S.partner], h, d) !== 'work') add(citizens[S.partner], I.staffSpots[0]); if (host) add(host, I.staffSpots[0] || new THREE.Vector3(0, 0, 0)); } }
+}
+function exitLot() { if (interior && interior.seamless && seam) { player.x = 0; player.z = interior.D / 2 + .9; return exitSeam(); } const L = interior.lot; interior.scene.remove(player.g); scene.add(player.g); interior = null; S.inside = null; player.x = L.door.x + L.door.nx * 1.4; player.z = L.door.z + L.door.nz * 1.4; player.rot = Math.atan2(L.door.nx, L.door.nz); yaw = player.rot + Math.PI; pitch = .32; dist = 6.5; fadeQuick(); Sim.save(); }
+function fadeQuick() { $('fade').textContent = ''; $('fade').classList.add('on'); setTimeout(() => $('fade').classList.remove('on'), 250); }
+
+// ---------- Activities inside ----------
+const MENUS = {
+  fastfood: [['Bolt Stack', 8.49, { hunger: 38 }], ['Combo (stack, fries, drink)', 11.49, { hunger: 55, fun: 4 }], ['Fries', 3.29, { hunger: 14 }], ['Coffee', 2.49, { energy: 8 }]],
+  diner: [['Blue plate special', 16.5, { hunger: 62, social: 4 }], ['Pie & coffee', 9, { hunger: 22, energy: 10, fun: 5 }], ['Breakfast all day', 13, { hunger: 50 }]],
+  cafe: [['Latte', 5.75, { energy: 16 }], ['Pastry', 4.25, { hunger: 14, fun: 3 }], ['Sandwich', 10.5, { hunger: 38 }]],
+};
+async function doAct(a) {
+  const L = interior.lot; const t = L.type; const n = S.needs; const cl = v => Math.max(0, Math.min(100, v));
+  const bump = o => { for (const k in o) n[k] = cl(n[k] + o[k]); };
+  switch (a.act) {
+    case 'exit': return exitLot();
+    case 'sleep': { if (L.kind === 'res' && L.id !== S.home && L.id !== S.couch && !interior.burglar) return notify('Not your bed.'); const now = S.t % 1440, wake = 7 * 60, untilAM = ((wake - now + 1440) % 1440 || 1440) / 60;
+      const go = async hrs => { closePanel(); await skip(hrs * 60, 'Sleeping…', { sleeping: true }); bump({ energy: Math.min(100 - n.energy, hrs * 13) }); if (t === 'shelter') { bump({ hygiene: 10 }); notify('A bed, a lock on the locker, breakfast at six.'); } else notify(`You slept ${hrs >= 1 ? Math.round(hrs * 10) / 10 + ' hours' : 'a little'}. It's ${Sim.clockText()}.`); };
+      const opts = []; if (untilAM >= 2 && untilAM <= 14) opts.push({ label: 'Sleep until morning', right: '7:00 AM · ' + Math.round(untilAM * 10) / 10 + 'h', fn: () => go(untilAM) });
+      opts.push({ label: 'Sleep 8 hours', fn: () => go(8) }, { label: 'Sleep 4 hours', fn: () => go(4) }, { label: 'Nap', right: '1 hour', fn: () => go(1) }, { label: 'Not now', fn: closePanel });
+      panel('Sleep', `Energy ${Math.round(n.energy)}%. Eight hours fills it from empty.`, opts); return; }
+    case 'fridge': if (L.id !== S.home && L.id !== S.couch) return notify('Not your fridge.'); if (S.groceries <= 0) return notify('The fridge is empty. Buy groceries at a bodega or market.', 'warn'); S.groceries--; bump({ hunger: 40 }); await skip(15, ''); return notify(`Leftovers. (${S.groceries} meals left)`);
+    case 'cook': { if (S.groceries <= 0) return notify('Nothing to cook with. Groceries first.', 'warn'); S.groceries--; const sk = S.skills.Cooking; bump({ hunger: 50 + sk * 4, fun: 4 + sk }); Sim.addXp('Cooking', 4); await skip(45, 'Cooking…'); return notify(sk < 2 ? 'Edible. Mostly.' : sk < 5 ? 'Actually good.' : 'Restaurant-level.'); }
+    case 'tv': await skip(60, 'Watching TV…'); bump({ fun: 18, energy: -2 }); return;
+    case 'shower': await skip(20, ''); bump({ hygiene: 100, warmth: 20 }); return notify('Clean.');
+    case 'mirror': return lookEditor();
+    case 'computer': return panel('Computer', 'Hours vanish here.', [{ label: 'Make art / music (Music & Art)', right: '1 hr', fn: async () => { closePanel(); await skip(60, 'Creating…'); Sim.addXp('Music & Art', 5 * (S.traits.includes('Creative') ? 1.5 : 1)); bump({ fun: 12 }); S.misc.portfolio = (S.misc.portfolio || 0) + 1; notify('New piece finished. Post it on Loop.'); } },
+      { label: 'Study code (Tech)', right: '1 hr', fn: async () => { closePanel(); await skip(60, 'Studying…'); Sim.addXp('Tech', 5); bump({ fun: -4 }); } }, { label: 'Open phone apps', fn: () => { closePanel(); togglePhone(); } }, { label: 'Close', fn: closePanel }]);
+    case 'valuables': if (L.id === S.home) return notify('Your things are where you left them.'); { const take = Math.round(80 + Math.random() * 400 * M.ZONES[L.zone].wealth * 3); S.misc.loot = (S.misc.loot || 0) + take; Sim.crime('Theft from home', 3, crimeCtx(L.name)); return notify(`You pocket valuables worth about ${Sim.fmtMoney(take)}. Pawn shops will fence it.`, 'warn'); }
+    case 'pool': await skip(60, 'Playing pool…'); bump({ fun: 20, social: 8 }); return;
+    case 'order': { const menu = MENUS[t] || MENUS.diner; return panel(L.name, 'What can I get you?', [...menu.map(([nm, pr, eff]) => ({ label: nm, right: Sim.fmtMoney(pr).replace(/\.\d+$/, '') + (pr % 1 ? '.' + String(Math.round(pr % 1 * 100)).padStart(2, '0') : ''), disabled: S.money < pr, fn: async () => { Sim.pay(pr, `${nm} — ${L.name}`); bump(eff); closePanel(); await skip(20, ''); notify(`${nm}. ${n.hunger > 85 ? 'Full.' : ''}`); } })), { label: 'Never mind', fn: closePanel }]); }
+    case 'drink': return panel(L.name, `Mood: ${t === 'club' ? 'loud' : 'warm'}. ${S.age < 21 ? 'They check your ID. You\'re ' + S.age + '.' : ''}`, [
+      { label: 'Beer', right: '$7', disabled: S.age < 21 || S.money < 7, fn: () => { Sim.pay(7, 'Beer — ' + L.name); S.intox += .5; bump({ social: 8, fun: 6 }); closePanel(); } },
+      { label: 'Cocktail', right: '$14', disabled: S.age < 21 || S.money < 14, fn: () => { Sim.pay(14, 'Cocktail — ' + L.name); S.intox += .8; bump({ social: 10, fun: 10 }); closePanel(); notify(S.intox > 2 ? 'The room is getting warm and loud.' : 'Good pour.'); } },
+      { label: 'Soda', right: '$3', disabled: S.money < 3, fn: () => { Sim.pay(3, 'Soda'); bump({ social: 4 }); closePanel(); } }, { label: 'Never mind', fn: closePanel }]);
+    case 'dance': { const sc = await runMini('timing', 'On the floor', { skill: S.stats.Agility, reps: 5, straight: 'Just dance' }); await skip(60, ''); bump({ fun: 25, social: 15, energy: -8 }); if (sc != null && sc > .6) { S.fame = Math.min(100, S.fame + .5); notify('People noticed you out there.'); } return; }
+    case 'train': return train(a.stat, L);
+    case 'barber': { const pr = Math.round(20 + M.ZONES[L.zone].wealth * 60); if (S.money < pr) return notify(`A cut here is ${Sim.fmtMoney(pr)}.`); Sim.pay(pr, 'Haircut — ' + L.name); bump({ fun: 6, hygiene: 10 }); S.misc.freshDay = Sim.dayIndex(); return lookEditor(true); }
+    case 'dealer': return dealerMenu(L);
+    case 'shop': return shopMenu(L);
+    case 'browse': return panel('The shelves', `${interior.people.length} people in here.`, [{ label: 'Pocket something (shoplifting)', right: 'crime', fn: () => { closePanel(); shoplift(L); } }, ...(REGISTER.has(t) ? [{ label: 'Rob the register', right: 'serious crime', fn: () => { closePanel(); robRegister(L); } }] : []), { label: 'Just looking', fn: closePanel }]);
+    case 'work': return Sim.canOwn(L) ? bizFront(L) : workMenu(L);
+    case 'care': { const wait = { 'West Mercy Hospital': 180, 'Exchange General': 90, 'Crown Medical': 35, 'Mesquite Clinic': 45 }[L.name] || 90; if (!S.injury && !S.ill && S.stats.Condition > 6) return notify('Triage nurse: “You\'re okay. Rest, eat, stay warm.”');
+      await skip(wait + 60, `Waiting room · ${Math.round(wait / 60 * 10) / 10} hr wait at ${L.name}`); S.injury = 0; S.ill = 0; S.stats.Condition = Math.max(S.stats.Condition, 6); return notify(`Treated at ${L.name}. Free — healthcare is off the ladder in Sterling. It cost you time.`, 'gold'); }
+    case 'precinct': { const open = S.cases.filter(c => !c.closed && c.ev > 0); return panel(L.name, 'Front desk', [{ label: open.length ? 'Turn yourself in (leniency)' : 'Ask if anyone is looking for you', fn: () => { closePanel(); if (open.length) { const c = open.sort((a, b) => b.sev - a.sev)[0]; c.sev = Math.max(1, c.sev - 1); arrest(c, true); } else notify('“Nothing in the system for you.”'); } }, ...(!S.lic.hand ? [{ label: 'Apply for a handgun permit · background check', right: '$150', disabled: S.money < 150, fn: () => { const c = GN.check(); closePanel(); if (!c.ok) return notify(c.why, 'warn'); Sim.pay(150, 'Handgun permit application'); S.lic.hand = { ready: Sim.dayIndex() + 3 }; notify('Approved. The permit is good in three days — then any gun store will sell you a handgun.', 'ok'); } }] : []), { label: 'Leave', fn: closePanel }]); }
+    case 'court': { const fines = S.misc.fines || 0; return panel(L.name, 'Clerk of court', [{ label: fines ? `Pay outstanding fines` : 'No fines on file', right: fines ? Sim.fmtMoney(fines) : '', disabled: !fines || S.money < fines, fn: () => { Sim.pay(fines, 'Court fines'); S.misc.fines = 0; closePanel(); } }, { label: 'Leave', fn: closePanel }], S.lateDays >= 15 ? '<p class="line">There\'s an eviction case on file under your name.</p>' : ''); }
+    case 'freemeal': bump({ hunger: 55, social: 5 }); await skip(30, ''); return notify('Hot food, no questions. The anchors are the city\'s mercy layer.');
+    case 'caseworker': { const units = M.lots.filter(x => x.type === 'projects' && x.id !== S.home).slice(0, 1); return panel('Caseworker', 'Harbor Light Shelter', [{ label: `Apply for an Ash Courts unit (${Sim.fmtMoney(650)}/mo, first month covered)`, disabled: S.lease === 'rent' || S.lease === 'own', fn: () => { moveIn(units[0], 'rent'); closePanel(); notify('Approved. Keys to an Ash Courts unit. First month covered.', 'gold'); S.misc.freeMonth = true; } }, { label: 'Leave', fn: closePanel }]); }
+    case 'class': { const skills = ['Tech', 'Cooking', 'Music & Art', 'Social', 'Repair', 'Driving']; const cost = S.misc.enrolled ? 0 : 60; return panel('Course catalogue', S.misc.enrolled ? 'You\'re enrolled — classes are covered.' : 'Single class $60 (2 hours).', [...skills.map(s => ({ label: s, right: `lvl ${S.skills[s]}`, disabled: S.money < cost, fn: async () => { closePanel(); if (cost) Sim.pay(cost, 'Class: ' + s); await skip(120, 'Class in session…'); Sim.addXp(s, 9); bump({ fun: -5, social: 6 }); } })), { label: 'Leave', fn: closePanel }]); }
+    case 'watch': if (S.money < 25) return notify('$25 a ticket.'); Sim.pay(25, 'Ticket — ' + L.name); await skip(180, 'Southworks Stadium — the crowd is loud'); bump({ fun: 40, social: 18 }); return;
+  }
+}
+function bumpNeed(o) { for (const k in o) S.needs[k] = Math.max(0, Math.min(100, S.needs[k] + o[k])); }
+async function train(stat, L) {
+  const price = L.type === 'range' ? 25 : (S.misc.gym === L.id ? 0 : 15); if (S.money < price) return notify(`Day pass ${Sim.fmtMoney(price)}.`);
+  if (S.needs.energy < 15) return notify('You\'re too tired to train. The body needs sleep to build.', 'warn');
+  const skillish = stat === 'Hand-to-Hand' || stat === 'Marksmanship'; const base = skillish ? S.skills[stat] : S.stats[stat];
+  const sc = await runMini('timing', stat === 'Marksmanship' ? 'Lane 3 — breathe, squeeze' : 'Set ' + ((Math.random() * 4 | 0) + 1), { skill: base, reps: 6, straight: 'Just put in the hour' }); if (price) Sim.pay(price, (L.type === 'range' ? 'Lane rental — ' : 'Day pass — ') + L.name);
+  await skip(60, 'Training…'); const gain = .12 + (sc ?? .35) * .18;
+  if (skillish) { Sim.addXp(stat, 4 + (sc ?? .3) * 8); if (stat === 'Hand-to-Hand') { Sim.trainStat('Strength', gain * .5); Sim.trainStat('Agility', gain * .5); } }
+  else { Sim.trainStat(stat, gain); if (stat === 'Stamina') Sim.trainStat('Speed', gain * .6); }
+  bumpNeed({ energy: -14, hunger: -8, hygiene: -25, fun: 5 }); notify(`${stat} ${skillish ? '' : (S.stats[stat] ?? 0).toFixed(1)} — the body changes in stages.`);
+  if (L.type === 'gym' && S.misc.gym !== L.id) panel('Membership?', L.name, [{ label: 'Monthly membership', right: '$45/mo', fn: () => { S.misc.gym = L.id; S.bills.push({ name: 'Gym — ' + L.name, amt: 45 }); closePanel(); notify('Member. Train here free.'); } }, { label: 'No thanks', fn: closePanel }]);
+  refreshBody();
+}
+function refreshBody() { const b = .9 + (S.stats.Strength - 3) * .03; S.look.build = Math.max(.85, Math.min(1.25, b)); }
+// ---------- Holdups: rob the register ----------
+// Works masked or not. Masked, the clerk and the cameras get a description, not a name — unless somebody in the room knows you.
+const REGISTER = new Set(['bodega', 'grocery', 'liquor', 'gas', 'fastfood', 'diner', 'cafe', 'pawn', 'dispensary', 'clothing', 'barber', 'bar']);
+async function robRegister(L) { if (!interior) return; const clerk = interior.people.find(p => (interior.staff || []).includes(p.cit)) || interior.people[0]; const c = clerk?.cit;
+  const tough = c && ['Protector', 'Bruiser', 'Hothead'].includes(c.profile); const crowd = interior.people.length;
+  const sc = await runMini('timing', tough ? 'They\'re not scared — make them believe it' : 'Make them empty the register', { skill: S.stats.Strength / 2 + S.skills['Street Smarts'] + S.skills['Hand-to-Hand'] / 2 + (S.masked ? 1 : 0) - (tough ? 3 : 0) - crowd * .3, reps: tough ? 3 : 2, straight: 'Back out' });
+  if (sc == null) return;
+  const r = Sim.crime(sc >= .5 ? 'Robbery' : 'Attempted robbery', sc >= .5 ? 3 : 2, crimeCtx(L.name)); const cs = S.cases.find(x => x.id === r.id);
+  if (c) Sim.makeNemesis(c, `you robbed ${L.name}`, sc >= .5 ? 3 : 2, { named: N.recognises(c), injured: false });
+  S.misc.alarm = { lot: L.id, t: S.t, caseId: r.id, x: L.door.x, z: L.door.z }; // the hand under the counter: a silent alarm
+  if (sc < .5) { if (tough && clerk) { P.playAct(clerk.g, 'punch'); setTimeout(() => { A.sfx('bad'); shake = .5; S.injury += .6; P.knock(player, 0, 0, .8, { spin: -2, down: 1.2 }); }, 170); } if (!S.masked || cs?.named) S.banned.push(L.id); notify(tough ? `${c.name.split(' ')[0]} comes over the counter at you. You get out.` : 'They don\'t move. Somebody\'s already on the phone. You get out.', 'bad'); return exitLot(); }
+  const take = Math.round(120 + Math.random() * 380 * (.6 + M.ZONES[L.zone].wealth)); Sim.earn(take, `Register — ${L.name}`); Sim.addXp('Street Smarts', 4); S.notoriety = Math.min(100, S.notoriety + 3); if (!S.masked || cs?.named) S.banned.push(L.id);
+  notify(`${take ? Sim.fmtMoney(take) : 'The drawer'}, stuffed in your pockets. ${S.masked && !cs?.named ? 'Nobody in there could tell you who you are.' : 'They know exactly who you are.'} Go — now.`, 'warn'); exitLot(); }
+// the silent alarm: a few minutes later a patrol unit rolls up to the door; be gone, or be the person standing there
+function checkAlarm() { const a = S.misc.alarm; if (!a) return; if (S.t - a.t < 3) return; S.misc.alarm = null; if (interior || chase) return;
+  const d = Math.hypot(player.x - a.x, player.z - a.z); const lookMatch = S.masked || (S.cases.find(x => x.id === a.caseId)?.named !== false); if (d > 70 || !lookMatch && d > 25) return;
+  const o = walkers.pickOfficer(); if (!o) return; const w = walkers.addAt(o, a.x + 2, a.z + 2, { ...o.look, ...P.COP_LOOK }); if (!w) return; const cs = S.cases.find(x => x.id === a.caseId); if (cs) { cs.ev += 2; if (S.masked) cs.named = cs.named || false; Sim.hooks.copSaw(cs, { w }); } }
+async function shoplift(L) { const staff = interior.people.filter(p => !p.pose).length; const sc = await runMini('timing', 'Palm it', { skill: S.skills['Street Smarts'] + (S.traits.includes('Sly') ? 3 : 0) - staff, reps: 2 });
+  if (sc == null) return; const r = Sim.crime('Shoplifting', 1, crimeCtx(L.name)); if (sc < .5 || r.seen && Math.random() < .5) { S.banned.push(L.id); notify(`The clerk saw. You're banned from ${L.name}. They took a photo.`, 'bad'); exitLot(); return; }
+  const what = { bodega: 'snacks', grocery: 'groceries', liquor: 'a bottle', clothing: 'a winter coat', pawn: 'a watch', dispensary: 'a pre-roll', gunstore: 'a box of ammo', gas: 'snacks' }[L.type] || 'something';
+  if (what === 'groceries' || what === 'snacks') S.groceries += 2; if (what === 'a winter coat') S.coat = true; if (what === 'a watch') S.misc.loot = (S.misc.loot || 0) + 120; notify(`You walk out with ${what}. ${r.ev ? 'Something tells you a camera caught it.' : ''}`, 'warn'); }
+function shopMenu(L) { const t = L.type; const o = [];
+  const buy = (label, price, fn) => o.push({ label, right: Sim.fmtMoney(price), disabled: S.money < price, fn: () => { Sim.pay(price, `${label} — ${L.name}`); fn(); closePanel(); } });
+  if (t === 'bodega' || t === 'gas') { buy('Groceries (4 meals)', 38, () => S.groceries += 4); buy('Coffee', 3, () => bumpNeed({ energy: 10 })); buy('Hand warmers', 6, () => bumpNeed({ warmth: 30 })); buy('Scratch-off ticket', 2, () => { const w = Math.random() < .08 ? 50 : Math.random() < .002 ? 5000 : 0; if (w) { Sim.earn(w, 'Scratch-off win'); notify(`Winner! ${Sim.fmtMoney(w)}`, 'gold'); } else notify('Nothing.'); }); }
+  if (t === 'gas' && S.car) { const need = (1 - (S.car.fuel ?? 1)) * 13; const cost = Math.round(need * 3.62 * 100) / 100; if (need > .2) buy(`Fill the tank (${need.toFixed(1)} gal)`, cost, () => { S.car.fuel = 1; }); if (S.car.damage > .5) buy('Body shop repair', Math.round(S.car.damage * 450), () => S.car.damage = 0); }
+  if (t === 'grocery') { buy('Weekly groceries (9 meals)', 72, () => S.groceries += 9); buy('Flowers', 18, () => S.misc.flowers = 1); }
+  if (t === 'liquor') { buy('Bottle of wine', 16, () => S.misc.bottle = 1); buy('Six-pack', 12, () => { S.intox += .6; bumpNeed({ fun: 8 }); }); }
+  if (t === 'dispensary') { if (S.age < 21) o.push({ label: 'You need to be 21', disabled: true, fn: () => {} }); else buy('Pre-roll', 15, () => { S.intox += .7; bumpNeed({ fun: 18, energy: -6 }); }); }
+  if (t === 'clothing') { buy('Winter coat (warmth)', 140, () => { S.coat = true; notify('Warm. Sterling winters are dangerous without one.'); }); buy('New outfit (then style it)', 60, () => { S.misc.freshDay = Sim.dayIndex(); setTimeout(lookEditor, 50); }); }
+  if (t === 'pawn') { o.push({ label: 'Pick up product to move (5 for $150, back room)', right: '$150', disabled: S.money < 150, fn: () => { Sim.pay(150, 'Back room at ' + L.name); S.misc.stash = (S.misc.stash || 0) + 5; Sim.crime('Possession with intent', 1, crimeCtx(L.name)); closePanel(); notify('Five packages. Sell them to people on the street: talk to someone, then Offer them product.', 'warn'); } }); }
+  if (t === 'pawn') { const loot = S.misc.loot || 0; o.push({ label: loot ? 'Sell what you\'re carrying (no questions)' : 'Nothing to sell', right: loot ? Sim.fmtMoney(loot * .45) : '', disabled: !loot, fn: () => { Sim.earn(Math.round(loot * .45), 'Pawn — ' + L.name); S.misc.loot = 0; closePanel(); } }); }
+  if (t === 'gunstore') return gunCounter(L);
+  if (t === 'pawn') o.push({ label: 'Used guns (counter check)', fn: () => gunCounter(L, true) });
+  o.push({ label: 'Leave', fn: closePanel }); panel(L.name, M.hoursText(L), o); }
+function dealerMenu(L) { const pool = P.CARS.filter(c => L.name.includes('Lucky') ? c.price < 30000 : c.tier >= 1); panel(L.name, S.car ? `You drive a ${P.carById(S.car.spec).model}. Trade-in value ${Sim.fmtMoney(P.carById(S.car.spec).price * .45)}.` : 'Cash or finance (10% down, 60 months).', [
+  ...pool.slice(0, 7).map(c => ({ label: `${c.brand} ${c.model} · ${c.type}`, right: Sim.fmtMoney(c.price), disabled: S.money < c.price * .1, fn: () => { closePanel(); buyCar(c); } })),
+  ...(L.name.includes('Lucky') ? [{ label: 'Hartford Fairlane (1998) — runs, mostly', right: '$2,900', disabled: S.money < 2900, fn: () => { closePanel(); buyCar(P.carById('beater'), true); } }] : []), { label: 'Leave', fn: closePanel }]); }
+function buyCar(c, cash) { const trade = S.car ? P.carById(S.car.spec).price * .45 : 0; const full = S.money + trade >= c.price; const down = full ? c.price - trade : c.price * .1;
+  Sim.pay(Math.max(0, down), `${c.brand} ${c.model}${full ? '' : ' (down payment)'}`); S.car = { spec: c.id, color: [0xd62828, 0xe8e8e8, 0x1d3557, 0x111111, 0x6c757d][(Math.random() * 5) | 0], fuel: 1, damage: 0 }; if (!full && !cash) { S.car.loan = Math.round((c.price * .9 - trade) / 60 * 1.07); S.car.loanLeft = 60; }
+  const L = interior.lot; S.car.x = L.door.x + L.door.nx * 7; S.car.z = L.door.z + L.door.nz * 7; S.car.rot = Math.atan2(L.door.nx, L.door.nz) + Math.PI / 2; spawnOwnCar(); notify(`It's yours: ${c.brand} ${c.model}. Parked out front.${S.car.loan ? ' ' + Sim.fmtMoney(S.car.loan) + '/mo for 60 months, plus insurance.' : ''}`, 'gold'); }
+function lookEditor(hairOnly) { const L = S.look; panel(hairOnly ? 'The chair' : 'Create-a-Style', 'Changes show on your body in the world.', [{ label: 'Done', fn: () => { scene.remove(player.g); interior?.scene.remove(player.g); player.g = P.makeHuman(S.look); (interior ? interior.scene : scene).add(player.g); setMaskVisual(); refreshGunHand(); closePanel(); } }],
+  `<div class="chips" style="margin-bottom:10px">${['short', 'long', 'buzz', 'bun', 'curly', 'none'].map(h => `<button class="chip ${L.hairStyle === h ? 'on' : ''}" data-h="${h}">${h}</button>`).join('')}</div>
+   <div class="swatches" style="margin-bottom:12px">${P.PALETTES.HAIR.map(c => `<span class="sw ${L.hair === c ? 'on' : ''}" data-hc="${c}" style="background:${c}"></span>`).join('')}</div>
+   ${hairOnly ? '' : `<p>Top <input type="color" id="eTop" value="${L.top}"> Pants <input type="color" id="ePants" value="${L.pants}"> Shoes <input type="color" id="eShoes" value="${L.shoes}"></p>`}`);
+  const p = $('panel'); p.querySelectorAll('[data-h]').forEach(b => b.onclick = () => { L.hairStyle = b.dataset.h; p.querySelectorAll('[data-h]').forEach(x => x.classList.toggle('on', x === b)); });
+  p.querySelectorAll('[data-hc]').forEach(b => b.onclick = () => { L.hair = b.dataset.hc; p.querySelectorAll('[data-hc]').forEach(x => x.classList.toggle('on', x === b)); });
+  for (const [id, k] of [['eTop', 'top'], ['ePants', 'pants'], ['eShoes', 'shoes']]) { const e = $(id); if (e) e.oninput = () => L[k] = e.value; } }
+
+// ---------- Work ----------
+// ---------- Your own business: buy it from the owner in the back office, then run it (or pay someone to) ----------
+function bizFront(L) { const b = Sim.ownedBiz(L.id); if (b) return bizManage(L, b);
+  const val = Sim.bizValue(L), down = Math.round(val * .25), f = Sim.bizForecast({ lot: L.id, rep: 1, followers: 60, price: 'fair', mgr: true });
+  panel(L.name, `${M.hoursText(L)} · back office`, [
+    { label: 'Ask about work / clock in', fn: () => { closePanel(); workMenu(L); } },
+    { label: L.owner != null ? `Talk to ${citizens[L.owner].name}, the owner, about buying` : 'Ask the owner about buying the place', right: Sim.fmtMoney(val), fn: () => { closePanel(); panel(`Buy ${L.name}`, `${L.district} · ${L.owner != null ? citizens[L.owner].name + ' is' : 'the owners are'} asking ${Sim.fmtMoney(val)}`, [
+      { label: 'Pay cash', right: Sim.fmtMoney(val), disabled: S.money < val, fn: () => { Sim.pay(val, `Bought ${L.name}`); takeOver(L, val, false); } },
+      { label: 'Business loan from Sterling Mutual (25% down)', right: Sim.fmtMoney(down) + ' now', disabled: S.money < down, fn: () => { Sim.pay(down, `Down payment — ${L.name}`); const bal = val - down; S.debts.push({ name: `Business loan — ${L.name}`, bal, min: Math.round(bal / (.7 * 96)) }); takeOver(L, val, true); } },
+      { label: 'Not now', fn: closePanel }], `<p class="sub">The books say a place like this clears about <b>${Sim.fmtMoney(Math.round(f.net))}/day</b> with a manager running it at fair prices — more if you work it yourself and build its Loop page, less if nobody minds it. A loan's monthly payment (about ${Sim.fmtMoney(Math.round((val - down) / (.7 * 96)))}) comes out on the 1st with the other bills.</p>`); } },
+    { label: 'Close', fn: closePanel }]); }
+function takeOver(L, val, loan) { S.biz = S.biz || []; if (L.owner != null) { const o = citizens[L.owner]; o.met = true; o.aff += 12; o.trust += 8; o.role = 'retired'; o.job = `sold ${L.name}`; o.work = -1; L.owner = null; } S.biz.push({ lot: L.id, paid: val, loan, since: Sim.dayIndex(), visit: Sim.dayIndex(), price: 'fair', mgr: true, rep: 1, followers: 40 + (Math.random() * 120 | 0), log: [], total: 0 });
+  closePanel(); A.sfx('pass'); notify(`${L.name} is yours. The manager stays on unless you say otherwise.`, 'gold'); Sim.hooks.feed({ who: '@' + L.name.toLowerCase().replace(/[^a-z]/g, ''), text: `Under new ownership. Same doors, come say hi.`, t: S.t }); }
+function bizManage(L, b) { const f = Sim.bizForecast(b), val = Sim.bizValue(L, b), wk = (b.log || []).slice(-7).reduce((a, e) => a + e.net, 0), today = b.shiftDay === Sim.dayIndex();
+  const P_ = { low: 'Low prices — busy, thin margins, people love you', fair: 'Fair prices', premium: 'Premium prices — fewer customers, fat margins' };
+  panel(`${L.name} — yours`, `Reputation ${Math.round(b.rep * 100)} · Loop page ${(b.followers || 0).toLocaleString()} · last 7 days ${wk >= 0 ? '+' : ''}${Sim.fmtMoney(wk)}`, [
+    { label: today ? 'You worked the floor today' : 'Work the floor yourself (4 hours)', right: 'sales +15% today', disabled: today, fn: async () => { closePanel(); await skip(240, `Working at ${L.name}…`); b.shiftDay = Sim.dayIndex(); b.visit = b.shiftDay; b.rep = Math.min(1.6, b.rep + .02); Sim.addXp('Social', 3); bumpNeed({ energy: -15, social: 10 }); notify('Regulars like seeing the owner. Sales are up today.', 'gold'); } },
+    ...['low', 'fair', 'premium'].map(k => ({ label: (b.price === k ? '● ' : '○ ') + P_[k], fn: () => { b.price = k; closePanel(); bizManage(L, b); } })),
+    { label: b.mgr ? 'Let the manager go (you mind it yourself)' : 'Hire a manager', right: b.mgr ? `saves ${Sim.fmtMoney(Sim.MANAGER_WAGE)}/day` : `${Sim.fmtMoney(Sim.MANAGER_WAGE)}/day`, fn: () => { b.mgr = !b.mgr; closePanel(); notify(b.mgr ? 'A manager runs the place day to day now.' : 'It\'s on you now. Stop by at least every few days or the staff coast.', b.mgr ? '' : 'warn'); } },
+    { label: 'Post the place on Loop (grows its page)', fn: () => { closePanel(); postLoop(); } },
+    { label: 'Sell the business', right: Sim.fmtMoney(Math.round(val * .85)), fn: () => { if (!confirm(`Sell ${L.name} for ${Sim.fmtMoney(Math.round(val * .85))}?`)) return; Sim.earn(Math.round(val * .85), `Sold ${L.name}`); const ln = S.debts.find(d => d.name === `Business loan — ${L.name}`); if (ln) { Sim.pay(Math.min(S.money, Math.round(ln.bal)), 'Loan paid off'); S.debts = S.debts.filter(d => d !== ln); } S.biz = S.biz.filter(x => x !== b); closePanel(); notify(`Sold ${L.name}.`); } },
+    { label: 'Ask about work / clock in', fn: () => { closePanel(); workMenu(L); } }, { label: 'Close', fn: closePanel }],
+    `<p class="sub">Today's outlook: about <b>${Sim.fmtMoney(Math.round(f.net))}</b> (${Sim.fmtMoney(Math.round(f.rev))} in, ${Sim.fmtMoney(Math.round(f.cost))} out)${f.away ? ' — <span style="color:var(--warn)">nobody\'s minding it, so the staff are coasting</span>' : ''}. Profit lands in your account every night. Worth about ${Sim.fmtMoney(val)}.</p>`); }
+function workMenu(L) {
+  const mine = S.jobs.find(j => j.venue === L.id); const job = Sim.JOBS.find(j => j.venues.includes(L.type));
+  if (mine) { const def = Sim.jobDef(mine); const inWin = Sim.shiftWindow(mine); const done = mine.lastPaid === Sim.dayIndex();
+    return panel(def.ladder[mine.level], `${L.name} · ${Sim.fmtMoney(Sim.wageOf(mine))}/hr · shift ${mine.start}:00, ${def.hours}h · ${Sim.isWorkday(mine) ? 'you work today' : 'day off'}`, [
+      { label: 'Work it straight', right: `${def.hours}h · base pay`, disabled: !inWin || done, fn: () => { closePanel(); doShift(mine, false); } },
+      { label: 'Play the shift (optional minigame)', right: 'skill + faster promotion', disabled: !inWin || done, fn: () => { closePanel(); doShift(mine, true); } },
+      { label: 'Quit this job', fn: () => { S.jobs = S.jobs.filter(j => j !== mine); closePanel(); notify('You quit.'); } }, { label: 'Close', fn: closePanel }],
+      `<p class="sub">${done ? 'You already worked today.' : inWin ? 'You\'re on time.' : `Clock-in opens 45 minutes before ${mine.start}:00.`} Attendance ${mine.att} · mastery ${mine.mastery.toFixed(1)} · strikes ${mine.misses}/3</p>`); }
+  if (!job) return notify('They\'re not hiring.');
+  const why = (job.req ? job.req(S) : '') || (job.age && S.age < job.age ? `Age ${job.age}+` : '');
+  panel(`${job.title} at ${L.name}`, `${Sim.fmtMoney(job.wage)}/hr · ${job.hours}h shifts · ladder: ${job.ladder.join(' → ')}`, [
+    { label: why ? `Requires: ${why}` : S.jobs.length >= 2 ? 'Two jobs is the limit' : 'Apply — interview now', disabled: !!why || S.jobs.length >= 2, fn: async () => { closePanel(); const sc = await runMini('judgment', 'Interview', { pool: 'interview', straight: 'Keep it simple' }); const chance = .45 + (sc ?? .4) * .35 + S.skills.Social * .03 + (S.traits.includes('Charmer') ? .1 : 0) - (S.record.length ? .2 : 0) - S.notoriety * .004; const bad = N.applicationReview(L.id);
+      if (Math.random() < chance - bad.pen) { Sim.hire(S, job, L); if (S.jobs.length === 2) notify('Two jobs: more money, less life. The body keeps the books.', 'warn'); } else { N.rejectionLetter(L, bad.who && Math.random() < chance + .2 ? bad.who : null); notify('“We\'ll keep your résumé on file.” Not this time.'); } } }, { label: 'Leave', fn: closePanel }]); }
+async function doShift(j, played) { const def = Sim.jobDef(j); let score = 0;
+  if (played) { const kind = def.game === 'drive' ? 'timing' : def.game; const pool = def.id; const sc = await runMini(kind, `${def.ladder[j.level]} — ${M.lots[j.venue].name}`, { skill: kind === 'timing' ? (def.id === 'dock' || def.id === 'warehouse' ? S.stats.Strength : S.skills[def.id === 'emt' ? 'Driving' : 'Repair'] + 3) : 0, reps: 6, pool, straight: 'Finish the shift straight' }); if (sc == null) played = false; else score = sc; }
+  const h0 = Sim.hourOf(); const lateBy = Math.max(0, h0 - j.start); if (lateBy > .5) { j.misses = Math.max(0, j.misses); notify('You were late. Your manager noticed.', 'warn'); }
+  await skip(def.hours * 60, `${def.ladder[j.level]} · ${def.hours}-hour shift`, { moving: true }); bumpNeed({ energy: -def.hours * 3, hunger: -def.hours * 2, fun: played ? 0 : -8 }); Sim.completeShift(j, played, score); j.misses = Math.max(0, j.misses - (j.att % 5 === 0 ? 1 : 0));
+  if (def.id === 'patrol' && played) S.misc.cred = (S.misc.cred || 0) + score; notify(`Shift done. ${played ? `Performance ${Math.round(score * 100)}%. ` : ''}Paid.`, 'gold'); }
+
+// ---------- Talk ----------
+function talkNearest() { const np = nearestPerson(); if (!np) return; if (np.role === 'manager' && interior) return workMenu(interior.lot); talkTo(np.cit, np); }
+function talkTo(c, body) { if (body && body.flee !== undefined) body.stop = 30; const known = c.met;
+  if (N.refusesTalk(c)) { const r = N.rec(c.id); const cost = N.restitutionCost(c); const go = a => () => { const res = Sim.talk(c, a); closePanel(); notify(res.line, 'say'); if (body) body.stop = 0; };
+    const opts = r.wrongful ? [{ label: r.proof ? 'Show them the Wire story' : 'Tell them it wasn\'t you', right: 'Social · Honest', fn: go('plead') }] : [{ label: 'Apologize', fn: go('apologize') }, { label: 'Make it right', right: Sim.fmtMoney(cost), disabled: S.money < cost, fn: go('makeright') }];
+    if (N.leverage(c)) opts.push({ label: 'Propose a truce', right: N.leverage(c), fn: go('truce') });
+    opts.push({ label: 'Pick their pocket', fn: () => { closePanel(); pickpocket(c, body); } }, { label: 'Walk away', fn: () => { closePanel(); if (body) body.stop = 0; } });
+    return panel(known ? c.name : 'A stranger', `${c.age} · ${c.job}`, opts, `<p class="line">${esc(N.talkLine(c))}</p>`); }
+  const meters = `<div class="meter"><span>Affection</span><i><u style="${c.aff >= 0 ? `left:50%;width:${c.aff / 2}%` : `left:${50 + c.aff / 2}%;width:${-c.aff / 2}%`}"></u></i><b>${Math.round(c.aff)}</b></div><div class="meter"><span>Trust</span><i><u style="${c.trust >= 0 ? `left:50%;width:${c.trust / 2}%` : `left:${50 + c.trust / 2}%;width:${-c.trust / 2}%`}"></u></i><b>${Math.round(c.trust)}</b></div>`;
+  const sub = known ? `${c.age} · ${c.job}${c.work >= 0 ? ' · ' + M.lots[c.work].name : ''} · ${Sim.relWord(c)} · chemistry ${Sim.chemWord(c)}${c.knowTraits >= 2 ? ' · ' + c.traits.join(', ') : ''}` : `A ${c.age < 30 ? 'young' : c.age < 55 ? '' : 'older'} ${M.lots[c.home].district} local. You don't know them yet.`;
+  const go = a => () => { const r = Sim.talk(c, a); closePanel(); talkTo(c, body); $('panel').querySelector('.sub').insertAdjacentHTML('afterend', `<div class="line">${esc(r.line)} <span style="color:var(--mute)">(${r.da >= 0 ? '+' : ''}${Math.round(r.da)} affection, ${r.dt >= 0 ? '+' : ''}${Math.round(r.dt)} trust)</span></div>`); };
+  const opts = [{ label: 'Small talk', fn: go('small') }, { label: 'Ask about them', fn: go('ask') }, { label: 'Tell a joke', fn: go('joke') }, { label: 'Compliment', fn: go('compliment') }];
+  if (S.age >= 17 && c.age >= 18 && c.id !== S.partner) opts.push({ label: 'Flirt', fn: go('flirt') });
+  if (!c.num) opts.push({ label: 'Exchange numbers', fn: go('number') });
+  if (c.num && !c.datingYou && c.id !== S.partner && c.spark) opts.push({ label: 'Ask them out', fn: go('date') });
+  if (c.datingYou) opts.push({ label: 'Propose — move in together', fn: go('propose') });
+  if (c.num) opts.push({ label: 'Ask to borrow $200', fn: go('borrow') }, { label: 'Ask to crash on their couch', fn: go('crash') });
+  if (c.num && !c.owesYou) opts.push({ label: 'Lend them $200 (they owe you $230)', fn: go('lend') });
+  if (c.owesYou) opts.push({ label: `Collect the ${Sim.fmtMoney(c.owesYou)} they owe you`, fn: go('collect') });
+  if (c.met) opts.push({ label: 'Give them $50', fn: go('gift') }); if (c.num) opts.push({ label: 'Ask for help with money', fn: go('help') });
+  if (!interior || !interior.lot || interior.lot.id !== S.home) opts.push({ label: 'Pick their pocket', fn: () => { closePanel(); pickpocket(c, body); } });
+  if (interior && interior.lot && REGISTER.has(interior.lot.type) && (interior.staff || []).includes(c)) opts.push({ label: 'Rob the register', right: 'serious crime', fn: () => { closePanel(); robRegister(interior.lot); } });
+  if (EM.carryTotal() > 0 && c.age >= 18 && c.role !== 'hustler') opts.push({ label: `Offer them product (${EM.carryTotal()} on you)`, fn: () => { closePanel(); const ks = EM.KINDS.filter(k => EM.carried(k) > 0); if (ks.length === 1) return deal(c, body, ks[0]);
+    panel('Offer what?', 'What you carry, and what this corner pays for it.', [...ks.map(k => ({ label: `${EM.PRODUCTS[k].name} (${EM.carried(k)})`, right: Sim.fmtMoney(EM.streetPrice(k, M.ZONES[M.zoneAt(...M.toCell(player.x, player.z))]?.wealth ?? .5)), fn: () => { closePanel(); deal(c, body, k); } })), { label: 'Never mind', fn: closePanel }]); } }); // no selling to minors: the option does not exist
+  if (c.role === 'hustler') opts.push({ label: 'Ask if they\'re holding', fn: () => { closePanel(); buyFrom(c, body); } });
+  if (c.age >= 18 && c.met && (c.role === 'hustler' || c.gang)) opts.push({ label: 'Ask about a piece', fn: () => { closePanel(); streetGuns(c); } });
+  if (c.role === 'hustler' && c.age >= 18 && EM.E().connect < 0 && (EM.E().moved >= 15 || S.skills['Street Smarts'] >= 2)) opts.push({ label: 'Ask about real weight', fn: () => { closePanel(); if (c.trust < 25) { c.trust -= 2; return notify('"Real weight? You? Come back when I know you."', 'warn'); }
+    const k = EM.introduce(c); if (!k) return notify('"Nobody\'s moving right now."', 'warn'); notify(`${c.name.split(' ')[0]}: "I know somebody. ${k.name} — Iron Reach, the container port, after ten at night. Bring cash. Come alone."`, 'gold'); const PL = EM.port(); if (PL) setGps(PL.door.x, PL.door.z, PL.name); } });
+  if (EM.canAsk(c)) opts.push({ label: 'Put them on your crew', fn: () => { closePanel(); const r = EM.recruit(c, player.x, player.z); notify(`${c.name.split(' ')[0]}: ${r.line}${r.ok ? ` They'll work ${r.m.district}. Run your crew from the Burner app.` : ''}`, r.ok ? 'gold' : 'warn'); if (r.ok && !EM.E().stashes.length) setTimeout(() => notify('Crew sell out of a stash. Set one up on the Burner — a spare apartment, or your own home.', 'warn'), 1500); } }); // adults only: canAsk requires 18+
+  if (c.owed) opts.push({ label: `Pay back ${Sim.fmtMoney(c.owed)}`, fn: go('repay') }); if (N.live(N.rec(c.id)) && N.rec(c.id).named && !N.rec(c.id).wrongful) { opts.push({ label: 'Apologize', fn: go('apologize') }); const cost = N.restitutionCost(c); if (cost) opts.push({ label: 'Make it right', right: Sim.fmtMoney(cost), disabled: S.money < cost, fn: go('makeright') }); }
+  opts.push({ label: 'Insult them', fn: go('insult') }, { label: 'Goodbye', fn: () => { closePanel(); if (body) body.stop = 0; } });
+  panel(known ? c.name : 'A stranger', sub, opts, meters + (c.mem.length ? `<p class="sub">They remember: ${c.mem.slice(-3).map(m => m.what).join(', ')}.</p>` : '')); }
+const reacting = new Set(); // interior people mid-reaction (walkers animate themselves)
+function tickFx(dt) { for (const o of reacting) { if (o.ko) P.stepKO(o, dt); P.animateHuman(o.g, 0, 0, dt, o.pose); if (!o.ko && !o.g.userData.act && o.pose !== 'fight') reacting.delete(o); } }
+async function punch() { const np = nearestPerson(); if (!np || np.ko || player.ko || P.busy(player.g)) return; const c = np.cit, vg = np.g, isW = walkers.list.includes(np);
+  const ang = Math.atan2(vg.position.x - player.x, vg.position.z - player.z), bx = Math.sin(ang), bz = Math.cos(ang); player.rot = ang; player.lock = .5;
+  const face = () => { const r = ang + Math.PI; vg.rotation.y = r; if (isW) np.face = { r, t: 2.5 }; }; if (!isW) reacting.add(np);
+  const pushBack = m => { if (isW) np.off = { x: (np.off?.x || 0) + bx * m, z: (np.off?.z || 0) + bz * m }; else { vg.position.x += bx * m * .5; vg.position.z += bz * m * .5; } };
+  const land = async (down, opts) => { await wait(170); face(); A.sfx('bad'); shake = .35; if (down) P.knock(np, bx * (isW ? 2.4 : 1.2), bz * (isW ? 2.4 : 1.2), 1.4, opts); else { P.playAct(vg, 'flinch'); pushBack(.7); if (isW) np.stop = .7; } };
+  const fights = ['Hothead', 'Bruiser', 'Protector', 'Wildcard', 'Stoic'].includes(c.profile); const r = Sim.crime(c.hurtN >= 2 ? 'Aggravated assault' : 'Assault', c.hurtN >= 2 ? 3 : 2, crimeCtx('the street'));
+  // damage adds up: every landed punch counts, and enough of it puts a person out cold (it fades over a few hours)
+  const tough = 5 + (['Bruiser', 'Stoic'].includes(c.profile) ? 2 : 0) + (c.age >= 60 ? -1.5 : 0);
+  const hit = n => { const now = S.t; c.hurt = Math.max(0, (c.hurt || 0) - Math.max(0, now - (c.hurtT || now)) / 120) + n * (1 + S.stats.Strength * .08); c.hurtT = now; c.hurtN = (c.hurtN || 0) + 1; return c.hurt >= tough; };
+  const outCold = async () => { await land(true, { spin: -3.6, down: 28 }); c.injured = true; c.hurt = 0; if (isW) setTimeout(() => { if (walkers.list.includes(np) && !np.ko) np.flee = 10; }, 31000);
+    Sim.makeNemesis(c, 'you knocked them out', 3, { injured: true }); c.aff -= 50; c.trust -= 50; notify(`${c.name} is out cold.${r.seen ? ' People saw.' : ''}`, 'bad'); };
+  if (!fights) { P.playAct(player.g, 'punch'); const down = Math.random() < .3 + S.stats.Strength * .05; if (hit(down ? 2.2 : 1.4)) return outCold(); await land(down, { spin: -3.3, down: 2.6 });
+    if (isW) setTimeout(() => { if (walkers.list.includes(np) && !np.ko) np.flee = 8; }, down ? 4200 : 650); c.aff -= 30; c.trust -= 35; Sim.makeNemesis(c, 'you hit them', 2, { injured: true });
+    return notify(`${c.name} ${down ? 'hits the pavement' : 'stumbles back'} and runs.${r.seen ? ' People saw.' : ''}`, 'warn'); }
+  // they square up: both take a stance while the brawl plays out
+  P.playAct(player.g, 'punch'); await land(false); const oldPose = np.pose; await wait(350); face(); np.pose = 'fight'; player.pose = 'fight'; if (isW) np.stop = 999;
+  const sc = await runMini('timing', `${c.name} squares up`, { skill: S.skills['Hand-to-Hand'] + S.stats.Strength / 2 - 1, reps: 3, straight: 'Brawl it out' }); const won = (sc ?? .4) > .5 + (c.profile === 'Bruiser' ? .15 : 0);
+  np.pose = oldPose; player.pose = null; if (isW) np.stop = 0; Sim.addXp('Hand-to-Hand', 4);
+  if (won) { P.playAct(player.g, 'punch'); if (hit(2 + (sc ?? .5) * 3)) { await outCold(); return; } await land(true, { spin: -3.6, down: 4.5 }); notify(`${c.name} goes down. This won't be forgotten.`, 'warn'); }
+  else { face(); P.playAct(vg, 'punch'); await wait(170); A.sfx('bad'); shake = .6; P.knock(player, -bx * 1.8, -bz * 1.8, 1.2, { spin: -3.4, down: 1.8 }); S.injury += 1; S.stats.Condition = Math.max(0, S.stats.Condition - 2); notify('They put you on the ground. You\'re hurt — clinics are free.', 'bad'); if (isW) setTimeout(() => { np.flee = 4; }, 1400); }
+  c.aff -= 40; c.trust -= 40; Sim.makeNemesis(c, won ? 'you beat them in a fight' : 'you started a fight', won ? 3 : 2, { injured: won }); }
+
+// ---------- Guns (doc §31 roster, §15 gunplay) ----------
+// R / Gun / d-pad up draws and cycles; Q, left mouse, Shoot, RB or RT fires (hold for automatic). Aim is soft: the
+// person nearest the middle of the screen, in range and in sight, is the target. Where a round lands decides what it
+// does. Every shot is a witness event; police answer what they see; people in the colors may shoot back.
+let fireHeld = false, fireWas = false, fireCd = 0, reloadT = 0, aimTarget = null, lastFireMs = -1e9, lastShotsCase = -1e9, flashT = 0, brandishT = 0;
+const shooters = []; // NPCs firing at you: { w, cop, t, cd }
+const flashL = new THREE.PointLight(0xffc27a, 0, 10, 2); scene.add(flashL);
+const tracerGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]);
+const tracer = new THREE.Line(tracerGeo, new THREE.LineBasicMaterial({ color: 0xffe2a8, transparent: true, opacity: 0 })); tracer.frustumCulled = false; scene.add(tracer);
+const bloodMat = new THREE.MeshStandardMaterial({ color: 0x3d0505, roughness: .2, transparent: true, opacity: .9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+const bloodPools = []; const _mz = new THREE.Vector3(), _mz2 = new THREE.Vector3(), _lp = new THREE.Vector3();
+function gunTargets() { return interior ? interior.people.filter(p => p.cit) : walkers.list; }
+function aimRotation() { return aimTarget ? Math.atan2(aimTarget.g.position.x - player.x, aimTarget.g.position.z - player.z) : yaw + Math.PI; }
+function losClear(x0, z0, x1, z1) { if (interior) return true; const d = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(d / 2); for (let i = 1; i < n; i++) { const f = i / n; if (inBuilding(x0 + (x1 - x0) * f, z0 + (z1 - z0) * f)) return false; } return true; }
+function pickAim() { const o = GN.drawn(); if (!o) return null; const g = GN.spec(o), fwd = yaw + Math.PI; let best = null, bs = 1e9;
+  for (const t of gunTargets()) { if (!t.g || t.ko || !t.cit || t.cit.alive === false || t.cit.age < 18) continue; // children are never targets
+    const dx = t.g.position.x - player.x, dz = t.g.position.z - player.z, d = Math.hypot(dx, dz); if (d > g.range || d < .3) continue;
+    let a = Math.atan2(dx, dz) - fwd; a = Math.abs(Math.atan2(Math.sin(a), Math.cos(a))); if (a > .5) continue; if (!losClear(player.x, player.z, t.g.position.x, t.g.position.z)) continue;
+    const sc = a * 30 + d * .6; if (sc < bs) { bs = sc; best = t; } } return best; }
+function refreshGunHand() { if (!player) return; const o = GN.drawn(); if (o) { GN.holdGun(player.g, o.id); player.pose = GN.spec(o).two ? 'aim2' : 'aim'; } else { GN.dropGun(player.g); if (player.pose === 'aim' || player.pose === 'aim2') player.pose = null; } updateGunHud(); }
+function cycleGun() { if (!player || driving || player.ko || mode !== 'play') return; if (!GN.has()) return notify('You don\'t carry a gun. Gun stores sell them on a licence; the street sells them without one.');
+  S.gunSel = S.gunSel + 1 >= S.guns.length ? -1 : S.gunSel + 1; const o = GN.drawn(); if (o && o.loaded === 0) GN.reload(o); refreshGunHand();
+  if (o) { const g = GN.spec(o); notify(`${g.name}. ${o.loaded} loaded, ${S.ammo[g.cal] || 0} spare.`); } else notify('Gun put away.'); }
+function updateGunHud() { const o = GN.drawn(), on = !!o && !driving && mode === 'play'; $('reticle').style.display = on ? '' : 'none'; if (!on) $('lockMark').style.display = 'none';
+  $('gunHud').style.display = on ? '' : 'none'; if (on) { const g = GN.spec(o); $('gunHud').innerHTML = `${esc(g.name)}<br><b>${o.loaded}</b> / ${S.ammo[g.cal] || 0}${reloadT > 0 ? ' · reloading' : ''}`; }
+  $('tGun').style.display = GN.has() ? '' : 'none'; $('tFight').textContent = on ? 'Shoot' : 'Fight'; }
+function tryFire(dt) { fireCd -= dt; const o = GN.drawn();
+  if (reloadT > 0) { reloadT -= dt; if (reloadT <= 0 && o) { GN.reload(o); updateGunHud(); } }
+  if (!o || driving || player.ko) { fireWas = fireHeld; return; } const g = GN.spec(o);
+  const press = fireHeld && (!fireWas || g.auto); fireWas = fireHeld; if (!press || fireCd > 0 || reloadT > 0 || !$('panel').classList.contains('hide') || mgActive) return;
+  if (o.loaded <= 0) { if ((S.ammo[g.cal] || 0) > 0) { reloadT = g.two ? 2.2 : 1.4; updateGunHud(); } else { A.dryFire(); fireCd = .5; notify(`Out of ${g.cal}. Gun stores sell it by the box.`, 'warn'); } return; }
+  o.loaded--; fireCd = g.rof; lastFireMs = performance.now(); shoot(g, o); if (o.loaded === 0 && (S.ammo[g.cal] || 0) > 0) reloadT = g.two ? 2.2 : 1.4; updateGunHud(); }
+function flashAt(p, k) { const sc = interior ? interior.scene : scene; if (flashL.parent !== sc) sc.add(flashL); if (tracer.parent !== sc) sc.add(tracer); flashL.position.copy(p); flashL.intensity = 45 * k; flashT = .06; }
+function tracerTo(a, b) { const P3 = tracerGeo.attributes.position; P3.setXYZ(0, a.x, a.y, a.z); P3.setXYZ(1, b.x, b.y, b.z); P3.needsUpdate = true; tracer.material.opacity = .85; }
+function shoot(g, o) { const t = aimTarget; player.rot = aimRotation(); player.g.rotation.y = player.rot; player.g.updateMatrixWorld(true);
+  const mz = GN.muzzleWorld(player.g, _mz) || _mz.set(player.x, 1.35, player.z); flashAt(mz, g.loud); shake = Math.max(shake, .1 * g.loud); A.gunshot(g.loud, 0); Sim.addXp('Marksmanship', .4);
+  let res = { hit: false }, end;
+  if (t) { const d = Math.hypot(t.g.position.x - player.x, t.g.position.z - player.z), moving = (t.cur || 0) > .6 || (t.flee || 0) > 0;
+    res = GN.resolve(g, S.skills.Marksmanship || 0, d, moving || player.spd > 1.2, S.intox || 0); const H = t.g.scale.y;
+    end = new THREE.Vector3(t.g.position.x + (res.hit ? 0 : (Math.random() - .5) * 1.8), res.hit ? (res.zone === 'head' ? 1.62 : res.zone === 'torso' ? 1.25 : .75) * H : .3 + Math.random() * 1.5, t.g.position.z + (res.hit ? 0 : (Math.random() - .5) * 1.8)); }
+  else { const f = yaw + Math.PI, r = Math.min(g.range, 60); end = new THREE.Vector3(mz.x + Math.sin(f) * r, Math.max(0, mz.y - .25), mz.z + Math.cos(f) * r); }
+  tracerTo(mz, end); if (t && res.hit) wound(t, res); gunNoise(player.x, player.z, g, t && res.hit); }
+function wound(t, res) { const c = t.cit, isW = walkers.list.includes(t); if (!isW) reacting.add(t);
+  c.shot = (c.shot || 0) + res.dmg; const dx = t.g.position.x - player.x, dz = t.g.position.z - player.z, dl = Math.hypot(dx, dz) || 1, bx = dx / dl, bz = dz / dl;
+  const fatal = c.shot >= 4.5 || (res.zone === 'head' && res.dmg >= 3.5), down = fatal || c.shot >= 2; c.injured = true; c.aff -= 80; c.trust -= 80;
+  if (down) { if (isW) { t.stop = 0; t.flee = 0; t.pose = null; } P.knock(t, bx * 1.4, bz * 1.4, .5, { spin: -3.2, stay: true, down: 999 }); blood(t); }
+  else { P.playAct(t.g, 'flinch'); if (isW) { t.flee = 14; t.stop = 0; t.pose = null; } }
+  if (fatal) { c.alive = false; c.deadDay = Sim.dayIndex(); N.onDeath(c); }
+  const cop = !!t.cop, kind = fatal ? (cop ? 'Murder of a police officer' : 'Homicide') : (cop ? 'Shooting a police officer' : 'Aggravated assault with a firearm');
+  const r = Sim.crime(kind, fatal ? 5 : 4, crimeCtx('the street')); if (cop) { const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; } if (chase) chase.armed = true;
+  if (!fatal) Sim.makeNemesis(c, cop ? 'you shot them on duty' : 'you shot them', 4, { injured: true });
+  if (chase && chase.w === t && down) endChase('down'); const sh = shooters.find(s => s.w === t); if (sh && down) sh.t = 999;
+  notify(fatal ? `${c.name} is dead.` : down ? `${c.name} is down, bleeding. They need a hospital.` : `You hit ${c.name} in the ${res.zone === 'limb' ? 'arm' : res.zone}. They run.`, 'bad'); }
+function blood(t) { const m = new THREE.Mesh(new THREE.CircleGeometry(1, 24), bloodMat); m.rotation.x = -Math.PI / 2; m.scale.setScalar(.05); const sc = interior ? interior.scene : scene;
+  m.position.set(t.g.position.x, (interior ? .012 : .155), t.g.position.z); sc.add(m); bloodPools.push({ m, t: 0, body: t, sc }); if (bloodPools.length > 14) { const b = bloodPools.shift(); b.sc.remove(b.m); } }
+function tickBlood(dt) { for (let i = bloodPools.length - 1; i >= 0; i--) { const b = bloodPools[i]; b.t += dt; b.m.scale.setScalar(.05 + Math.min(1, b.t / 14) * .7); if (b.body && b.body.ko) { b.m.position.x = b.body.ko.cx; b.m.position.z = b.body.ko.cz; }
+    if (b.sc === scene && Math.hypot(b.m.position.x - player.x, b.m.position.z - player.z) > 220) { scene.remove(b.m); bloodPools.splice(i, 1); } } }
+// what a gunshot does to the street: people run; police come; people in the colors may answer
+function gunNoise(x, z, g, hit) { const R = 90 * g.loud;
+  for (const w of walkers.list) { if (w.ko || (w.ctl && !w.cop)) continue; const d = Math.hypot(w.g.position.x - x, w.g.position.z - z); if (d > R) continue;
+    if (w.cop) { if (d < 70) copEngage(w); continue; } const c = w.cit;
+    if (c.gang && c.age >= 18 && d < 40 && ['Hothead', 'Bruiser', 'Wildcard', 'Protector'].includes(c.profile) && !shooters.some(s => s.w === w) && Math.random() < .55) { startShooter(w, false); continue; }
+    if (!shooters.some(s => s.w === w)) { w.flee = 10 + Math.random() * 6; w.stop = 0; w.pose = null; } }
+  if (interior) for (const p of interior.people) if (!p.ko) P.playAct(p.g, 'flinch');
+  if (!hit && performance.now() - lastShotsCase > 25000) { lastShotsCase = performance.now(); Sim.crime('Shots fired', 3, crimeCtx('the street')); if (chase) chase.armed = true; } }
+function startShooter(w, cop) { GN.holdGun(w.g, cop ? 'g19' : ['g19', 'g19', 'j642', 'm9'][w.cit.id % 4]); shooters.push({ w, cop, t: 0, cd: .7 + Math.random() * .9 }); }
+function copEngage(w) { if (chase && chase.w === w) chase.armed = true; if (!shooters.some(s => s.w === w)) startShooter(w, true); }
+function updateShooters(dt) { for (let i = shooters.length - 1; i >= 0; i--) { const s = shooters[i], w = s.w; s.t += dt; s.cd -= dt;
+    if (!walkers.list.includes(w) || w.ko || interior || s.t > (s.cop ? 90 : 25)) { if (walkers.list.includes(w) && !w.ko) { w.pose = null; w.stop = 0; if (!s.cop) w.flee = 8; } GN.dropGun(w.g); shooters.splice(i, 1); continue; }
+    const tx = driving ? driving.mesh.position.x : player.x, tz = driving ? driving.mesh.position.z : player.z, dx = tx - w.g.position.x, dz = tz - w.g.position.z, d = Math.hypot(dx, dz);
+    if (!w.ctl) { w.stop = 1.5; w.face = { r: Math.atan2(dx, dz), t: 1 }; } w.pose = 'aim';
+    const threat = !s.cop || GN.drawn() || performance.now() - lastFireMs < 5000; // police hold fire once your gun is away
+    if (s.cd <= 0 && threat && d < 48 && losClear(w.g.position.x, w.g.position.z, tx, tz)) { s.cd = (s.cop ? 1 : 1.4) + Math.random() * .9; npcShot(w, d, tx, tz); } } }
+function npcShot(w, d, tx, tz) { w.g.updateMatrixWorld(true); const mz = GN.muzzleWorld(w.g, _mz2) || _mz2.set(w.g.position.x, 1.35, w.g.position.z); flashAt(mz, .8); A.gunshot(1, d);
+  const p = Math.max(.04, (w.cop ? .3 : .2) * (1 - d / 55)) * (!driving && player.spd > 3 ? .6 : 1) * (driving ? .5 : 1), hit = Math.random() < p;
+  tracerTo(mz, new THREE.Vector3(tx + (hit ? 0 : (Math.random() - .5) * 2.4), hit ? 1.2 : .2 + Math.random() * 1.6, tz + (hit ? 0 : (Math.random() - .5) * 2.4))); if (hit) playerShot(w); }
+function playerShot(w) { const dmg = .9 + Math.random() * .9; S.injury += dmg; S.stats.Condition = Math.max(0, S.stats.Condition - dmg * 2); shake = .7; A.sfx('bad');
+  $('hurtFx').style.opacity = 1; setTimeout(() => $('hurtFx').style.opacity = 0, 450); if (driving) driving.data.damage = (driving.data.damage || 0) + .15;
+  if (S.injury >= 4.5) { for (const s of shooters) s.t = 999; notify('You\'re hit badly. Everything goes grey.', 'bad'); const main = chase && chase.cs.length ? chase.cs.reduce((a, b) => b.sev > a.sev ? b : a) : null;
+    if (main) { endChase('caught'); S.injury = 1.5; arrest(main); } else collapse(); return; }
+  if (!driving && Math.random() < .3) P.knock(player, 0, 0, .6, { spin: -2.4, down: 1.4 }); notify(w.cop ? 'You\'re hit. The officer is firing.' : 'You\'re hit.', 'bad'); }
+function gunFrame(dt) { if (driving && S.gunSel >= 0) { S.gunSel = -1; refreshGunHand(); }
+  aimTarget = GN.drawn() && !driving ? pickAim() : null; tryFire(dt);
+  if (flashT > 0) { flashT -= dt; if (flashT <= 0) flashL.intensity = 0; } if (tracer.material.opacity > 0) tracer.material.opacity = Math.max(0, tracer.material.opacity - dt * 9);
+  if (!interior) updateShooters(dt); tickBlood(dt);
+  const lm = $('lockMark'); if (aimTarget) { _lp.set(aimTarget.g.position.x, 1.3 * aimTarget.g.scale.y, aimTarget.g.position.z).project(camera); if (_lp.z < 1) { lm.style.display = ''; lm.style.left = ((_lp.x + 1) / 2 * innerWidth) + 'px'; lm.style.top = ((1 - _lp.y) / 2 * innerHeight) + 'px'; } else lm.style.display = 'none'; } else lm.style.display = 'none';
+  // a drawn gun in public: people back away; an officer who sees it acts
+  brandishT -= dt; if (GN.drawn() && !interior && brandishT <= 0) { brandishT = 1.5;
+    for (const w of walkers.list) if (!w.cop && !w.ko && !w.ctl && !shooters.some(s => s.w === w) && Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z) < 14) { w.flee = 6; w.stop = 0; }
+    const cop = !chase && nearestCop(player.x, player.z, 30); if (cop && losClear(cop.w.g.position.x, cop.w.g.position.z, player.x, player.z)) { const bad = GN.unlicensed(GN.drawn(), Sim.dayIndex()); Sim.crime(bad ? 'Unlicensed firearm' : 'Brandishing a firearm', 2, crimeCtx('the street')); if (chase) chase.armed = true; } } }
+// counters: a gun store sells the legal tiers on the licences you hold; a pawn shop sells used, on the same check
+function gunCounter(L, used) { const day = Sim.dayIndex(), o = [];
+  if (!used) { if (!S.lic.sport) o.push({ label: 'Sporting licence (shotguns, hunting rifles)', right: '$45', disabled: S.money < 45, fn: () => { Sim.pay(45, 'Sporting licence'); S.lic.sport = true; notify('Licensed for sporting shotguns and rifles.'); gunCounter(L, used); } });
+    if (!S.lic.long) o.push({ label: 'Long-gun licence · background check', right: '$95', disabled: S.money < 95, fn: () => { const c = GN.check(); if (!c.ok) { closePanel(); return notify(c.why, 'warn'); } Sim.pay(95, 'Long-gun licence'); S.lic.long = true; S.lic.sport = true; notify('The check clears. Carbines and rifles are yours to buy.'); gunCounter(L, used); } });
+    if (!GN.licensed('hand', day)) o.push({ label: S.lic.hand ? `Handgun permit: ready in ${S.lic.hand.ready - day} day${S.lic.hand.ready - day === 1 ? '' : 's'}` : 'Handgun permits are issued at any police precinct', disabled: true, fn: () => {} }); }
+  const pool = used ? [['g19', 360], ['j642', 330], ['m500', 290], ['m29', 780]] : GN.GUNS.filter(g => g.tier !== 'black').map(g => [g.id, g.price]);
+  for (const [id, price] of pool) { const g = GN.byId(id), ok = GN.licensed(g.tier, day);
+    o.push({ label: `${g.name} · ${g.cls}, ${g.cal}`, right: ok ? Sim.fmtMoney(price) : 'needs ' + GN.TIER[g.tier], disabled: !ok || S.money < price, fn: () => { Sim.pay(price, g.name + ' — ' + L.name); GN.give(id, { cond: used ? .75 : 1, hist: used && Math.random() < .3 }); closePanel(); notify(`${g.name} is yours.${used ? ' Second-hand — no telling where it\'s been.' : ''} Buy ammunition, then R (or Gun) to draw.`, 'ok'); updateGunHud(); } }); }
+  if (!used) for (const cal of [...new Set(GN.GUNS.filter(g => g.tier !== 'black').map(g => g.cal))]) { const [n, pr] = GN.AMMO[cal]; const any = S.lic.sport || S.lic.long || GN.licensed('hand', day);
+    o.push({ label: `Ammunition · ${cal} × ${n}`, right: any ? Sim.fmtMoney(pr) : 'needs a licence', disabled: !any || S.money < pr, fn: () => { Sim.pay(pr, cal + ' ammunition'); GN.addAmmo(cal, n); notify(`${n} rounds of ${cal}. ${S.ammo[cal]} in all.`); updateGunHud(); } }); }
+  o.push({ label: 'Leave', fn: closePanel }); panel(L.name, used ? 'Used guns: the same counter check, cheaper, and no telling where they\'ve been.' : 'The counter checks your licences. No record is kept of the sale.', o); }
+// the street: no counter, no check, no paperwork — and a gun with a past you can't see
+function streetGuns(c) { if (c.trust < 30) { c.trust -= 2; return notify('"A piece? I don\'t know you like that."', 'warn'); }
+  const deep = c.gang && (c.trust >= 50 || S.skills['Street Smarts'] >= 3); const list = [['g19', 750, .45], ['j642', 480, .3], ...(c.gang ? [['akm', 1900, .5]] : []), ...(deep ? [['mp5', 3400, .3]] : [])];
+  const o = list.map(([id, price, hist]) => { const g = GN.byId(id); return { label: `${g.name} · ${g.cal}`, right: Sim.fmtMoney(price), disabled: S.money < price, fn: () => { Sim.pay(price, 'Cash'); GN.give(id, { street: true, hist: Math.random() < hist, cond: .7 + Math.random() * .25, loaded: Math.min(g.mag, 8) }); Sim.crime('Illegal firearm purchase', 2, crimeCtx('the street')); closePanel(); notify(`${g.name}. No paperwork — and no telling what it's done.`, 'warn'); updateGunHud(); } }; });
+  o.push({ label: 'Box of 9mm, no questions', right: '$40', disabled: S.money < 40, fn: () => { Sim.pay(40, 'Cash'); GN.addAmmo('9mm', 50); closePanel(); notify('Fifty rounds of 9mm.'); updateGunHud(); } });
+  if (c.gang) o.push({ label: 'Box of 7.62, no questions', right: '$55', disabled: S.money < 55, fn: () => { Sim.pay(55, 'Cash'); GN.addAmmo('7.62×39', 40); closePanel(); notify('Forty rounds of 7.62.'); updateGunHud(); } });
+  o.push({ label: 'Never mind', fn: closePanel }); panel(c.name, '"What you need it for is your business. Cash only."', o); }
+
+// ---------- Crime: cars ----------
+async function pickpocket(c, body) { const sk = S.skills['Street Smarts'] + S.stats.Agility / 3; const sc = await runMini('lockpick', `Lift ${c.met ? c.name.split(' ')[0] + "'s" : 'their'} wallet`, { skill: sk - 1, reps: 2 }); if (sc == null) return;
+  const r = Sim.crime('Pickpocketing', 1, crimeCtx('the street')); Sim.addXp('Street Smarts', 2);
+  if (sc >= .5 && !(r.seen && Math.random() < .35)) { const [zr, zc] = M.toCell(player.x, player.z); const wl = M.ZONES[M.zoneAt(zr, zc)]?.wealth || .5; const take = Math.round(12 + Math.random() * 55 * (1 + wl * 2) * (1 + (c.wealth || .3)));
+    Sim.earn(take, 'Lifted a wallet'); return notify(`${Sim.fmtMoney(take)} lighter, and they never felt it.${r.seen ? ' Someone else might have.' : ''}`, r.seen ? 'warn' : ''); }
+  c.aff -= 25; c.trust -= 35; Sim.makeNemesis(c, 'you tried to rob them', 2); if (body && body.flee !== undefined) body.flee = 6; notify(`${c.met ? c.name.split(' ')[0] : 'They'} grab your wrist. "Are you serious?"`, 'bad'); }
+function useProduct(k, fromCarry) { if (fromCarry) EM.addCarry(k, -1); const r = EM.use(k); bumpNeed({ fun: r.fun, energy: r.energy, social: r.social });
+  const L = { weed: ['It\'s what they said it was. This time.', 'Stronger than they said. The street\'s bag is a guess.'], pills: ['Warm and slow. The edges go soft.', 'That was more than one pill\'s worth.'], powder: ['Sharp, bright, talkative. It won\'t last.', 'Your heart is going fast. That bag was strong.'], rock: ['A rush, then the floor comes up to meet you. You want another already.', 'Too much, too fast.'] }[k];
+  if (r.over) { notify('Too much. Your chest is tight and the street is tilting.', 'bad'); setTimeout(() => collapse(), 2500); return; }
+  notify(L[r.strong ? 1 : 0], r.strong ? 'warn' : ''); }
+// buying on the street: a person with a price, not a vending machine (doc §42)
+function buyFrom(c, body) { if (S.age < 18) return notify('"You\'re a kid. Go home."', 'warn');
+  const open = c.trust > 15 || S.skills['Street Smarts'] >= 1 || (S.misc.boughtFrom || []).includes(c.id) || Math.random() < .55; if (!open) { c.trust -= 3; return notify('"I don\'t know what you\'re talking about." They don\'t know you.', 'warn'); }
+  const [zr, zc] = M.toCell(player.x, player.z); const cheap = (M.ZONES[M.zoneAt(zr, zc)]?.wealth || .4) < .4; const bag = cheap ? 20 : 30, five = cheap ? 110 : 140;
+  const done = () => { S.misc.boughtFrom = [...new Set([...(S.misc.boughtFrom || []), c.id])].slice(-20); c.met = true; c.trust += 3; Sim.crime('Buying on the street', 1, crimeCtx('the street')); closePanel(); };
+  panel(c.met ? c.name : 'Somebody', `"What you need?"`, [
+    { label: 'A bag for yourself', right: Sim.fmtMoney(bag), disabled: S.money < bag, fn: () => { Sim.pay(bag, 'Street buy'); done(); const k = .4 + Math.random() * .9; S.intox += k; bumpNeed({ fun: 12 + k * 10, energy: -5 }); notify(k > 1 ? 'Stronger than they said. The street\'s bag is a guess.' : 'It\'s what they said it was. This time.'); } },
+    { label: 'Five to move yourself', right: Sim.fmtMoney(five), disabled: S.money < five, fn: () => { Sim.pay(five, 'Street buy (weight)'); done(); S.misc.stash = (S.misc.stash || 0) + 5; notify('Five packages. Sell them by talking to people — but whose corner you work matters.', 'warn'); } },
+    ...(EM.mature() ? [['pills', 'A pill', cheap ? 20 : 30], ['powder', 'Powder, for yourself', cheap ? 70 : 100], ['rock', 'Rock', cheap ? 20 : 30]].map(([k, lab, pr]) => ({ label: lab, right: Sim.fmtMoney(pr), disabled: S.money < pr, fn: () => { Sim.pay(pr, 'Street buy'); done(); useProduct(k); } })) : []),
+    { label: 'Never mind', fn: () => { closePanel(); if (body) body.stop = 0; } }]); }
+async function deal(c, body, k = 'weed') { if (!(EM.carried(k) > 0)) return;
+  { const g = GG.turfAt(player.x, player.z); if (g && c.gang !== g.id) { const eyes = walkers.list.find(w => w.cit.gang === g.id && !w.ko && Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z) < 40); // working somebody's corner
+      if (eyes) { S.misc.turfWarn = S.misc.turfWarn || {}; const n = S.misc.turfWarn[g.id] = (S.misc.turfWarn[g.id] || 0) + 1; eyes.face = { r: Math.atan2(player.x - eyes.g.position.x, player.z - eyes.g.position.z), t: 6 }; eyes.stop = 6;
+        if (n === 1) notify('Somebody wearing the block\'s colors has stopped to watch you work. This corner belongs to someone.', 'warn'); else { N.wrong(eyes.cit, 'dealt on their block', Math.min(3, n), { named: N.recognises(eyes.cit) }); notify('You\'ve been told once. They\'ll remember this.', 'bad'); } } } } const prof = c.profile; const [zr, zc] = M.toCell(player.x, player.z); const wl = M.ZONES[M.zoneAt(zr, zc)]?.wealth || .5; const night = Sim.hourOf() >= 20 || Sim.hourOf() < 4;
+  const poached = (S.misc.poached || {})[M.districtName(zr, zc)] > Sim.dayIndex() - 10; const want = (poached ? -.15 : 0) + .35 + (night ? .2 : 0) + (['Wildcard', 'Hothead'].includes(prof) ? .2 : 0) - (['Protector', 'Stoic'].includes(prof) ? .35 : 0) + S.skills.Social * .02 + (c.trust > 30 ? .1 : 0) + ({ weed: 0, pills: (night ? .1 : -.05) + (c.age < 35 ? .1 : -.1), powder: (wl - .5) * .6, rock: (.5 - wl) * .6 - (c.age > 55 ? .2 : 0) }[k] || 0);
+  if (Math.random() > want) { const report = ['Protector', 'Stoic'].includes(prof) && Math.random() < .5; if (report) Sim.crime('Dealing', 3, crimeCtx('the street')); c.trust -= 10; return notify(report ? '"I\'m calling this in." They mean it.' : '"Not my thing." They walk on.', report ? 'bad' : 'warn'); }
+  const r = Sim.crime('Dealing', EM.PRODUCTS[k].sev - (k === 'weed' ? 0 : 1), crimeCtx('the street')); const price = Math.round(EM.streetPrice(k, wl) * (.85 + Math.random() * .3) + (k === 'weed' ? 10 : 0)); EM.addCarry(k, -1); Sim.earn(price, 'Street sale'); EM.soldByHand(price, k); Sim.addXp('Street Smarts', 1.5); Sim.addXp('Social', 1); c.met = true;
+  notify(`Sold ${EM.PRODUCTS[k].name.toLowerCase()} for ${Sim.fmtMoney(price)}. ${EM.carried(k)} left.${r.seen ? ' Somebody watched that happen.' : ''}`, r.seen ? 'warn' : ''); }
+// Carjacking: pull a driver out of a car that's stopped or crawling (at a light, in a queue). The driver is a real
+// citizen: they remember it, they might fight for the car, and anyone watching is a witness.
+async function carjack(c) { const i = traffic.list.indexOf(c); if (i < 0 || driving) return; traffic.list.splice(i, 1); c.cur = 0; const spec = c.spec;
+  const pool = citizens.filter(q => q.alive !== false && !q.body && q.age >= 18); const drv = pool[(Math.random() * pool.length) | 0]; const fighter = drv && ['Hothead', 'Bruiser', 'Protector'].includes(drv.profile);
+  const fx = Math.sin(c.rot), fz = Math.cos(c.rot); player.rot = Math.atan2(c.x - player.x, c.z - player.z);
+  const sc = await runMini('timing', `Pull the ${fighter ? 'driver — they\'re fighting back' : 'driver'} out`, { skill: S.skills['Hand-to-Hand'] + S.stats.Strength / 2 + S.skills['Street Smarts'] / 2 - (fighter ? 2 : 0), reps: fighter ? 3 : 2, straight: 'Yank the door' });
+  if (sc == null) { traffic.list.push(c); return; }
+  const ex = c.x + fz * 1.7, ez = c.z - fx * 1.7; // driver's door side
+  if (sc >= .5) { const r = Sim.crime('Carjacking', 3, crimeCtx('the street')); Sim.addXp('Street Smarts', 3); Sim.addXp('Hand-to-Hand', 2);
+    if (drv) { const w = walkers.addAt(drv, ex, ez); if (w) { P.playAct(w.g, 'flinch'); w.flee = 10; } drv.aff = Math.min(drv.aff, -40); drv.trust = Math.min(drv.trust, -50); Sim.makeNemesis(drv, 'you carjacked them', 3); }
+    for (const w of walkers.list) if (Math.hypot(w.g.position.x - c.x, w.g.position.z - c.z) < 25 && w.cit !== drv) w.flee = 4 + Math.random() * 3; // bystanders scatter
+    if (hotMesh && hotMesh !== c.g) scene.remove(hotMesh); hotMesh = c.g; S.hot = { spec: spec.id, color: c.color ?? 0x777777, x: c.x, z: c.z, rot: c.rot, fuel: .35 + Math.random() * .5 };
+    enterCar('hot', { mesh: c.g, spec: spec.id, data: S.hot }); A.sfx('bad'); shake = .3;
+    return notify(`You drag ${drv ? drv.name.split(' ')[0] : 'the driver'} out and take the ${spec.model}.${r.seen ? ' Plenty of people saw that.' : ''}`, 'warn'); }
+  Sim.crime('Attempted carjacking', 2, crimeCtx('the street')); c.v = 17; c.cur = 5; traffic.list.push(c); if (drv) Sim.makeNemesis(drv, 'you tried to carjack them', 2);
+  if (fighter && Math.random() < .6) { S.injury += .5; P.knock(player, -fx * 1.2, -fz * 1.2, 1, { spin: -2.6, down: 1.4 }); shake = .5; return notify('The door slams into you and they floor it.', 'bad'); }
+  notify('The locks thunk down. They floor it.', 'warn'); }
+async function stealCar(pc) { const spec = P.carById(pc.spec); const diff = spec.tier; const sk = S.skills['Street Smarts'] + S.skills.Repair / 2;
+  if (diff >= 3 && sk < 4) return notify(`A ${spec.brand} has real security. You'd need Street Smarts 4+.`, 'warn');
+  const sc = await runMini('lockpick', `${spec.brand} ${spec.model}`, { skill: sk - diff, reps: 2 + diff }); if (sc == null) return; const r = Sim.crime('Vehicle theft', 2 + (diff >= 3 ? 1 : 0), crimeCtx('the street'));
+  if (sc < .5) return notify(r.seen ? 'The alarm screams. Heads turn.' : 'You couldn\'t get it open.', 'warn');
+  pc.stolen = true; const mesh = parkedMeshes.get(pc.id); parkedMeshes.delete(pc.id); if (hotMesh) scene.remove(hotMesh); hotMesh = mesh; S.hot = { spec: pc.spec, color: pc.color, x: pc.x, z: pc.z, rot: pc.rot, fuel: .5 + Math.random() * .4 };
+  enterCar('hot', { mesh, spec: pc.spec, data: S.hot }); notify(r.seen ? 'You\'re in — and somebody saw your face.' : 'You\'re in. Drive normal.', r.seen ? 'warn' : ''); }
+
+// ---------- The El & Drift ----------
+function elMenu(st, lineId) { const lines = st.lines.map(id => M.EL_LINES.find(l => l.id === id)); const dot = l => `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${l.css};margin-right:6px"></span>`;
+  if (!lineId && lines.length > 1) return panel(`El · ${st.name}`, `Transfer station · ${lines.map(l => l.name).join(', ')}`, lines.map(l => ({ label: `${l.name} — ${l.full}`, right: `to ${l.stations[0].name} / ${l.stations.at(-1).name}`, fn: () => elMenu(st, l.id) })).concat([{ label: 'Leave', fn: closePanel }]), `<p class="sub">${lines.map(l => dot(l) + l.name).join(' &nbsp; ')}</p>`);
+  const l = lines.find(q => q.id === lineId) || lines[0];
+  panel(`El · ${st.name}`, `${l.name} · fare $2.50 · trains every ~8 minutes`, l.stations.filter(s => s !== st).map(s => { const d = M.lineDistance(l, st, s); const mins = Math.round(4 + d / 12 / 60 * 10) ; const tr = s.lines.length > 1 ? ` · ⇄ ${s.lines.filter(i => i !== l.id).join(' ')}` : '';
+    return { label: s.name, right: `${mins} min${tr}`, disabled: S.money < 2.5, fn: async () => { closePanel(); Sim.pay(2.5, 'El fare'); await skip(mins, `${l.name} to ${s.name}…`, { outside: false }); player.x = s.door.x; player.z = s.door.z + 1; Sim.save(); ST.ev('el'); } }; })
+    .concat(lines.length > 1 ? [{ label: 'Another line', fn: () => elMenu(st) }] : []).concat([{ label: 'Leave', fn: closePanel }])); }
+function ferryMenu() { panel('Sterling Quay Ferry Terminal', 'Fare $4 · boats every ~20 minutes', M.FERRIES.map(f => { const end = f.pts.at(-1); const d = f.pts.slice(1).reduce((a, p, i) => a + Math.hypot(p[0] - f.pts[i][0], p[1] - f.pts[i][1]), 0); const mins = Math.round(10 + d / 9 / 60 * 10);
+    return { label: f.name, right: `${f.to} · ${mins} min`, disabled: S.money < 4, fn: async () => { closePanel(); Sim.pay(4, 'Ferry fare'); await skip(mins, `${f.name}…`, { outside: false }); const p = nearestRoadPoint(end[0], end[1]); player.x = p.x + (p.rot ? 0 : 3); player.z = p.z + (p.rot ? 3 : 0); Sim.save(); } }; }).concat([{ label: 'Leave', fn: closePanel }])); }
+function driftTo(x, z, label) { const d = Math.hypot(x - player.x, z - player.z); const fare = Math.round((3 + d / 1000 * 2.2 + d / 9 / 60 * .35) * 100) / 100; const mins = Math.round(5 + d / 9 / 60 * 1.2);
+  panel('Drift', `${label} · ${(d / 1000).toFixed(1)} km`, [{ label: 'Request ride', right: `${Sim.fmtMoney(fare)} · ${mins} min`, disabled: S.money < fare, fn: async () => { closePanel(); $('phone').classList.add('hide'); Sim.pay(fare, 'Drift ride'); if (interior) exitLot(); if (driving) exitCar(); await skip(mins, `Drift · ${label}`); const p = nearestRoadPoint(x, z); player.x = p.x + (p.rot ? 0 : 3); player.z = p.z + (p.rot ? 3 : 0); Sim.save(); } }, { label: 'Cancel', fn: closePanel }]); }
+
+// ---------- Arrest ----------
+let arrestCooldown = 0;
+async function arrest(c, voluntary) {
+  closeAll(); if (driving) exitCar(); if (S.guns && S.guns.length) { const bad = S.guns.some(o => GN.unlicensed(o, Sim.dayIndex())); const n = GN.confiscate(); refreshGunHand(); if (bad) { c.sev = Math.min(5, c.sev + 1); S.record.push({ what: 'Unlicensed firearm', day: Sim.dayIndex() }); } notify(`Police take ${n === 1 ? 'your gun' : 'your guns'}${bad ? ' — and one was never yours to carry' : ''}.`, 'warn'); }
+  const s = Sim.sentence(c); c.closed = true; S.waitingArrest = false; S.record.push({ what: c.kind, day: Sim.dayIndex() });
+  if (interior) exitLot(); if (s.days > 0) { await skip(60 * 6, `Booked · Sterling County Courthouse · ${c.kind}`); const lost = s.days > 3 ? S.jobs.splice(0) : []; await skip(s.days * 1440, `Iron Reach Jail · ${s.days} days`, { sleeping: false });
+    S.needs.hunger = 60; S.needs.energy = 70; S.needs.social = 20; player.x = M.cellX(24) + 2; player.z = M.cellZ(12) + 8; notify(`Released after ${s.days} days.${lost.length ? ' Your job didn\'t wait for you.' : ''} The record is written.`, 'bad'); }
+  else { await skip(180, 'Booked and released'); const fine = Math.round(s.fine * (voluntary ? .6 : 1)); if (S.money >= fine) Sim.pay(fine, 'Fine — ' + c.kind); else S.misc.fines = (S.misc.fines || 0) + fine; notify(`Fined ${Sim.fmtMoney(fine)} for ${c.kind.toLowerCase()}.`, 'warn'); }
+  S.notoriety = Math.min(100, S.notoriety + 3); Sim.save(); }
+// ---------- Patrol police ----------
+// Officers walk beats and patrol cars drive the grid. There's still no wanted level: police only act on what an officer
+// actually sees. A cop who witnesses a crime comes after you on foot; outrun them, give up, or fight. Everything else is
+// the slow case-building in Sim.investigate.
+let chase = null; const rl = { pf: null, k: null, cool: 0 };
+function copWant() { if (interior) return 0; const [r, c] = M.toCell(player.x, player.z); const w = M.ZONES[M.zoneAt(r, c)]?.wealth ?? .4; const h = Sim.hourOf();
+  return w < .25 ? (h > 9 && h < 21 ? 1 : 0) : w > .6 ? 2 : 1; } // Ash Courts gets thin coverage, downtown gets more
+function nearestCop(x, z, r = 40) { let best = null, bd = r; for (const w of walkers.list) if (w.cop && !w.ko && !w.ctl) { const d = Math.hypot(w.g.position.x - x, w.g.position.z - z); if (d < bd) { bd = d; best = { w }; } }
+  for (const c of traffic.list) if (c.police && c.x != null && !c.halt) { const d = Math.hypot(c.x - x, c.z - z); if (d < bd) { bd = d; best = { car: c }; } } return best; }
+const surname = c => c.name.split(' ').slice(-1)[0];
+Sim.hooks.copSaw = (cs, cop) => { if (chase) { chase.cs.push(cs); return; } let w = cop.w;
+  if (!w && cop.car) { const c = cop.car, fx = Math.sin(c.rot), fz = Math.cos(c.rot); c.halt = true; c.lights = true; const o = walkers.pickOfficer(); if (o) w = walkers.addAt(o, c.x + fz * 1.8, c.z - fx * 1.8, { ...o.look, ...P.COP_LOOK }); }
+  if (!w) return; w.ctl = true; w.cur = 0; chase = { w, cs: [cs], t: 0, car: cop.car || null, lost: 0, stun: .6, cool: 0 }; A.sfx('bad');
+  notify(`Officer ${surname(w.cit)} saw that. “Police! Stop right there!”`, 'bad'); };
+function endChase(why) { if (!chase) return; const { w, car } = chase; chase = null; if (car) { car.lights = false; setTimeout(() => { car.halt = false; }, 8000); }
+  if (walkers.list.includes(w)) { if (w.ko) w.ctl = false; else walkers.release(w); w.cur = 0; }
+  if (why === 'lost') notify('You lost them. They saw your face, though — that case is open.', 'warn'); }
+function updatePolice(dt) {
+  if (!chase) return; const w = chase.w; if (!walkers.list.includes(w) || w.ko) return endChase('down');
+  chase.t += dt; chase.cool -= dt; chase.stun -= dt; if (interior) chase.lost += dt;
+  const tx = driving ? driving.mesh.position.x : player.x, tz = driving ? driving.mesh.position.z : player.z; const dx = tx - w.px, dz = tz - w.pz, d = Math.hypot(dx, dz);
+  const hold = chase.armed && (GN.drawn() || performance.now() - lastFireMs < 5000); const v = chase.stun > 0 || interior || mgActive ? 0 : hold ? (d > 14 ? 5.6 : 0) : d > 1.25 ? 5.6 : 0; if (d > .01 && v > 0) { const q = { x: w.px + dx / d * v * dt, z: w.pz + dz / d * v * dt }; W.collide(q, .35); w.px = q.x; w.pz = q.z; }
+  w.rot += Math.atan2(Math.sin(Math.atan2(dx, dz) - w.rot), Math.cos(Math.atan2(dx, dz) - w.rot)) * (1 - Math.exp(-dt * 10)); w.cur += (v - (w.cur || 0)) * (1 - Math.exp(-dt * 6));
+  if (!hold && !driving && !interior && d < 1.6 && !player.ko && !mgActive && chase.cool <= 0 && $('panel').classList.contains('hide')) return copStop();
+  if (d > 65 || (driving && d > 22 && chase.t > 2) || chase.t > 75 || chase.lost > 8) { for (const c of chase.cs) c.ev += 1.5; endChase('lost'); } }
+function copStop() { const w = chase.w, cs = chase.cs, main = cs.reduce((a, b) => b.sev > a.sev ? b : a); chase.cool = 2.5; player.spd = 0;
+  panel(`Officer ${surname(w.cit)}`, `“Hands where I can see them. You're under arrest for ${main.kind.toLowerCase()}.”`, [
+    { label: 'Go quietly', right: 'cooperating counts', fn: () => { closePanel(); endChase('caught'); for (const c of cs) if (c !== main) c.ev += 3; arrest(main, true); } },
+    { label: 'Twist free and run', right: 'Speed · Movement', fn: async () => { closePanel(); const sc = await runMini('timing', 'Break free!', { skill: S.stats.Speed + S.skills.Movement - 1, reps: 2, straight: 'Give up' });
+      if (sc == null) { endChase('caught'); return arrest(main, true); } if (sc >= .5) { if (chase) { chase.stun = 2.2; chase.cool = 4; } P.playAct(w.g, 'flinch'); main.ev += 1; S.notoriety = Math.min(100, S.notoriety + 3); notify('You twist out of the grip. Run!', 'warn'); }
+      else { endChase('caught'); main.sev = Math.min(4, main.sev + 1); arrest(main); } } },
+    { label: 'Fight the officer', right: 'Hand-to-Hand · a serious crime', fn: async () => { closePanel(); const sc = await runMini('timing', 'Fight', { skill: S.skills['Hand-to-Hand'] + S.stats.Strength / 2 - 3, reps: 3, straight: 'Give up' });
+      if ((sc ?? 0) >= .67) { const bx = w.px - player.x, bz = w.pz - player.z, bl = Math.hypot(bx, bz) || 1; P.playAct(player.g, 'punch'); endChase('down'); w.ctl = false; P.knock(w, bx / bl * 2, bz / bl * 2, 1.4, { spin: -3, down: 3 }); shake = .5; A.sfx('bad');
+        const r = Sim.crime('Assaulting a police officer', 4, { ...crimeCtx('the street'), cop: null }); const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; Sim.makeNemesis(w.cit, 'you assaulted them on duty', 4, { injured: true }); notify('The officer goes down. That will follow you.', 'bad'); }
+      else { endChase('caught'); main.sev = Math.min(4, main.sev + 1); arrest(main); } } }]); }
+// running a red light: a patrol officer who sees it pulls you over; in richer districts a camera might catch it
+function checkRedLight(dt) { rl.cool -= dt; if (!driving || interior) { rl.pf = null; return; } const m = driving.mesh, x = m.position.x, z = m.position.z, fx = Math.sin(driving.rot), fz = Math.cos(driving.rot);
+  const gx = Math.round((x + fx * 8 + M.HALF) / M.CELL) * M.CELL - M.HALF, gz = Math.round((z + fz * 8 + M.HALF) / M.CELL) * M.CELL - M.HALF, k = `${gx},${gz}`; const s = SG.SIG.get(k); if (!s) { rl.pf = null; rl.k = null; return; }
+  const rx = s.x - x, rz = s.z - z, along = rx * fx + rz * fz, lat = Math.abs(-rx * fz + rz * fx), front = along - m.userData.len / 2 - SG.STOP, sp = Math.hypot(driving.vx || 0, driving.vz || 0);
+  if (rl.k === k && rl.pf != null && rl.pf > -.8 && front <= -.8 && lat < 6.5 && sp > 3 && rl.cool <= 0 && SG.state(k, SG.axisOf(fx, fz)).c === 'r') ranRed(x, z);
+  rl.k = k; rl.pf = front; }
+function ranRed(x, z) { rl.cool = 10; const fine = 120; const cop = chase ? null : nearestCop(x, z, 45);
+  if (cop) { if (cop.car) cop.car.lights = true; notify('Lights in your mirror. You ran that red.', 'warn');
+    return panel('Traffic stop', '“License and registration. You went straight through a red back there.”', [
+      { label: 'Pull over and take the ticket', right: Sim.fmtMoney(fine), fn: () => { closePanel(); if (driving) { driving.vx = driving.vz = 0; } if (S.money >= fine) Sim.pay(fine, 'Ticket — ran a red light'); else S.misc.fines = (S.misc.fines || 0) + fine; if (cop.car) setTimeout(() => cop.car.lights = false, 4000); notify(`Ticket: ${Sim.fmtMoney(fine)}. Drive safe.`, 'warn'); } },
+      { label: 'Floor it', right: 'evading police (crime)', fn: () => { closePanel(); Sim.crime('Evading police', 2, { ...crimeCtx('the street'), cop }); } }]); }
+  const [r, c] = M.toCell(x, z); const w = M.ZONES[M.zoneAt(r, c)]?.wealth ?? .4; if (Math.random() < w * .5) { if (S.money >= 75) Sim.pay(75, 'Red-light camera ticket'); else S.misc.fines = (S.misc.fines || 0) + 75; notify('Flash — a red-light camera. $75 ticket in the mail.', 'warn'); } }
+// ---------- Grudges on the street (§23): they live their own lives; when your paths cross, they react as themselves ----------
+let grudgeT = 0; const confronts = [];
+function stepConfronts(dt) { for (let i = confronts.length - 1; i >= 0; i--) { const f = confronts[i], w = f.w; f.t += dt;
+    if (!walkers.list.includes(w) || w.ko) { confronts.splice(i, 1); continue; }
+    if (f.done != null) { f.done -= dt; if (f.done <= 0) { walkers.release(w); walkers.turnBack(w); confronts.splice(i, 1); } continue; }
+    const dx = player.x - w.px, dz = player.z - w.pz, dd = Math.hypot(dx, dz) || 1, sp = f.act === 'shove' ? 3.2 : 1.7; w.rot = Math.atan2(dx, dz);
+    if (dd > 1.5 && f.t < 12 && !interior && !driving) { const q = { x: w.px + dx / dd * sp * dt, z: w.pz + dz / dd * sp * dt }; W.collide(q, .35); w.px = q.x; w.pz = q.z; w.cur = sp; continue; }
+    w.cur = 0; f.done = 1.6; if (dd <= 1.9) { notify(N.rec(w.cit.id) ? N.talkLine(w.cit) : `${w.cit.name.split(' ')[0]}: “Wrong street.”`, 'say'); if (f.act === 'shove') { P.playAct(w.g, 'punch'); setTimeout(() => { A.sfx('bad'); shake = .3; P.knock(player, dx / dd * 1.4, dz / dd * 1.4, .8, { spin: -2, down: 1 }); S.injury += .3; }, 170); } else P.playAct(w.g, 'flinch'); } } }
+// a street vendetta at its very worst: numbers, not a duel — ordinary combat, injury and evidence rules, consequences on them too
+function ambush(w) { const near = citizens.filter(c => !c.body && c.alive !== false && c.age > 17 && c.age < 45 && M.lots[c.home]?.district === M.lots[w.cit.home]?.district).slice(0, 40); const crew = [w];
+  for (let k = 0; k < 2 && near.length; k++) { const c = near.splice((Math.random() * near.length) | 0, 1)[0]; const a = Math.random() * 6.28; const x = walkers.addAt(c, player.x + Math.sin(a) * 9, player.z + Math.cos(a) * 9); if (x) crew.push(x); }
+  for (const m of crew) { m.ctl = true; m.cur = 0; confronts.push({ w: m, act: 'shove', t: 0 }); }
+  setTimeout(() => { const wit = walkers.witnesses(player.x, player.z).length; hooks_ambushAftermath(w.cit, crew.length, wit); }, 6000); }
+function hooks_ambushAftermath(c, n, wit) { Sim.hooks.feed({ who: 'The Wire', text: `${n} people jumped a pedestrian in ${M.districtName(...M.toCell(player.x, player.z))} tonight.${wit ? ' Witnesses gave descriptions.' : ''}`, news: true }); if (wit && Math.random() < .5) c.jailed = true; }
+function updateGrudges(dt) { if (!player) return; stepConfronts(dt); if (interior || driving || chase) return; grudgeT -= dt; if (grudgeT > 0) return; grudgeT = .4;
+  for (const w of walkers.list) { if (w.ko || w.ctl || w.nemDone || w.cop) continue; const r = N.rec(w.cit.id); if (!N.live(r) || !r.named) continue;
+    const d = Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z); if (d > 18) continue; w.nemDone = true; const act = N.encounter(w.cit, { night: Sim.sunInfo().night > .5 });
+    if (act === 'avoid') { walkers.turnBack(w); continue; } // they cross the street, change direction, hold it in
+    if (act === 'snub') { const a = Math.atan2(player.x - w.g.position.x, player.z - w.g.position.z); w.face = { r: a, t: .9 }; w.stop = .9; setTimeout(() => walkers.turnBack(w), 1000); continue; } // eye contact held half a second too long
+    if (act === 'ambush') { ambush(w); continue; }
+    if (act === 'confront' || act === 'shove') { w.ctl = true; w.cur = 0; confronts.push({ w, act, t: 0 }); }
+  } }
+// Concealment (§15): pulling a mask on or off takes a few seconds, and being watched taking it off near a fresh job IS the identification
+// a balaclava: one knit shell over the whole head with a slit at the eyes; the hair goes under it. Built per body,
+// so a haircut or new clothes (which rebuild the body) never lose it.
+function setMaskVisual() { if (!player) return; const g = player.g; let mk = g.userData.maskMesh;
+  if (!mk) { const head = g.userData.rig?.head; if (!head) return; const D = g.userData.headDims || { top: g.userData.headTop ?? .2, eyeY: .09, eyeZ: .09, eyeX: .032 };
+    const B = D.box || [-.08, .08, -.07, D.top, -.1, .1]; // measured head (and chin) extents in head-bone space
+    const geo = new THREE.SphereGeometry(1, 32, 24), pos = geo.attributes.position; const cy = (B[2] + B[3]) / 2, ry = (B[3] - B[2]) / 2 + .012, rx = Math.max(Math.abs(B[0]), Math.abs(B[1])) * 1.06 + .008, rz = (B[5] - B[4]) / 2 + .014, cz = (B[4] + B[5]) / 2 + .004;
+    for (let i = 0; i < pos.count; i++) pos.setXYZ(i, pos.getX(i) * rx, cy + pos.getY(i) * ry, cz + pos.getZ(i) * rz);
+    const ix = geo.index.array, keep = []; for (let i = 0; i < ix.length; i += 3) { let x = 0, y = 0, z = 0; for (let k = 0; k < 3; k++) { x += pos.getX(ix[i + k]) / 3; y += pos.getY(ix[i + k]) / 3; z += pos.getZ(ix[i + k]) / 3; }
+      if (z > cz + .04 && Math.abs(y - D.eyeY) < .017 && Math.abs(x) < D.eyeX + .026) continue; keep.push(ix[i], ix[i + 1], ix[i + 2]); }
+    geo.setIndex(keep); geo.computeVertexNormals();
+    mk = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x17181c, roughness: .97, side: THREE.DoubleSide })); mk.castShadow = true; head.add(mk); g.userData.maskMesh = mk; }
+  mk.visible = !!S.masked; g.traverse(o => { if (o.userData.hair) o.visible = !S.masked; }); }
+function toggleMask(after) { if (!player || driving || player.ko || player.lock > 0) return; const on = !S.masked; player.lock = 2.2; P.playAct(player.g, 'flinch');
+  setTimeout(() => { S.masked = on; setMaskVisual(); if (!on) { const watchers = interior ? interior.people.length : walkers.list.filter(w => !w.ko && Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z) < 25).length; const [r, c] = M.toCell(player.x, player.z);
+      const hit = N.unmasked(player.x, player.z, watchers, (M.ZONES[M.zoneAt(r, c)]?.wealth ?? .3) * .5); if (hit && watchers) notify('Someone across the street watched you pull it off.', 'warn'); }
+    else notify('Face covered. Witnesses will describe your clothes and build, not your face — and people who know you might still recognise you.'); if (after) after(); }, 2000); }
+function checkArrest(dt) { if (!S.waitingArrest || interior || mgActive || !$('panel').classList.contains('hide')) return; arrestCooldown -= dt; if (arrestCooldown > 0) return; arrestCooldown = 60;
+  const c = S.cases.find(x => x.id === S.waitingArrest); if (!c) { S.waitingArrest = false; return; }
+  panel('Two detectives', `“${S.name}? We need to talk about ${c.kind.toLowerCase()} at ${c.where}.”`, [{ label: 'Go quietly', fn: () => { closePanel(); arrest(c); } },
+    { label: 'Run', right: 'Speed · Movement', fn: async () => { closePanel(); const sc = await runMini('timing', 'Run!', { skill: S.stats.Speed + S.skills.Movement - 2, reps: 4 }); if ((sc ?? 0) > .6) { c.ev += 2; S.waitingArrest = false; S.notoriety += 5; notify('You lost them. Running is evidence too.', 'warn'); } else { c.sev = Math.min(4, c.sev + 1); arrest(c); } } }],
+    `<p>The case was built the long way: ${c.ev >= 4 ? 'witness statements, footage' : 'one witness and a camera'}. There was never an automatic cop — just evidence piling up.</p>`); }
+
+// ---------- Minigames (always optional: Skip = take it straight) ----------
+let mgActive = null;
+const JUDG = {
+  interview: [['“Why do you want this job?”', ['Honestly? Rent.', 'I like the work and I show up.', 'I\'m just passing through.'], 1], ['“Can you work weekends?”', ['Whenever you need me.', 'Some, if I plan ahead.', 'Never.'], 1], ['“Tell me about a conflict at work.”', ['I avoid conflict.', 'I talked it out and fixed it.', 'I won.'], 1]],
+  patrol: [['A teen is shoplifting candy. You:', ['Arrest them.', 'Talk, take the candy back, warn them.', 'Ignore it.'], 1], ['A driver at a stop is shaking and scared.', ['Hand on your holster.', 'Calm voice, explain the stop.', 'Order them out.'], 1], ['A witness says they "think" they saw the suspect.', ['Write it as certain.', 'Record it as uncertain and follow up.', 'Ignore it.'], 1], ['Your partner pockets cash at a scene.', ['Say nothing.', 'Report it through the right channel.', 'Ask for half.'], 1]],
+  clerk: [['A regular is $3 short.', ['Refuse the sale.', 'Cover it, note it.', 'Let them take it, say nothing.'], 1], ['Someone tries to return opened goods.', ['Store credit, per policy.', 'Full cash refund.', 'Yell.'], 0], ['A customer is clearly drunk and buying more.', ['Sell it.', 'Refuse politely.', 'Call the police immediately.'], 1]],
+  sales: [['A buyer is nervous about price.', ['Push the add-ons.', 'Show the total cost honestly.', 'Ignore them.'], 1], ['They want a car they can\'t afford.', ['Sell it anyway.', 'Steer them to one that fits.', 'Laugh.'], 1], ['A trade-in has hidden damage.', ['Lowball silently.', 'Point it out, price fairly.', 'Ignore it.'], 1]],
+  security: [['A regular is too drunk to enter.', ['Let them in.', 'Turn them away, call them a Drift.', 'Shove them.'], 1], ['A fight starts inside.', ['Jump in swinging.', 'Separate, de-escalate, remove.', 'Film it.'], 1], ['A fake ID.', ['Confiscate, refuse entry.', 'Let it slide for $20.', 'Call the police.'], 0]],
+};
+function runMini(kind, title, o = {}) { return new Promise(res => {
+  const box = $('mgBox'); $('mg').classList.remove('hide'); const finish = v => { mgActive = null; $('mg').classList.add('hide'); res(v); };
+  const skipBtn = `<div class="row"><button class="ghost" id="mgSkip">${esc(o.straight || 'Skip')}</button></div>`; mgActive = { kind };
+  if (kind === 'timing' || kind === 'lockpick') { // press the shown buttons in order: arrows/WASD, d-pad or face buttons, or tap
+    const reps = Math.max(2, Math.min(4, o.reps || 3)), sk = o.skill || 0, lock = kind === 'lockpick';
+    const len = Math.max(2, Math.min(5, (lock ? 4 : 3) + (reps >= 4 ? 1 : 0) - (sk >= 8 ? 1 : 0))), T0 = 4.5 + len * 1.1 + Math.max(0, sk) * .12;
+    const DIRS = ['up', 'right', 'down', 'left'], ARW = { up: '▲', right: '▶', down: '▼', left: '◀' }, KEYL = { up: 'W', right: 'D', down: 'S', left: 'A' }, PADL = { up: 'Y', right: 'B', down: 'A', left: 'X' }, PADC = { up: '#e2b93b', right: '#d8524b', down: '#5bb85d', left: '#3f86d6' };
+    let rep = 0, done = 0, part = 0, seq = [], pos = 0, tl = T0, bad = -1;
+    const dev = () => padUsedRecently() ? 'pad' : isTouch ? 'touch' : 'key';
+    const lab = d => { const v = dev(); return v === 'pad' ? `<b style="color:${PADC[d]}">${PADL[d]}</b><i>${ARW[d]}</i>` : v === 'key' ? `<b>${KEYL[d]}</b><i>${ARW[d]}</i>` : `<b>${ARW[d]}</b>`; };
+    const hint = () => ({ pad: 'Press the buttons in order: <span class="k">D-pad</span> or <span class="k">Y B A X</span>.', key: 'Press the keys in order: <span class="k">W A S D</span> or the <span class="k">arrow keys</span>.', touch: 'Tap the buttons below in the order shown.' })[dev()];
+    const newRound = () => { seq = Array.from({ length: len }, () => DIRS[(Math.random() * 4) | 0]); pos = 0; tl = T0; bad = -1; draw(); };
+    const draw = () => { box.innerHTML = `<h3>${esc(title)}</h3><p class="sub">${hint()} ${lock ? 'Each pin is one sequence.' : 'Mistakes only cost time.'}</p>
+      <div class="seq">${seq.map((d, k) => `<span class="sq ${k < pos ? 'ok' : k === pos ? (bad === k ? 'cur bad' : 'cur') : ''}">${lab(d)}</span>`).join('')}</div>
+      <div class="track" style="height:8px;margin:8px 0"><div class="zone" id="mt" style="left:0;width:${tl / T0 * 100}%"></div></div>
+      <div class="big" id="ms">${done} / ${reps}</div>
+      <div class="dpad">${DIRS.map(d => `<button class="ghost dp-${d}" data-d="${d}">${ARW[d]}</button>`).join('')}</div>
+      <div class="row"><button class="ghost" id="mgSkip">${esc(o.straight || 'Skip')}</button></div>`;
+      box.querySelectorAll('[data-d]').forEach(b => b.onpointerdown = e => { e.preventDefault(); press(b.dataset.d); }); $('mgSkip').onclick = () => finish(null); };
+    const endRound = ok => { if (ok) done++; else part += pos / len * .5; rep++; if (rep >= reps) { draw(); return setTimeout(() => finish(Math.min(1, (done + part) / reps)), 300); } setTimeout(newRound, 250); };
+    const press = d => { if (!seq.length || pos >= len) return; if (d === seq[pos]) { pos++; bad = -1; A.sfx('notify'); if (pos >= len) { draw(); return endRound(true); } } else { bad = pos; tl -= .6; } draw(); };
+    const KM = { arrowup: 'up', w: 'up', arrowright: 'right', d: 'right', arrowdown: 'down', s: 'down', arrowleft: 'left', a: 'left' };
+    mgActive.seq = true; mgActive.key = k => { if (KM[k]) press(KM[k]); }; mgActive.dir = press;
+    let last = performance.now(); const loop = now => { if (!mgActive) return; const dt = Math.min(.05, (now - last) / 1000); last = now; if (pos < len) { tl -= dt; const mt = $('mt'); if (mt) mt.style.width = Math.max(0, tl / T0 * 100) + '%'; if (tl <= 0) { tl = 1e9; endRound(false); } } requestAnimationFrame(loop); };
+    newRound(); requestAnimationFrame(loop); return; }
+  if (kind === 'order') { const ITEMS = ['Stack', 'Fries', 'Drink', 'Shake', 'Salad']; let round = 0, good = 0; const R = 5; let tick; let cur = [], made = [];
+    const next = () => { if (round >= R) { clearInterval(tick); return finish(good / R); } cur = Array.from({ length: 2 + (Math.random() * 3 | 0) }, () => ITEMS[(Math.random() * 5) | 0]); made = []; round++; let tl = 13; draw(tl); clearInterval(tick); tick = setInterval(() => { tl -= .1; if (tl <= 0) { next(); } else $('mt') && ($('mt').style.width = tl / 13 * 100 + '%'); }, 100); };
+    const draw = () => { box.innerHTML = `<h3>${esc(title)}</h3><p class="sub">Ticket ${round}/${R}. Build the order with keys <span class="k">1</span>–<span class="k">5</span>, <span class="k">Enter</span> to serve, <span class="k">Backspace</span> to remake.</p><div class="ticket">${cur.join(' · ')}</div><div class="track" style="height:8px"><div class="zone" id="mt" style="left:0;width:100%;background:var(--gold)"></div></div><p>On the tray: <b>${made.join(' · ') || '—'}</b></p><div class="row">${ITEMS.map((t, i) => `<button class="ghost" data-it="${i}">${i + 1} ${t}</button>`).join('')}</div><div class="row"><button id="mgServe">Serve</button><button class="ghost" id="mgRemake">Remake</button></div><p class="sub">Served right: ${good}</p>${skipBtn}`; $('mgServe').onclick = () => mgActive.key('enter'); $('mgRemake').onclick = () => mgActive.key('backspace');
+      box.querySelectorAll('[data-it]').forEach(b => b.onclick = () => mgActive.key(String(+b.dataset.it + 1))); $('mgSkip').onclick = () => { clearInterval(tick); finish(null); }; };
+    mgActive.key = k => { if (k >= '1' && k <= '5') { made.push(ITEMS[+k - 1]); draw(); } if (k === 'backspace') { made = []; draw(); } if (k === 'enter') { const a = [...cur].sort().join(), b = [...made].sort().join(); if (a === b) good++; next(); } }; next(); return; }
+  if (kind === 'typing') { const words = 'deploy merge commit refactor query index cache render client server bucket schema token patch build release review ticket sprint vector'.split(' '); let ok = 0, tot = 0, w = words[(Math.random() * words.length) | 0], typed = '', tl = 30;
+    const draw = () => { box.innerHTML = `<h3>${esc(title)}</h3><p class="sub">${isTouch || padUsedRecently() ? 'Tap the matching word.' : 'Type the word, <span class="k">Enter</span> to submit.'} <span id="mgTl">${Math.ceil(tl)}</span>s left.</p><div class="ticket" style="font-size:28px">${w}</div>${isTouch || padUsedRecently() ? `<div class="row">${choices.map(c => `<button class="ghost" data-w="${c}">${c}</button>`).join('')}</div>` : `<div class="big">${esc(typed) || '&nbsp;'}</div>`}<p class="sub">Clean: ${ok}</p>${skipBtn}`; $('mgSkip').onclick = () => { clearInterval(tm); finish(null); };
+      box.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { if (b.dataset.w === w) ok++; tot++; w = words[(Math.random() * words.length) | 0]; pickChoices(); draw(); }); };
+    let choices = []; const pickChoices = () => { const near = words.filter(x => x !== w && (x[0] === w[0] || x.length === w.length)); const rest = words.filter(x => x !== w).sort(() => Math.random() - .5); const set = new Set([w, ...near.sort(() => Math.random() - .5).slice(0, 2)]); for (const x of rest) { if (set.size >= 4) break; set.add(x); } choices = [...set].sort(() => Math.random() - .5); }; pickChoices();
+    const tm = setInterval(() => { tl -= 1; if (tl <= 0) { clearInterval(tm); finish(Math.min(1, ok / 7)); } else if ($('mgTl')) $('mgTl').textContent = Math.ceil(tl); }, 1000);
+    mgActive.key = k => { if (k === 'enter') { tot++; if (typed === w) ok++; typed = ''; w = words[(Math.random() * words.length) | 0]; } else if (k === 'backspace') typed = typed.slice(0, -1); else if (k.length === 1) typed += k; draw(); }; draw(); return; }
+  if (kind === 'judgment') { const pool = JUDG[o.pool] || JUDG[{ patrol: 'patrol', clerk: 'clerk', sales: 'sales', security: 'security' }[o.pool]] || JUDG.interview; let i = 0, good = 0;
+    const draw = () => { if (i >= pool.length) return finish(good / pool.length); const [q, a] = pool[i]; box.innerHTML = `<h3>${esc(title)}</h3><p class="sub">${i + 1} of ${pool.length}</p><div class="ticket">${esc(q)}</div><div class="opts" style="display:grid;gap:8px">${a.map((t, k) => `<button class="ghost" data-a="${k}">${k + 1}. ${esc(t)}</button>`).join('')}</div>${skipBtn}`;
+      box.querySelectorAll('[data-a]').forEach(b => b.onclick = () => mgActive.key(String(+b.dataset.a + 1))); $('mgSkip').onclick = () => finish(null); };
+    mgActive.key = k => { if (k >= '1' && k <= '3') { if (+k - 1 === pool[i][2]) good++; i++; draw(); } }; draw(); return; }
+  $('mgSkip').onclick = () => finish(null);
+}); }
+function mgKey(k, e) { if (mgActive && mgActive.key) { e.preventDefault(); mgActive.key(k); } }
+
+// ---------- Phone ----------
+const APPS = [['Castings', '#9c36b5', '★'], ['Mail', '#8a6d3b', '✉'], ['Loop', '#e1306c', 'L'], ['Drift', '#111', 'D'], ['Bank', '#1d6f42', '$'], ['Jobs', '#2b59c3', 'J'], ['Homes', '#c97b2b', 'H'], ['Contacts', '#6d597a', 'C'], ['Calendar', '#b23a48', '31'], ['Map', '#0b7a75', 'M'], ['Camera', '#333', '◉'], ['Wire', '#d4af37', 'W'], ['Settings', '#555', '⚙']];
+function togglePhone() { const ph = $('phone'); if (ph.classList.contains('hide')) { ph.classList.remove('hide'); phoneHome(); } else ph.classList.add('hide'); }
+$('pHome').onclick = () => phoneHome();
+function phoneHome() { $('pScr').innerHTML = `<div class="apps">${[...APPS, ...((S.biz || []).length ? [['Business', '#f08c00', '▣']] : []), ...(S.emp && (S.emp.moved || S.emp.connect >= 0) || S.misc.stash > 0 ? [['Burner', '#2f3e46', '▮']] : [])].map(([n, c, g]) => `<button class="app" data-app="${n}"><i style="background:${c}">${g}</i>${n}</button>`).join('')}</div>
+  <div class="li"><span>${Sim.weatherOf().name}</span><span class="r">${Sim.tempC()}°C</span></div><div class="li"><span>Balance</span><span class="r">${Sim.fmtMoney(S.money)}</span></div>${S.invites.filter(v => v.day === Sim.dayIndex()).map(v => `<div class="li"><span>${esc(citizens[v.cid].name)} · ${esc(M.lots[v.lot].name)}</span><span class="r">${v.hour - 12} PM</span></div>`).join('')}`;
+  $('pScr').querySelectorAll('[data-app]').forEach(b => b.onclick = () => openApp(b.dataset.app)); }
+function openApp(a) { const s = $('pScr'); const back = '<button class="ghost" id="pBack" style="min-height:30px;padding:4px 10px;margin-bottom:6px">‹ Home</button>';
+  const bindBack = () => { const b = $('pBack'); if (b) b.onclick = phoneHome; };
+  if (a === 'Loop' || a === 'Wire') { const posts = a === 'Wire' ? S.feed.filter(p => p.news) : S.feed; s.innerHTML = `${back}<h4>${a === 'Loop' ? 'Loop' : 'The Wire'}</h4>${a === 'Loop' ? `<p class="sub" style="font-size:12px">${esc(S.handle)} · ${S.followers.toLocaleString()} followers · fame ${Math.round(S.fame)}<br>Trending this week: <b style="color:var(--gold)">${trendNow()[0]}</b>${S.misc.lastPostWhy ? `<br>Last post: ${S.misc.lastPostWhy}` : ''}</p><button id="lPost">Post a photo from here</button>` : ''}
+    ${posts.slice(0, 40).map(p => `<div class="post ${p.news ? 'news' : ''}"><div class="who">${esc(p.who)} · ${Sim.clockText(p.t)}</div><b>${esc(p.text)}</b>${p.img ? `<img src="${p.img}" alt="">` : ''}${p.likes != null ? `<div class="who">♥ ${p.likes}</div>` : ''}</div>`).join('') || '<p class="sub">Quiet so far. The town posts as things happen.</p>'}`; bindBack(); if ($('lPost')) $('lPost').onclick = postLoop; return; }
+  if (a === 'Mail') { S.mail = S.mail || []; s.innerHTML = `${back}<h4>Mail</h4>${S.mail.map((m, i) => `<div class="post" style="cursor:pointer" data-m="${i}"><div class="who">${esc(m.from)} · ${Sim.clockText(m.t)}</div><b>${esc(m.subject)}</b>${m.open ? `<p style="white-space:pre-line;margin:6px 0 0">${esc(m.body)}</p>` : ''}</div>`).join('') || '<p class="sub">No mail.</p>'}`; bindBack();
+    s.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { const m = S.mail[+b.dataset.m]; m.open = !m.open; m.read = true; openApp('Mail'); }); return; }
+  if (a === 'Camera') return postLoop();
+  if (a === 'Drift') { const dests = [['Home', S.home >= 0 ? M.lots[S.home].door : null], ['Work', S.jobs[0] && S.jobs[0].venue >= 0 ? M.lots[S.jobs[0].venue].door : null], ['GPS waypoint', S.gps]].filter(d => d[1]).concat(Object.entries({ 'The Exchange': [17, 10], 'Morrow': [15, 16], 'Ash Courts': [10, 15], 'Sterling Quay': [22, 16], 'Crown Island': [24, 8], 'North Borough': [15, 3], 'Arcadia': [12, 21], 'Lumen Hills': [20, 22], 'Sable Key': [27, 16], 'Lone Star': [7, 3], 'Southworks': [19, 16], 'Bell Basin': [7, 9] }).map(([n, [c, r]]) => [n, { x: M.cellX(c) + 40, z: M.cellZ(r) + 40 }]));
+    s.innerHTML = `${back}<h4>Drift</h4><p class="sub" style="font-size:12px">Rides across Port Sterling. ${S.jobs.find(j => j.id === 'drift') ? 'Driver mode: drive anywhere with a passenger request active.' : ''}</p>${dests.map(([n, p], i) => `<div class="li"><span>${n}</span><button class="ghost" data-d="${i}" style="min-height:30px;padding:4px 10px">Go</button></div>`).join('')}`;
+    bindBack(); s.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { const [n, p] = dests[+b.dataset.d]; driftTo(p.x, p.z, n); }); return; }
+  if (a === 'Bank') { s.innerHTML = `${back}<h4>Sterling Mutual</h4><div class="big">${Sim.fmtMoney(S.money)}</div><p class="sub" style="font-size:12px">Bills on the 1st: ${S.bills.map(b => `${esc(b.name)} ${Sim.fmtMoney(b.amt)}`).join(' · ') || 'none'}${S.car && S.car.loan ? ` · Car ${Sim.fmtMoney(S.car.loan)}` : ''}${S.car ? ' · Insurance $140' : ''}</p>
+    ${S.debts.map((d, i) => `<div class="li"><span>${esc(d.name)} ${Sim.fmtMoney(d.bal)}</span><button class="ghost" data-pay="${i}" style="min-height:30px;padding:4px 10px">Pay $500</button></div>`).join('')}${S.lateDays ? `<p style="color:var(--bad)">Rent is ${S.lateDays} days late.</p>` : ''}
+    ${S.ledger.slice(0, 30).map(l => `<div class="li"><span>${esc(l.what)}<br><small style="color:var(--mute)">${Sim.dateOf(l.t).mname.slice(0, 3)} ${Sim.dateOf(l.t).dom} · ${Sim.clockText(l.t)}</small></span><span class="r" style="color:${l.amt < 0 ? 'var(--cream)' : 'var(--good)'}">${l.amt < 0 ? '−' : '+'}${Sim.fmtMoney(Math.abs(l.amt))}</span></div>`).join('')}`;
+    bindBack(); s.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => { const d = S.debts[+b.dataset.pay]; const amt = Math.min(500, d.bal, S.money); if (amt > 0) { Sim.pay(amt, d.name + ' extra payment'); d.bal -= amt; if (d.bal < 1) S.debts.splice(+b.dataset.pay, 1); } openApp('Bank'); }); return; }
+  if (a === 'Jobs') { const px = player.x, pz = player.z; const list = Sim.JOBS.filter(j => !j.gig).map(j => ({ j, L: Sim.nearestVenue(j, px, pz) })).filter(x => x.L).sort((a, b) => Math.hypot(a.L.door.x - px, a.L.door.z - pz) - Math.hypot(b.L.door.x - px, b.L.door.z - pz));
+    s.innerHTML = `${back}<h4>Jobs near you</h4>${S.jobs.map(j => `<div class="li"><span><b>${esc(Sim.jobDef(j).ladder[j.level])}</b><br><small>${j.venue >= 0 ? esc(M.lots[j.venue].name) : 'Gig'} · ${j.start}:00 · ${Sim.fmtMoney(Sim.wageOf(j))}/hr</small></span><span class="r">yours</span></div>`).join('')}
+    ${list.map(({ j, L }, i) => { const why = (j.req ? j.req(S) : '') || (j.age && S.age < j.age ? 'Age ' + j.age + '+' : ''); return `<div class="li"><span>${esc(j.title)} · ${Sim.fmtMoney(j.wage)}/hr<br><small style="color:var(--mute)">${esc(L.name)}, ${esc(L.district)} · ${(Math.hypot(L.door.x - px, L.door.z - pz) / 1000).toFixed(1)} km${why ? ' · needs ' + why : ''}</small></span><button class="ghost" data-g="${i}" style="min-height:30px;padding:4px 10px">GPS</button></div>`; }).join('')}
+    <div class="li"><span>Drift driver (gig) · your car, your hours</span><button class="ghost" id="jDrift" style="min-height:30px;padding:4px 10px" ${S.car ? '' : 'disabled'}>${S.jobs.find(j => j.id === 'drift') ? 'Drive now' : 'Sign up'}</button></div><p class="sub" style="font-size:12px">Apply in person — walk in and ask about work.</p>`;
+    bindBack(); s.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { const L = list[+b.dataset.g].L; setGps(L.door.x, L.door.z, L.name); }); $('jDrift').onclick = () => { if (!S.jobs.find(j => j.id === 'drift')) Sim.hire(S, Sim.JOBS.find(j => j.id === 'drift'), null); startDriftGig(); }; return; }
+  if (a === 'Homes') { const R = Math.random; const pool = ['projects', 'apartment', 'house', 'condo', 'mansion'].flatMap(t => { const arr = M.lots.filter(L => L.type === t && L.id !== S.home); return Array.from({ length: t === 'mansion' ? 1 : 3 }, () => arr[(Math.abs(Math.sin(Sim.dayIndex() * 13 + arr.length + t.length * 7 + R() * 0)) * 1e4 | 0) % arr.length]); }).filter(Boolean);
+    const seen = new Set(); const list = pool.filter(L => !seen.has(L.id) && seen.add(L.id)).sort((a, b) => a.rent - b.rent);
+    s.innerHTML = `${back}<h4>Homes</h4><p class="sub" style="font-size:12px">Move-in: first month + deposit. Landlords want income of 2× rent${S.record.length ? ' — and they run background checks' : ''}.</p>${list.map((L, i) => `<div class="li"><span>${esc(L.name)}<br><small style="color:var(--mute)">${esc(L.district)} · ${L.type}${L.type === 'condo' || L.type === 'mansion' || L.type === 'house' ? ' · buy ' + Sim.fmtMoney(L.price) : ''}</small></span><span><span class="r">${Sim.fmtMoney(L.rent)}/mo</span><br><button class="ghost" data-h="${i}" style="min-height:28px;padding:2px 8px">Rent</button>${L.price && L.type !== 'projects' && L.type !== 'apartment' ? `<button class="ghost" data-b="${i}" style="min-height:28px;padding:2px 8px">Buy</button>` : ''}<button class="ghost" data-g="${i}" style="min-height:28px;padding:2px 8px">GPS</button></span></div>`).join('')}`;
+    bindBack(); s.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { const L = list[+b.dataset.g]; setGps(L.door.x, L.door.z, L.name); });
+    s.querySelectorAll('[data-h]').forEach(b => b.onclick = () => { const L = list[+b.dataset.h]; const inc = S.jobs.reduce((a, j) => a + Sim.wageOf(j) * Sim.jobDef(j).hours * 22, 0); const move = L.rent * 2;
+      if (S.money < move) return notify(`Move-in costs ${Sim.fmtMoney(move)}.`, 'warn'); if (inc < L.rent * 2 && S.money < L.rent * 8) return notify('Application denied: income under 2× rent.', 'warn'); if (S.record.length && Math.random() < .5 && L.type !== 'projects') return notify('Application denied after the background check.', 'warn');
+      Sim.pay(move, 'Move-in: ' + L.name); moveIn(L, 'rent'); openApp('Homes'); });
+    s.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { const L = list[+b.dataset.b]; const down = L.price * .2; if (S.money < down) return notify(`20% down is ${Sim.fmtMoney(down)}.`, 'warn'); Sim.pay(down, 'Down payment: ' + L.name); moveIn(L, 'own'); S.bills.push({ name: 'Mortgage — ' + L.name, amt: Math.round(L.price * .8 * .0062) }); openApp('Homes'); }); return; }
+  if (a === 'Contacts') { s.innerHTML = `${back}<h4>Contacts</h4>${S.contacts.map(id => { const c = citizens[id]; return `<div class="li"><span><b>${esc(c.name)}</b>${c.alive ? '' : ' (died)'}<br><small style="color:var(--mute)">${Sim.relWord(c)} · ♥ ${Math.round(c.aff)} · trust ${Math.round(c.trust)}</small></span>${c.alive ? `<button class="ghost" data-c="${id}" style="min-height:30px;padding:4px 10px">Hang out</button>` : ''}</div>`; }).join('') || '<p class="sub">Talk to people and exchange numbers.</p>'}
+`;
+    bindBack(); s.querySelectorAll('[data-c]').forEach(b => b.onclick = async () => { const c = citizens[+b.dataset.c]; const yes = c.aff + Sim.chemistry(c) * 5 > 25 && Math.random() < .8; if (!yes) return notify(`${c.name} can't make it.`); $('phone').classList.add('hide'); await skip(150, `Hanging out with ${c.name}`); c.aff += 6; c.trust += 4; bumpNeed({ social: 35, fun: 25 }); if (S.money > 30) Sim.pay(30, 'Out with ' + c.name); }); return; }
+  if (a === 'Calendar') { const d = Sim.dateOf(); const rows = []; for (let i = 0; i < 7; i++) { const di = Sim.dayIndex() + i; const dd = Sim.dateOf(di * 1440); const items = S.jobs.filter(j => !Sim.jobDef(j).gig && Sim.isWorkday(j, di)).map(j => `${Sim.jobDef(j).ladder[j.level]} ${j.start}:00`); if (dd.dom === 1) items.push('Rent & bills due 9 AM'); if (dd.month === 11 && dd.dom === 25) items.push('Christmas'); if (dd.month === 11 && dd.dom === 31) items.push('New Year\'s Eve — the clubs are packed'); (S.bookings || []).filter(b => b.day === di && !b.done).forEach(b => items.push(`${b.title} ${b.hour}:00`)); S.invites.filter(v => v.day === di).forEach(v => items.push(`${citizens[v.cid].name.split(' ')[0]} @ ${M.lots[v.lot].name} ${v.hour - 12}PM`));
+      rows.push(`<div class="li"><span><b>${dd.wname.slice(0, 3)} ${dd.mname.slice(0, 3)} ${dd.dom}</b><br><small style="color:var(--mute)">${esc(items.join(' · ') || 'Free')}</small></span></div>`); }
+    s.innerHTML = `${back}<h4>${d.mname} ${d.year}</h4>${rows.join('')}`; bindBack(); return; }
+  if (a === 'Map') { $('phone').classList.add('hide'); return toggleBigMap(); }
+  if (a === 'Burner') return burner(s, back, bindBack);
+  if (a === 'Castings') { if (!(S.castings || []).length) Sim.rollCastings(Sim.dayIndex()); const day = Sim.dayIndex(); const offers = (S.castings || []).filter(o => o.day > day - 0 && !(S.bookings || []).some(b => b.id === o.id)); const bk = (S.bookings || []).filter(b => !b.done);
+    const car = k => { const e = Sim.entState(k), D = Sim.ENT[k]; return `${D.name}: <b>${D.ladder[e.level]}</b> · ${e.credits} credit${e.credits === 1 ? '' : 's'}${e.level < 3 ? ` (next: ${D.credits[e.level]} credits + Fame ${D.fame[e.level + 1]})` : ''}`; };
+    const when = o => `${o.day === day + 1 ? 'Tomorrow' : 'In ' + (o.day - day) + ' days'} ${o.hour}:00`;
+    s.innerHTML = `${back}<h4>Castings</h4><p class="sub" style="font-size:12px">${car('model')}<br>${car('actor')}<br>How you look today: ${Math.round(Sim.lookScore() * 100)}/100 (Condition, hygiene, a fresh cut or outfit)</p>
+      ${bk.length ? `<h5>BOOKED</h5>${bk.map(b => `<div class="li"><span><b>${b.title}</b><br><small style="color:var(--mute)">${esc(M.lots[b.lot].name)} · ${b.day === day ? 'Today' : when(b)} ${b.day === day ? b.hour + ':00' : ''}</small></span><span class="r">${Sim.fmtMoney(b.pay)}<br><button class="ghost" data-gps="${b.lot}" style="padding:2px 8px;font-size:11px">GPS</button></span></div>`).join('')}` : ''}
+      <h5>OPEN CALLS</h5>${offers.map((o, i) => `<div class="li"><span><b>${o.title}</b> <small>(${Sim.ENT[o.kind].name.toLowerCase()})</small><br><small style="color:var(--mute)">${esc(M.lots[o.lot].name)}, ${M.lots[o.lot].district} · ${when(o)}${Sim.ENT[o.kind].fame[o.level] ? ' · wants Fame ' + Sim.ENT[o.kind].fame[o.level] + '+' : ''}</small></span><span class="r">${Sim.fmtMoney(o.pay)}<br><button data-apply="${o.id}" style="padding:2px 8px;font-size:11px">Apply · ${Math.round(Sim.castChance(o) * 100)}%</button></span></div>`).join('') || '<p class="sub">No open calls right now. New ones come in every day.</p>'}`;
+    bindBack(); s.querySelectorAll('[data-gps]').forEach(x => x.onclick = () => { const L = M.lots[+x.dataset.gps]; setGps(L.door.x, L.door.z, L.name); });
+    s.querySelectorAll('[data-apply]').forEach(x => x.onclick = () => { const o = S.castings.find(q => q.id === x.dataset.apply); if (!o) return; S.castings = S.castings.filter(q => q !== o);
+      if (Math.random() < Sim.castChance(o)) { (S.bookings = S.bookings || []).push({ ...o, done: false }); const L = M.lots[o.lot]; setGps(L.door.x, L.door.z, L.name); notify(`Booked: ${o.title} at ${L.name}, ${o.day === day + 1 ? 'tomorrow' : 'in ' + (o.day - day) + ' days'} at ${o.hour}:00. Be on time.`, 'gold'); }
+      else notify('“We went another direction.” Look sharp, build your name, try again.', 'warn'); openApp('Castings'); }); return; }
+  if (a === 'Business') { s.innerHTML = `${back}<h4>Your businesses</h4>${(S.biz || []).map((b, i) => { const L = M.lots[b.lot], f = Sim.bizForecast(b), wk = (b.log || []).slice(-7).reduce((x, e) => x + e.net, 0); return `<div class="li"><span><b>${esc(L.name)}</b><br><small style="color:var(--mute)">${L.district} · rep ${Math.round(b.rep * 100)} · ${b.mgr ? 'managed' : 'you mind it'} · ${b.price} prices${f.away ? ' · <span style="color:var(--warn)">unattended</span>' : ''}</small></span><span class="r">${wk >= 0 ? '+' : ''}${Sim.fmtMoney(wk)}<br><small>7 days</small><br><button class="ghost" data-go="${i}" style="padding:2px 8px;font-size:11px">GPS</button></span></div>`; }).join('')}<p class="sub" style="font-size:12px">Manage a place from its back office (go inside → the work desk).</p>`; bindBack(); s.querySelectorAll('[data-go]').forEach(x => x.onclick = () => { const L = M.lots[S.biz[+x.dataset.go].lot]; setGps(L.door.x, L.door.z, L.name); }); return; }
+  if (a === 'Settings') { s.innerHTML = `${back}<h4>Settings</h4><div class="li"><span>Graphics</span><span class="r">${GFX === 'high' ? 'High (shading + glow)' : 'Fast'}</span></div><button class="ghost" id="sGfx">Switch to ${GFX === 'high' ? 'Fast' : 'High'} </button><p></p><button id="sSave">Save now</button><p></p><button class="ghost" id="sQuit">Save & quit to title</button><p></p><div class="li"><span>Mature content</span><span class="r">${EM.mature() ? 'On' : 'Off'}</span></div><button class="ghost" id="sMature">Turn mature content ${EM.mature() ? 'off' : 'on'}</button><p class="sub" style="font-size:12px">The harder drug register (powder, rock, pills). On by default in the prototype.</p><p class="sub" style="font-size:12px;margin-top:14px">Saves live in this browser only.</p>`; bindBack(); $('sMature').onclick = () => { EM.setMature(!EM.mature()); openApp('Settings'); }; $('sSave').onclick = () => notify(Sim.save() ? 'Saved.' : 'Could not save in this browser.'); $('sQuit').onclick = () => { Sim.save(); location.reload(); }; $('sGfx').onclick = () => { setGfx(GFX === 'high' ? 'low' : 'high'); notify('Graphics: ' + (GFX === 'high' ? 'High' : 'Fast') + '.'); openApp('Settings'); }; }
+}
+// ---------- Loop: what makes a post land (doc §7) — not random: place, timing, look, company, the week's trend, craft, consistency ----------
+const TRENDS = [['#NightOut', c => ['club', 'bar'].includes(c.type) || c.night > .5], ['#GymLife', c => c.type === 'gym'], ['#Foodie', c => ['diner', 'cafe', 'fastfood'].includes(c.type)], ['#CityViews', c => !c.inside && c.wealth > .6],
+  ['#OOTD', c => c.fresh || c.type === 'clothing'], ['#BeachDay', c => c.zone === 'B'], ['#Hometown', c => !c.inside && c.wealth < .4], ['#GoldenHour', c => !c.inside && c.hour >= 16.5 && c.hour < 19.5]];
+function trendNow() { const wk = Math.floor(Sim.dayIndex() / 7); return TRENDS[(wk * 7 + 3) % TRENDS.length]; }
+const stars = v => v >= 1.25 ? '★★★' : v >= .95 ? '★★' : '★';
+function postLoop() { const img = snap(); const [r, c] = M.toCell(player.x, player.z); const place = interior ? interior.lot.name : M.districtName(r, c); const hour = Sim.hourOf(), night = Sim.sunInfo().night;
+  const ctx = { type: interior ? interior.lot.type : null, inside: !!interior, wealth: M.ZONES[M.zoneAt(r, c)]?.wealth || .4, zone: M.zoneAt(r, c), hour, night, fresh: S.misc.freshDay != null && Sim.dayIndex() - S.misc.freshDay <= 2 };
+  const fPlace = interior ? ({ club: 2.2, bar: 1.4, gym: 1.3, clothing: 1.25, cafe: 1.1 }[interior.lot.type] || 1) : ctx.wealth * 1.6 + night * .4;
+  const fTime = hour >= 18 && hour < 23.5 ? 1.25 : hour >= 11 ? 1 : hour >= 7 ? .9 : .6;
+  const fLook = .6 + Sim.lookScore() * .6;
+  const crowd = interior ? interior.people.length : walkers.list.filter(w => Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z) < 15).length;
+  const friend = (interior ? interior.people.map(p => p.cit) : walkers.list.filter(w => Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z) < 8).map(w => w.cit)).some(cc => cc && S.contacts.includes(cc.id));
+  const fPeople = 1 + Math.min(5, crowd) * .06 + (friend ? .2 : 0);
+  const [tag, test] = trendNow(); const onTrend = test(ctx); const fTrend = onTrend ? 1.6 : 1;
+  const fCraft = (1 + S.skills['Music & Art'] * .1) * (S.misc.portfolio ? 1.5 : 1) * (S.traits.includes('Creative') ? 1.5 : 1);
+  const day = Sim.dayIndex(), lastDay = S.misc.lastPostDay; S.misc.streak = lastDay === day ? (S.misc.streak || 1) : lastDay === day - 1 ? (S.misc.streak || 0) + 1 : 1; S.misc.lastPostDay = day;
+  const last = S.misc.lastPost ?? -999; const fFatigue = S.t - last < 240 ? .3 : 1; S.misc.lastPost = S.t; const fStreak = 1 + Math.min(7, S.misc.streak) * .05;
+  const gain = Math.max(1, Math.round((4 + Math.sqrt(S.followers) * .6) * fPlace * fTime * fLook * fPeople * fTrend * fCraft * fStreak * fFatigue * (.85 + Math.random() * .3)));
+  S.followers += gain; { const ob = interior && Sim.ownedBiz(interior.lot.id); if (ob) { ob.followers = (ob.followers || 0) + Math.round(gain * .8); ob.rep = Math.min(1.6, ob.rep + .01); } } S.fame = Math.min(100, Math.log10(S.followers + 1) * 18 - 18); if (S.misc.portfolio) S.misc.portfolio--;
+  S.feed.unshift({ who: S.handle, text: `${place} ${onTrend ? tag : ['✨', '', 'tonight', 'no filter', 'home'][(Math.random() * 5) | 0]}`, img, t: S.t, likes: Math.round(gain * (3 + Math.random() * 4)) }); bumpNeed({ fun: 6, social: 4 }); Sim.addXp('Music & Art', 1);
+  // a geotag is a public claim about where you were and when — and the evidence system reads it exactly that way
+  const near = S.cases.filter(cs => !cs.closed && cs.x != null && S.t - (cs.t ?? -1e9) < 120 && Math.hypot(cs.x - player.x, cs.z - player.z) < 220); for (const cs of near) cs.ev += 1.5;
+  S.misc.lastPostWhy = `Place ${stars(fPlace)} · Timing ${stars(fTime)} · Look ${stars(fLook)} · Company ${stars(fPeople * (friend ? 1.1 : 1))}${onTrend ? ` · on trend ${tag}` : ''}${fFatigue < 1 ? ' · too soon after your last post' : ''}${S.misc.streak > 1 ? ` · ${S.misc.streak}-day streak` : ''}`;
+  notify(`Posted to Loop. +${gain} followers. ${S.misc.lastPostWhy}`, 'gold'); if (near.length) setTimeout(() => notify('That geotag puts you right where something just happened. Somebody will notice.', 'warn'), 1800); openApp('Loop'); }
+function snap() { renderer.render(interior ? interior.scene : scene, camera); const c = document.createElement('canvas'); c.width = 320; c.height = 200; const src = renderer.domElement; const ar = src.width / src.height; let sw = src.width, sh = src.height; if (ar > 1.6) sw = sh * 1.6; else sh = sw / 1.6; c.getContext('2d').drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, 320, 200); return c.toDataURL('image/jpeg', .7); }
+function moveIn(L, how) { S.bills = S.bills.filter(b => !b.rent); S.home = L.id; S.lease = how; S.lateDays = 0; S.couch = -1; if (how === 'rent') S.bills.push({ name: 'Rent — ' + L.name, amt: S.partner >= 0 ? Math.round(L.rent / 2) : L.rent, rent: true }); if (S.partner >= 0) citizens[S.partner].home = L.id; notify(`Home: ${L.name}, ${L.district}.`, 'gold'); setGps(L.door.x, L.door.z, 'Home'); }
+// Drift gig
+let gig = null;
+function startDriftGig() { $('phone').classList.add('hide'); if (!S.car) return; const keys = [...M.nodes.keys()]; const pick = (minD, maxD, fx, fz) => { for (let i = 0; i < 200; i++) { const [x, z] = M.parseNode(keys[(Math.random() * keys.length) | 0]); const d = Math.hypot(x - fx, z - fz); if (d > minD && d < maxD) return { x, z }; } return null; };
+  const pu = pick(150, 600, player.x, player.z); if (!pu) return; gig = { stage: 'pickup', pu, dest: pick(500, 1500, pu.x, pu.z), t0: S.t }; setGps(pu.x, pu.z, 'Drift pickup'); notify('Drift: ride request accepted. Head to the pickup.', 'gold'); }
+// on set: be at the place within the booking window and the shoot starts
+// ---------- the trade past the corner: the connect at the port, and the Burner (stashes, crew, sets, money) ----------
+function connectPanel(k = 'weed') { const e = EM.E(), c = citizens[e.connect], d = Sim.dayIndex(); if (!c) return; const opts = []; if (!EM.kinds().includes(k)) k = 'weed';
+  const take = (i, front) => { const r = EM.buy(i, front, k); closePanel(); notify(`${r.n} ${EM.PRODUCTS[k].name.toLowerCase()} on you${front ? `, ${Sim.fmtMoney(e.owed)} owed in a week` : ''}. Get them somewhere safe.`, 'warn'); };
+  if (e.owed) opts.push({ label: 'Pay what you owe', right: Sim.fmtMoney(e.owed), disabled: S.money < e.owed, fn: () => { EM.payOwed(); closePanel(); notify(`${c.name.split(' ')[0]} counts it twice. "We're good."`, 'gold'); } });
+  if (e.cutOff) return panel(c.name, '"Not until we\'re square."', [...opts, { label: 'Leave', fn: closePanel }]);
+  if (EM.kinds().length > 1) for (const kk of EM.kinds()) if (kk !== k) opts.push({ label: `Talk ${EM.PRODUCTS[kk].name.toLowerCase()} instead`, right: Sim.fmtMoney(EM.unitPrice(0, d, kk)) + '/pk', fn: () => connectPanel(kk) });
+  EM.SIZES.forEach((z, i) => { const cost = Math.round(z.n * EM.unitPrice(i, d, k)), ok = EM.sizeOk(i); opts.push({ label: `${z.n.toLocaleString()} ${EM.PRODUCTS[k].name.toLowerCase()}${ok ? '' : ` — needs ${z.need}`}`, right: Sim.fmtMoney(cost), disabled: !ok || S.money < cost, fn: () => take(i, false) }); });
+  if (c.trust >= 40 && !e.owed) opts.push({ label: 'Ask them to front you 100 (pay back in 7 days, +15%)', fn: () => take(1, true) });
+  opts.push({ label: 'Leave', fn: closePanel }); const mk = EM.market(d, k);
+  panel(`The connect — ${c.name}`, `The container port, after dark. ${EM.PRODUCTS[k].name}: ${Sim.fmtMoney(EM.unitPrice(0, d, k))} a package this week${mk.why === 'seizure' ? ' — customs took a container, everything costs more' : mk.why === 'flood' ? ' — the city is flooded, it\'s cheap' : ''}.`, opts); }
+function burner(s, back, bindBack) { const e = EM.E(), d = Sim.dayIndex(), con = citizens[e.connect], acts = [];
+  const btn = (label, fn, dis) => { acts.push(fn); return `<button class="ghost" data-act="${acts.length - 1}" ${dis ? 'disabled' : ''} style="min-height:28px;padding:3px 8px;font-size:12px;margin:3px 4px 0 0">${label}</button>`; };
+  const near = L => interior ? interior.lot && interior.lot.id === L.id : Math.hypot(player.x - L.door.x, player.z - L.door.z) < 30;
+  const CN = { courts: 'purple', morrow: 'green', works: 'orange', mc: 'magenta (the club)' }; const dot = g => `<span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${g.color};margin:0 3px"></span>`;
+  let h = `${back}<h4>Burner</h4><p class="sub" style="font-size:12px">Standing: <b style="color:var(--gold)">${EM.title()}</b> · ${EM.volume7().toLocaleString()} packages, ${Sim.fmtMoney(EM.value7())} street value in 7 days${EM.kinds().map(k => { const m = EM.market(d, k); return m.why ? `<br>${EM.PRODUCTS[k].name}: ${m.why === 'seizure' ? 'a port seizure — dear to buy, dear on the street' : 'a flood — cheap to buy, cheap on the street'}.` : ''; }).join('')}</p>`;
+  { const ks = EM.KINDS.filter(k => EM.carried(k) > 0); h += `<div class="li"><span>On you</span><span class="r">${ks.length ? '' : 'nothing'}</span></div>`; for (const k of ks) h += `<div class="li"><span>${EM.PRODUCTS[k].name} · ${EM.carried(k)}</span><span class="r">${btn('Use one', () => { useProduct(k, true); })}</span></div>`; }
+  // stashes
+  h += '<p class="sub" style="margin:10px 0 2px"><b>STASHES</b></p>';
+  for (const st of e.stashes) { const L = M.lots[st.lot]; const inv = EM.KINDS.filter(k => EM.stashOf(st, k) > 0); h += `<div class="li" style="display:block"><span>${esc(L.name)}${st.home ? ' (your home)' : ''} · ${esc(L.district)}</span><br><span style="font-size:12px">${inv.map(k => `${EM.PRODUCTS[k].name} ${EM.stashOf(st, k)}`).join(' · ') || 'empty'}</span><div>${near(L) ? (EM.carryTotal() ? btn(`Drop all (${EM.carryTotal()})`, () => EM.drop(st)) : '') + inv.map(k => btn(`Take 10 ${EM.PRODUCTS[k].name.toLowerCase()}`, () => EM.take(st, k, 10))).join('') : btn('GPS', () => setGps(L.door.x, L.door.z, L.name))}</div></div>`; }
+  if (!e.stashes.length) h += '<p class="sub" style="font-size:12px">No stash. Your crew sells out of one, and anything you carry is on you when police stop you.</p>';
+  { const cand = P.doorsNear(player.x, player.z, 40).filter(L => L.kind === 'res' && L.id !== S.home && !e.stashes.some(x => x.lot === L.id)).sort((a, b) => Math.hypot(a.door.x - player.x, a.door.z - player.z) - Math.hypot(b.door.x - player.x, b.door.z - player.z))[0];
+    if (cand) { const r = EM.stashRent(cand); h += btn(`Rent a spare apartment here (${Sim.fmtMoney(r)}/mo)`, () => { EM.rentStash(cand); notify(`${cand.name} is a stash now. Spread product across more than one and a single raid can't take it all.`, 'gold'); }, S.money < r); }
+    if (S.home >= 0 && !e.stashes.some(x => x.lot === S.home)) h += btn('Keep it at home (free — but a raid there is a raid on you)', () => EM.rentStash(M.lots[S.home], true)); }
+  // the connect
+  h += '<p class="sub" style="margin:12px 0 2px"><b>THE CONNECT</b></p>';
+  if (!con) h += `<p class="sub" style="font-size:12px">Nobody's plugged you in. Move product yourself, learn the street (Street Smarts 2+), and ask a dealer who trusts you about real weight.</p>`;
+  else { const PL = EM.port(); h += `<div class="li"><span>${esc(con.name)}</span><span class="r">${con.trust >= 55 ? 'Trusts you' : con.trust >= 15 ? 'Knows you' : 'Feeling you out'}</span></div><p class="sub" style="font-size:12px">Meets at the Iron Reach container port, 10 PM–2 AM. ${EM.kinds().map(k => `${EM.PRODUCTS[k].name} ${Sim.fmtMoney(EM.unitPrice(0, d, k))}`).join(' · ')} a package this week; bigger buys come cheaper.${e.owed ? ` <b style="color:var(--bad,#e5484d)">You owe ${Sim.fmtMoney(e.owed)}${d > e.owedDue ? ' — late' : ` by ${Sim.dateOf(e.owedDue * 1440).wname}`}.</b>` : ''}${e.cutOff ? ' They\'ve cut you off until you\'re square.' : ''}</p>${PL ? btn('GPS to the port', () => setGps(PL.door.x, PL.door.z, PL.name)) : ''}`; }
+  // crew
+  const crew = e.crew.filter(m => !m.gone); h += `<p class="sub" style="margin:12px 0 2px"><b>CREW</b> (${crew.length})</p>`;
+  if (!crew.length) h += '<p class="sub" style="font-size:12px">Nobody yet. Talk to adults you know who trust you and "put them on". Hustlers and people out of work say yes most. Pick carefully: some people will report you, and some of them are police.</p>';
+  for (const m of crew) { const c = citizens[m.cid], g = EM.cornerGang(m), wk = m.log.filter(x => x.d > d - 7), sold = wk.reduce((a, x) => a + x.sold, 0), mine = wk.reduce((a, x) => a + x.mine, 0);
+    h += `<div class="li" style="display:block"><b>${esc(c.name)}</b>${e.lt === m.cid ? ' · <i>lieutenant</i>' : ''}<br><span style="font-size:12px">${esc(m.district)}${g ? dot(g) + (e.deals[g.id] ? 'cleared' : '<b>not cleared</b>') : ''} · ${EM.loyWord(m.loy)} · cut ${Math.round(m.cut * 100)}% · ${sold} sold, ${Sim.fmtMoney(mine)} to you this week</span>${m.out ? `<br><span style="font-size:12px;color:#e5484d">Locked up until ${Sim.dateOf(m.out * 1440).mname} ${Sim.dateOf(m.out * 1440).dom}</span>` : ''}<div>`
+      + (m.out ? btn('Post bail $1,500', () => EM.bail(m), S.money < 1500) : btn('Work here', () => { EM.setCorner(m, player.x, player.z); notify(`${c.name.split(' ')[0]} will work ${m.district}.`); }))
+      + btn(`Cut ${Math.round(m.cut * 100)}% ↻`, () => { m.cut = m.cut >= .4 ? .2 : Math.round((m.cut + .05) * 100) / 100; }) + btn('Bonus $200', () => EM.bonus(m), S.money < 200)
+      + (e.lt !== m.cid && !m.out ? btn('Make lieutenant', () => { e.lt = m.cid; notify(`${c.name.split(' ')[0]} runs the day-to-day now: re-ups, the count. Keep your hands off product and you get harder to reach.`, 'gold'); }, m.loy < 55) : '') + btn('Cut loose', () => EM.cutLoose(m)) + '</div></div>'; }
+  // sets whose ground your crew works
+  const sets = [...new Set(crew.map(m => EM.cornerGang(m)).filter(Boolean))];
+  if (sets.length) { h += '<p class="sub" style="margin:12px 0 2px"><b>WHOSE GROUND</b></p>'; for (const g of sets) h += `<div class="li"><span>${dot(g)}The ${CN[g.id]} ${g.kind === 'mc' ? 'ground' : 'set'}</span><span class="r">${e.deals[g.id] ? '20% to them' : btn('Sit down', () => { const r = EM.sitDown(g.id); notify(r.line, r.ok ? 'gold' : 'warn'); })}</span></div>`; }
+  // money
+  const washed = e.washed.filter(x => x.d > d - 7).reduce((a, x) => a + x.n, 0);
+  h += `<p class="sub" style="margin:12px 0 2px"><b>MONEY</b></p><div class="li"><span>Through your businesses (7 days)</span><span class="r">${Sim.fmtMoney(washed)}</span></div><div class="li"><span>Cash nobody can explain</span><span class="r">${Sim.fmtMoney(e.unexplained)}</span></div>`;
+  if (!(S.biz || []).length) h += '<p class="sub" style="font-size:12px">No front. Everything comes back as cash with no story. Own a business and it takes the money in as sales (bars, clubs, laundromats, car washes, diners and cafés take the most).</p>';
+  // the street's read on you (Street Smarts lets you hear it)
+  const ev = EM.fileEv(); if (S.skills['Street Smarts'] >= 3 && ev > 3) h += `<p class="sub" style="font-size:12px;color:#e5484d">${ev > 7 ? 'Word is, somebody has been sitting on one of your stashes.' : 'Word is, detectives have been asking about your people.'}</p>`;
+  s.innerHTML = h; bindBack(); s.querySelectorAll('[data-act]').forEach(b => b.onclick = () => { acts[+b.dataset.act](); openApp('Burner'); }); }
+let setT = 0; function updateCastings(dt) { setT -= dt; if (setT > 0) return; setT = 1; if (S && S.misc && S.misc.crash && S.t >= S.misc.crash.t) { bumpNeed({ energy: -S.misc.crash.n, fun: -S.misc.crash.n / 2 }); S.misc.crash = null; if (mode === 'play') notify('The comedown. Everything is grey and heavy.', 'warn'); } if (mode !== 'play' || mgActive || !$('panel').classList.contains('hide')) return; const day = Sim.dayIndex(), h = Sim.hourOf();
+  { const e = EM.E(), L = e.connect >= 0 ? EM.port() : null; if (L && EM.meetOpen(h) && e.asked !== Math.floor(S.t / 30) && (interior ? interior.lot.id === L.id : Math.hypot(player.x - L.door.x, player.z - L.door.z) < 45)) { e.asked = Math.floor(S.t / 30); connectPanel(); return; } }
+  for (const b of S.bookings || []) { if (b.done || b.day !== day || h < b.hour - .5 || h > b.hour + 1.5 || b.asked === Math.floor(S.t / 30)) continue; const L = M.lots[b.lot]; const here = interior ? interior.lot.id === b.lot : Math.hypot(player.x - L.door.x, player.z - L.door.z) < 25; if (!here) continue;
+    b.asked = Math.floor(S.t / 30); const model = b.kind === 'model';
+    panel(`On set — ${b.title}`, `${L.name} · ${Sim.fmtMoney(b.pay)}`, [{ label: model ? 'Hit your marks (shoot)' : 'Run your lines (shoot)', fn: async () => { closePanel(); const sc = await runMini('timing', model ? 'Hit your marks' : 'Nail the take', { skill: model ? S.stats.Agility + S.stats.Condition / 2 : S.skills.Social + S.skills['Music & Art'], reps: 4, straight: 'Just do the job' });
+      const q = sc == null ? .5 : sc; await skip(180, 'On set…'); b.done = true; const pay = Math.round(b.pay * (.8 + q * .4)); Sim.earn(pay, `${b.title} — ${L.name}`); const e = Sim.entState(b.kind), D = Sim.ENT[b.kind]; e.credits += q > .75 ? 2 : 1; e.flakes = Math.max(0, e.flakes - 1);
+      const fol = Math.round((40 + b.level * 160) * (.6 + q)); S.followers += fol; S.fame = Math.min(100, Math.log10(S.followers + 1) * 18 - 18); Sim.addXp(model ? 'Movement' : 'Social', 3); bumpNeed({ energy: -12, fun: 10 });
+      if (e.level < 3 && e.credits >= D.credits[e.level] && S.fame >= D.fame[e.level + 1]) { e.level++; e.credits = 0; notify(`You're a ${D.ladder[e.level]} now. Bigger calls will come.`, 'gold'); }
+      notify(`Wrapped. ${Sim.fmtMoney(pay)}${q > .75 ? ' — they loved you' : ''}. +${fol} followers as the pictures get around.`, 'gold'); } }, { label: 'Not now', fn: closePanel }]); return; } }
+function updateGig() { if (!gig || !driving || driving.kind !== 'own') return; const tgt = gig.stage === 'pickup' ? gig.pu : gig.dest; const d = Math.hypot(driving.mesh.position.x - tgt.x, driving.mesh.position.z - tgt.z);
+  if (d < 14 && Math.abs(driving.v) < 3) { if (gig.stage === 'pickup') { gig.stage = 'drop'; gig.t1 = S.t; setGps(gig.dest.x, gig.dest.z, 'Drift drop-off'); notify(`Passenger in: ${citizens[(Math.random() * citizens.length) | 0].name}.`); }
+    else { const km = Math.hypot(gig.dest.x - gig.pu.x, gig.dest.z - gig.pu.z) / 1000; const pay_ = Math.round((4 + km * 9 + (S.t - gig.t1) * .3) * 100) / 100; const rating = driving.data.damage > 1 ? 4.1 : 4.9; Sim.earn(pay_, 'Drift fare'); Sim.addXp('Driving', 3); notify(`Drop-off complete. ${Sim.fmtMoney(pay_)} · ★${rating}`, 'gold'); gig = null; S.gps = null; setTimeout(() => panel('Drift', 'Another request is waiting.', [{ label: 'Accept', fn: () => { closePanel(); startDriftGig(); } }, { label: 'Go offline', fn: closePanel }]), 800); } } }
+
+// ---------- Maps & GPS ----------
+const MAPSCALE = 1; // px per metre on the offscreen region map
+const MK = .25; // px per metre on the offscreen region maps
+function renderRegionMap(labelsOn) { const size = M.CELL * M.N; const c = document.createElement('canvas'); c.width = c.height = size * MK; paintRegion(c.getContext('2d'), MK, labelsOn, null, 1); return c; }
+// Paints the city map in "map pixels" (k per metre). box = [x0, z0, x1, z1] in world metres culls to a view; u scales fixed-width strokes.
+// The big map calls this with a transform when zoomed in, so streets and buildings stay sharp at any zoom instead of blowing up a bitmap.
+const ZC = { D: '#5a5a62', C: '#62626e', N: '#6d5e54', Q: '#7d8a8f', S: '#b9a98a', O: '#a8977c', M: '#6e5a4c', A: '#6a4436', R: '#5e4d44', K: '#585552', U: '#6f7a5e', W: '#748a6e', E: '#7f7866', H: '#7f8b66', Y: '#7c7464', P: '#5c6358', T: '#6c6656', X: '#8b7c5c', F: '#857a5c', G: '#4f6d43', B: '#cdbb8c', I: '#4d4d50', l: '#1f4a63', r: '#1f4a63', '~': '#1a3d55' };
+function paintRegion(g, k, ov, box, u) { const H = M.HALF, C = M.CELL; const inb = (x0, z0, x1, z1) => !box || (x1 >= box[0] && x0 <= box[2] && z1 >= box[1] && z0 <= box[3]);
+  let r0 = 0, r1 = M.N - 1, c0 = 0, c1 = M.N - 1; if (box) { c0 = Math.max(0, Math.floor((box[0] + H) / C)); c1 = Math.min(M.N - 1, Math.floor((box[2] + H) / C)); r0 = Math.max(0, Math.floor((box[1] + H) / C)); r1 = Math.min(M.N - 1, Math.floor((box[3] + H) / C)); }
+  for (let r = r0; r <= r1; r++) for (let cc = c0; cc <= c1; cc++) { g.fillStyle = ZC[M.grid[r][cc]] || '#555'; g.fillRect(cc * C * k, r * C * k, C * k + u, C * k + u); }
+  GG.paintTurf(g, k, box); // gang ground: a wash of the set's color over its blocks
+  if (!ov) { g.fillStyle = 'rgba(0,0,0,.28)'; for (const L of M.lots) { const x0 = L.x - L.w / 2, z0 = L.z - L.d / 2; if (inb(x0, z0, x0 + L.w, z0 + L.d)) g.fillRect((x0 + H) * k, (z0 + H) * k, L.w * k, L.d * k); } }
+  g.lineCap = 'square'; for (const art of [false, true]) { g.strokeStyle = art ? '#e8cf8e' : ov ? 'rgba(217,210,192,.22)' : '#d9d2c0'; g.lineWidth = ov ? (art ? 4 : 1) * u : M.ROAD_W * k * (art ? 1.5 : 1); g.beginPath(); for (const s of M.roads) { if (!!s.art !== art && !(art && s.bridge)) continue; if (!inb(Math.min(s.x1, s.x2), Math.min(s.z1, s.z2), Math.max(s.x1, s.x2), Math.max(s.z1, s.z2))) continue; g.moveTo((s.x1 + H) * k, (s.z1 + H) * k); g.lineTo((s.x2 + H) * k, (s.z2 + H) * k); } g.stroke(); }
+  g.lineCap = 'butt'; g.lineJoin = 'round'; g.lineWidth = (ov ? 2.5 : 2) * u; M.EL_LINES.forEach((l, i) => { g.strokeStyle = l.css; g.beginPath(); const o = 9 + (i % 4 - 1.5) * .9 * Math.max(1, u * .6); l.pts.forEach(([x, z], j) => g[j ? 'lineTo' : 'moveTo']((x + o + H) * k, (z + o + H) * k)); g.stroke(); });
+  g.setLineDash([4 * u, 4 * u]); g.strokeStyle = '#81d7dc'; g.lineWidth = 1.5 * u; for (const f of M.FERRIES) { g.beginPath(); f.pts.forEach(([x, z], j) => g[j ? 'lineTo' : 'moveTo']((x + H) * k, (z + H) * k)); g.stroke(); } g.setLineDash([]);
+  for (const s of M.STATIONS) { if (!inb(s.pos[0], s.pos[1], s.pos[0] + 18, s.pos[1] + 18)) continue; g.beginPath(); g.arc((s.pos[0] + 9 + H) * k, (s.pos[1] + 9 + H) * k, (s.lines.length > 1 ? 3 : 2.2) * u, 0, 7); g.fillStyle = '#fff'; g.fill(); g.strokeStyle = '#000'; g.lineWidth = .8 * u; g.stroke(); } }
+
+let route = null, routeT = 0;
+function setGps(x, z, label) { S.gps = { x, z, label }; route = null; routeT = 0; notify(`GPS: ${label}`); }
+function computeRoute() { if (!S.gps) { route = null; return; } const near = (x, z) => M.nearestNode(x, z);
+  const a = near(player.x, player.z), b = near(S.gps.x, S.gps.z); const dist_ = new Map([[a, 0]]), prev = new Map(), done = new Set(); const hp = [[0, a]];
+  const push = e => { hp.push(e); let i = hp.length - 1; while (i) { const p = (i - 1) >> 1; if (hp[p][0] <= hp[i][0]) break; [hp[p], hp[i]] = [hp[i], hp[p]]; i = p; } };
+  const pop = () => { const top = hp[0], last = hp.pop(); if (hp.length) { hp[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < hp.length && hp[l][0] < hp[m][0]) m = l; if (r < hp.length && hp[r][0] < hp[m][0]) m = r; if (m === i) break; [hp[m], hp[i]] = [hp[i], hp[m]]; i = m; } } return top; };
+  while (hp.length) { const [ud, u] = pop(); if (done.has(u)) continue; done.add(u); if (u === b) break; const [ux, uz] = M.parseNode(u);
+    for (const v of M.nodes.get(u)) { if (done.has(v)) continue; const [vx, vz] = M.parseNode(v); const nd = ud + Math.hypot(vx - ux, vz - uz); if (nd < (dist_.get(v) ?? 1e18)) { dist_.set(v, nd); prev.set(v, u); push([nd, v]); } } }
+  const path = []; let cur = b; while (cur && cur !== a) { path.unshift(M.parseNode(cur)); cur = prev.get(cur); } path.unshift(M.parseNode(a)); path.push([S.gps.x, S.gps.z]); route = path; }
+
+// ---------- Places: every enterable venue gets an icon and a name on both maps ----------
+const PLACE_CATS = {
+  food: { label: 'Food', col: '#f0a04b', types: { diner: 'D', fastfood: 'F', cafe: 'C', bodega: 'B', grocery: 'G' } },
+  night: { label: 'Nightlife', col: '#c06bd8', types: { bar: 'B', club: 'N', liquor: 'L', dispensary: 'W' } },
+  shop: { label: 'Shops', col: '#5ec4b6', types: { clothing: 'S', barber: 'H', pawn: 'P', gunstore: 'A', dealer: 'V', gas: 'G' } },
+  fit: { label: 'Gyms', col: '#7bd88f', types: { gym: 'G', range: 'R', stadium: 'S' } },
+  civic: { label: 'Civic', col: '#8fb3ff', types: { clinic: '+', hospital: '+', precinct: '★', courthouse: 'J', college: 'U', shelter: 'S', jail: 'J', port: 'P', office: 'O', warehouse: 'W' } },
+};
+const PLACE_OF = {}; for (const [k, c] of Object.entries(PLACE_CATS)) for (const [t, gl] of Object.entries(c.types)) PLACE_OF[t] = { cat: k, col: c.col, gl };
+let PLACES = null; const placeFilter = { food: true, night: true, shop: true, fit: true, civic: true };
+function places() { if (!PLACES) PLACES = M.lots.filter(L => PLACE_OF[L.type]); return PLACES; }
+const TYPE_NAME = { diner: 'Diner', fastfood: 'Fast food', cafe: 'Café', bodega: 'Corner store', grocery: 'Grocery', bar: 'Bar', club: 'Club', liquor: 'Liquor store', dispensary: 'Dispensary', clothing: 'Clothing', barber: 'Barber', pawn: 'Pawn shop', gunstore: 'Gun store', dealer: 'Car dealer', gas: 'Gas station', gym: 'Gym', range: 'Gun range', stadium: 'Stadium', clinic: 'Clinic', hospital: 'Hospital', precinct: 'Police', courthouse: 'Courthouse', college: 'College', shelter: 'Shelter', jail: 'Jail', port: 'Port', office: 'Offices', warehouse: 'Warehouse' };
+function placeIcon(g, x, y, L, r, withName, dpr = 1) { const P = PLACE_OF[L.type]; g.fillStyle = P.col; g.strokeStyle = 'rgba(0,0,0,.85)'; g.lineWidth = 1.5 * dpr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.stroke();
+  g.fillStyle = '#111'; g.font = `800 ${Math.round(r * 1.25)}px Archivo Narrow, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(P.gl, x, y + .5 * dpr);
+  if (withName) { g.font = `700 ${Math.round(11 * dpr)}px Archivo Narrow, sans-serif`; g.textAlign = 'left'; g.lineWidth = 3 * dpr; g.strokeStyle = 'rgba(0,0,0,.8)'; g.strokeText(L.name, x + r + 3 * dpr, y); g.fillStyle = '#fff'; g.fillText(L.name, x + r + 3 * dpr, y); } }
+function drawMinimap() { const c = $('mini'), g = c.getContext('2d'); const W2 = c.width; const px = (interior ? interior.lot.door.x : (driving ? driving.mesh.position.x : player.x)), pz = (interior ? interior.lot.door.z : (driving ? driving.mesh.position.z : player.z)); const scale = driving ? 1.1 : 2; // px per metre on minimap
+  g.save(); g.fillStyle = '#1a3d55'; g.fillRect(0, 0, W2, W2); g.translate(W2 / 2, W2 / 2); g.rotate(yaw); g.scale(scale / MK, scale / MK); g.translate(-(px + M.HALF) * MK, -(pz + M.HALF) * MK); g.drawImage(mapCanvas, 0, 0);
+  const tp = (x, z) => [(x + M.HALF) * MK, (z + M.HALF) * MK];
+  if (route) { g.strokeStyle = '#d4af37'; g.lineWidth = 3 / scale; g.beginPath(); route.forEach(([x, z], i) => { const [a, b] = tp(x, z); g[i ? 'lineTo' : 'moveTo'](a, b); }); g.stroke(); }
+  const dot = (x, z, col, r = 3) => { const [a, b] = tp(x, z); g.fillStyle = col; g.beginPath(); g.arc(a, b, r / scale, 0, 7); g.fill(); g.strokeStyle = '#000'; g.lineWidth = 1 / scale; g.stroke(); };
+  if (S.home >= 0) dot(M.lots[S.home].door.x, M.lots[S.home].door.z, '#57c785', 4); for (const b of S.biz || []) dot(M.lots[b.lot].door.x, M.lots[b.lot].door.z, '#f08c00', 4); for (const j of S.jobs) if (j.venue >= 0) dot(M.lots[j.venue].door.x, M.lots[j.venue].door.z, '#5aa9e6', 4); if (S.car && carMesh && !driving) dot(carMesh.position.x, carMesh.position.z, '#ffffff', 3);
+  for (const c of traffic.list) if (c.police && c.x != null) dot(c.x, c.z, '#3d7bff', 2.6);
+  for (const w of walkers.list) dot(w.g.position.x, w.g.position.z, w.cop ? '#3d7bff' : S.contacts.includes(w.cit.id) ? '#f1d57a' : 'rgba(255,255,255,.55)', 1.5);
+  if (S.gps) dot(S.gps.x, S.gps.z, '#d4af37', 5); g.restore();
+  { const k = scale, cy_ = Math.cos(yaw), sy_ = Math.sin(yaw); const near = [];
+    for (const L of places()) { const dx = L.door.x - px, dz = L.door.z - pz; const d2 = dx * dx + dz * dz; if (d2 > (W2 * .75 / k) ** 2) continue; const ax = dx * k, az = dz * k; const sx = W2 / 2 + ax * cy_ - az * sy_, sy = W2 / 2 + ax * sy_ + az * cy_; if (sx < -10 || sy < -10 || sx > W2 + 10 || sy > W2 + 10) continue; near.push([d2, sx, sy, L]); }
+    near.sort((a, b) => a[0] - b[0]); const boxes = []; g.font = '700 14px Archivo Narrow, sans-serif'; let named = 0;
+    near.forEach(([d2, sx, sy, L]) => { let show = false; if (named < 4 && d2 < 90 * 90) { const w = g.measureText(L.name).width + 4, bx = [sx + 11, sy - 9, sx + 11 + w, sy + 9]; if (!boxes.some(q => bx[0] < q[2] && bx[2] > q[0] && bx[1] < q[3] && bx[3] > q[1])) { boxes.push(bx); show = true; named++; } } placeIcon(g, sx, sy, L, 9, show, 1.3); }); } // names never overlap
+  g.fillStyle = '#d4af37'; g.beginPath(); g.moveTo(W2 / 2, W2 / 2 - 10); g.lineTo(W2 / 2 + 7, W2 / 2 + 8); g.lineTo(W2 / 2, W2 / 2 + 4); g.lineTo(W2 / 2 - 7, W2 / 2 + 8); g.fill();
+  const h = ((-yaw) * 180 / Math.PI % 360 + 360) % 360; const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW']; $('compass').textContent = `${dirs[Math.round(h / 45) % 8]} · ${Math.round(h)}°${S.gps ? ` · ${S.gps.label} ${(Math.hypot(S.gps.x - px, S.gps.z - pz) / 1000).toFixed(2)} km` : isTouch && lastDistrict ? ` · ${lastDistrict}` : ''}`; }
+function toggleBigMap() { const b = $('bigmap'); if (!b.classList.contains('hide')) { b.classList.add('hide'); return; } b.classList.remove('hide'); drawBigMap(); }
+const bmv = { z: 1, cx: 0, cz: 0, hover: null, drag: null };
+// redraws from pointer/pinch input are batched to one per animation frame
+let bmQueued = false; function queueBigMap() { if (bmQueued) return; bmQueued = true; requestAnimationFrame(() => { bmQueued = false; if (!$('bigmap').classList.contains('hide')) drawBigMap(false); }); }
+const BM_MAX = 12;
+function drawBigMap(recenter = true) { const c = $('bmc'); const r = c.getBoundingClientRect(); const dpr = Math.min(2, devicePixelRatio); const cw = Math.round(r.width * dpr), ch = Math.round(r.height * dpr); if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; } const g = c.getContext('2d'); const mapC = bmv.z >= 2.5 ? mapCanvas : bigMapCanvas;
+  const ppx = interior ? interior.lot.door.x : player.x, ppz = interior ? interior.lot.door.z : player.z; if (recenter && !bmv.touched) { bmv.cx = bmv.z > 1 ? ppx : 0; bmv.cz = bmv.z > 1 ? ppz : 0; }
+  const s0 = Math.min(c.width, c.height) / mapC.width, s = s0 * bmv.z; const tp = (x, z) => [c.width / 2 + (x - bmv.cx) * MK * s, c.height / 2 + (z - bmv.cz) * MK * s]; const fromScreen = (sx, sy) => [(sx - c.width / 2) / (MK * s) + bmv.cx, (sy - c.height / 2) / (MK * s) + bmv.cz];
+  g.fillStyle = '#0b0b0c'; g.fillRect(0, 0, c.width, c.height); const [o0, o1] = tp(-M.HALF, -M.HALF); g.imageSmoothingEnabled = true; if (bmv.z >= 2.5) { const [x0, z0] = fromScreen(0, 0), [x1, z1] = fromScreen(c.width, c.height); g.save(); g.setTransform(s, 0, 0, s, o0, o1); paintRegion(g, MK, false, [x0 - 20, z0 - 20, x1 + 20, z1 + 20], Math.min(2.2, 1.4 * dpr / s * Math.sqrt(bmv.z))); g.restore(); }
+  else { const sx0 = Math.max(0, Math.floor(-o0 / s)), sy0 = Math.max(0, Math.floor(-o1 / s)), sx1 = Math.min(mapC.width, Math.ceil((c.width - o0) / s)), sy1 = Math.min(mapC.height, Math.ceil((c.height - o1) / s)); if (sx1 > sx0 && sy1 > sy0) g.drawImage(mapC, sx0, sy0, sx1 - sx0, sy1 - sy0, o0 + sx0 * s, o1 + sy0 * s, (sx1 - sx0) * s, (sy1 - sy0) * s); }
+  // district names
+  // one label per district, at the atlas's label position; water and parks in a quieter style
+  g.lineJoin = 'round'; { const lab = (n, x, z, size, col, it) => { const [a, b] = tp(x, z); g.font = `${it ? 'italic 700' : '800'} ${Math.round(size * dpr)}px Archivo Narrow, sans-serif`; g.lineWidth = 4 * dpr; g.strokeStyle = 'rgba(0,0,0,.7)'; g.strokeText(n, a, b); g.fillStyle = col; g.fillText(n, a, b); };
+    g.textAlign = 'center'; g.textBaseline = 'middle'; const ds = Math.min(22, 12 + bmv.z * 2);
+    for (const [n, [, at]] of Object.entries(AT.DISTRICTS)) { const [x, z] = M.atlasPt(at); lab(n.toUpperCase(), x, z, ds, 'rgba(255,240,210,.92)'); }
+    for (const [n, at] of [['Bell Lake', [215, 610]], ['Sterling River', [580, 590]], ['The Sound', [860, 375]], ['Sterling Bay', [898, 966]]]) { const [x, z] = M.atlasPt(at); lab(n, x, z, ds * .8, 'rgba(170,215,225,.9)', true); }
+    if (bmv.z >= 1.8) for (const n of Object.keys(AT.PARKS)) { const pts = AT.PARKS[n]; const [x, z] = M.atlasPt([pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length]); lab(n, x, z, ds * .7, 'rgba(190,230,190,.9)', true); }
+  }
+  const dot = (x, z, col, rr) => { const [a, b] = tp(x, z); g.fillStyle = col; g.beginPath(); g.arc(a, b, rr * dpr, 0, 7); g.fill(); g.strokeStyle = '#000'; g.lineWidth = 1.5 * dpr; g.stroke(); };
+  // places
+  const ir = Math.min(11, 3 + bmv.z * 1.6) * dpr; const showNames = bmv.z >= 5; const vis = [];
+  const major = new Set(['hospital', 'precinct', 'stadium', 'courthouse', 'jail', 'port', 'college', 'clinic', 'range', 'shelter']); for (const L of places()) { if (!placeFilter[PLACE_OF[L.type].cat]) continue; if (bmv.z < 2.5 && !major.has(L.type)) continue; const [a, b] = tp(L.door.x, L.door.z); if (a < -20 || b < -20 || a > c.width + 20 || b > c.height + 20) continue; vis.push([a, b, L]); }
+  // declutter like a real map: important places first, nothing drawn on top of anything else, names only where they fit
+  { const pri = L => major.has(L.type) ? 0 : ['gym', 'club', 'dealer', 'gunstore', 'grocery', 'hospital'].includes(L.type) ? 1 : 2; vis.sort((p, q) => pri(p[2]) - pri(q[2]) || (p[2].id * 2654435761 % 997) - (q[2].id * 2654435761 % 997));
+    const G = new Map(), cs = 48 * dpr; const hit = (x0, y0, x1, y1) => { for (let i = Math.floor(x0 / cs); i <= Math.floor(x1 / cs); i++) for (let j = Math.floor(y0 / cs); j <= Math.floor(y1 / cs); j++) for (const q of G.get(i + ',' + j) || []) if (x0 < q[2] && x1 > q[0] && y0 < q[3] && y1 > q[1]) return true; return false; };
+    const add = bx => { for (let i = Math.floor(bx[0] / cs); i <= Math.floor(bx[2] / cs); i++) for (let j = Math.floor(bx[1] / cs); j <= Math.floor(bx[3] / cs); j++) { const k = i + ',' + j; if (!G.has(k)) G.set(k, []); G.get(k).push(bx); } };
+    // El stations claim their label space first so place icons never sit on a station name
+    const stLab = []; if (bmv.z >= 3.5) { g.font = `700 ${Math.round(11 * dpr)}px Archivo Narrow, sans-serif`; for (const st of M.STATIONS) { const [a, b] = tp(st.pos[0] + 9, st.pos[1] + 9); if (a < -200 || b < -20 || a > c.width + 20 || b > c.height + 20) continue; const w = g.measureText(st.name).width; const bx = [a - 6 * dpr, b - 8 * dpr, a + 8 * dpr + w, b + 8 * dpr]; if (hit(...bx)) continue; add(bx); stLab.push([st.name, a, b]); } }
+    const pad = 9 * dpr, drawn = []; g.font = `700 ${Math.round(11 * dpr)}px Archivo Narrow, sans-serif`;
+    for (const v of vis) { const [a, b, L] = v; const ib = [a - ir - pad, b - ir - pad, a + ir + pad, b + ir + pad]; if (hit(...ib)) continue; add(ib); let named = false;
+      if (showNames) { const w = g.measureText(L.name).width; const nb = [a + ir + 2 * dpr, b - 8 * dpr, a + ir + 5 * dpr + w, b + 8 * dpr]; if (!hit(...nb)) { add(nb); named = true; } }
+      placeIcon(g, a, b, L, ir, named, dpr); drawn.push(v); }
+    g.textAlign = 'left'; g.font = `700 ${Math.round(11 * dpr)}px Archivo Narrow, sans-serif`; for (const [n, a, b] of stLab) { g.lineWidth = 3 * dpr; g.strokeStyle = 'rgba(0,0,0,.8)'; g.strokeText(n, a + 6 * dpr, b); g.fillStyle = '#fff'; g.fillText(n, a + 6 * dpr, b); } g.textAlign = 'center';
+    vis.length = 0; vis.push(...drawn); }
+  if (S.home >= 0) dot(M.lots[S.home].door.x, M.lots[S.home].door.z, '#57c785', 7); for (const b of S.biz || []) dot(M.lots[b.lot].door.x, M.lots[b.lot].door.z, '#f08c00', 7); for (const j of S.jobs) if (j.venue >= 0) dot(M.lots[j.venue].door.x, M.lots[j.venue].door.z, '#5aa9e6', 7); if (S.gps) dot(S.gps.x, S.gps.z, '#d4af37', 8);
+  dot(ppx, ppz, '#d4af37', 9); dot(ppx, ppz, '#000', 3);
+  if (bmv.hover) { const L = bmv.hover; const [a, b] = tp(L.door.x, L.door.z); const txt = `${L.name} · ${TYPE_NAME[L.type] || L.type} · ${L.district}`; g.font = `700 ${13 * dpr}px Inter, sans-serif`; const w = g.measureText(txt).width; g.fillStyle = 'rgba(12,12,14,.92)'; g.fillRect(a + 12 * dpr, b - 13 * dpr, w + 16 * dpr, 26 * dpr); g.fillStyle = '#fff'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(txt, a + 20 * dpr, b); }
+  const pick = (e) => { const rr = c.getBoundingClientRect(); const sx = (e.clientX - rr.left) * dpr, sy = (e.clientY - rr.top) * dpr; let best = null, bd = (14 * dpr) ** 2; for (const [a, b, L] of vis) { const d = (a - sx) ** 2 + (b - sy) ** 2; if (d < bd) { bd = d; best = L; } } return { best, sx, sy }; };
+  // one finger drags, two fingers pinch (the canvas owns its touches so the browser never zooms the page)
+  const pts = bmv.pts || (bmv.pts = new Map()); const mid = () => { const [a, b] = [...pts.values()]; return [(a.x + b.x) / 2, (a.y + b.y) / 2, Math.hypot(a.x - b.x, a.y - b.y)]; };
+  const zoomAt = (nz, sx, sy, tx = sx, ty = sy) => { const [x, z] = fromScreen(sx, sy); nz = Math.max(1, Math.min(BM_MAX, nz)); const ns = s0 * nz; bmv.z = nz; bmv.cx = x - (tx - c.width / 2) / (MK * ns); bmv.cz = z - (ty - c.height / 2) / (MK * ns); if (nz === 1) { bmv.cx = 0; bmv.cz = 0; } bmv.touched = true; queueBigMap(); };
+  const local = e => { const rr = c.getBoundingClientRect(); return { x: (e.clientX - rr.left) * dpr, y: (e.clientY - rr.top) * dpr }; };
+  c.onpointermove = e => { if (pts.has(e.pointerId)) pts.set(e.pointerId, local(e));
+    if (pts.size >= 2 && bmv.pinch) { const [mx, my, d] = mid(); const p0 = bmv.pinch; if (p0.d > 0 && d > 0) zoomAt(bmv.z * d / p0.d, p0.mx, p0.my, mx, my); bmv.pinch = { mx, my, d }; return; }
+    if (bmv.drag) { const dx = e.clientX - bmv.drag.x, dy = e.clientY - bmv.drag.y; if (Math.abs(dx) + Math.abs(dy) > 3) bmv.drag.moved = true; bmv.cx = bmv.drag.cx - dx * dpr / (MK * s); bmv.cz = bmv.drag.cz - dy * dpr / (MK * s); bmv.touched = true; queueBigMap(); return; }
+    if (e.pointerType === 'mouse') { const h = pick(e).best; if (h !== bmv.hover) { bmv.hover = h; queueBigMap(); } } };
+  c.onpointerdown = e => { e.preventDefault(); pts.set(e.pointerId, local(e)); try { c.setPointerCapture(e.pointerId); } catch (er) { }
+    if (pts.size >= 2) { const [mx, my, d] = mid(); bmv.pinch = { mx, my, d }; bmv.pinched = true; bmv.drag = null; } else { bmv.pinched = false; bmv.drag = { x: e.clientX, y: e.clientY, cx: bmv.cx, cz: bmv.cz, moved: false }; } };
+  c.onpointerup = c.onpointercancel = e => { const was = pts.has(e.pointerId); pts.delete(e.pointerId); if (pts.size < 2) bmv.pinch = null; if (bmv.pinched) { bmv.drag = null; if (!pts.size) bmv.pinched = false; return; }
+    const d = bmv.drag; bmv.drag = null; if (!was || e.type === 'pointercancel' || (d && d.moved)) return; const { best, sx, sy } = pick(e); if (best) { setGps(best.door.x, best.door.z, best.name); bmv.hover = best; } else { const [x, z] = fromScreen(sx, sy); const L = M.nearestLot(x, z); const dd = L ? Math.hypot(L.door.x - x, L.door.z - z) : 1e9; if (dd < 25 / bmv.z) setGps(L.door.x, L.door.z, L.name); else { const [r0, c0] = M.toCell(x, z); setGps(x, z, M.districtName(r0, c0)); } } queueBigMap(); };
+  c.onwheel = e => { e.preventDefault(); const q = local(e); zoomAt(bmv.z * (e.deltaY < 0 ? 1.25 : .8), q.x, q.y); };
+  drawLegend(); }
+function zoomBigMap(f) { if (f === 0) { bmv.z = 6; bmv.touched = false; return drawBigMap(true); } bmv.z = Math.max(1, Math.min(BM_MAX, bmv.z * f)); if (bmv.z === 1) { bmv.cx = 0; bmv.cz = 0; } bmv.touched = true; drawBigMap(false); }
+function drawLegend() { const el = document.querySelector('#bigmap .legend'); if (!el) return;
+  el.innerHTML = `<button data-z="1.5">＋</button><button data-z="0.67">－</button><button data-z="0">Me</button>` + Object.entries(PLACE_CATS).map(([k, c]) => `<button data-cat="${k}" style="opacity:${placeFilter[k] ? 1 : .4}"><b style="color:${c.col}">●</b> ${c.label}</button>`).join('') + `<span style="color:#57c785">● Home</span><span style="color:#5aa9e6">● Work</span><span style="color:#f08c00">● Yours</span><span style="color:#c0306a">■ El</span><span>Pinch, scroll or ＋ to zoom · drag to pan · tap a place for GPS</span>`;
+  el.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { placeFilter[b.dataset.cat] = !placeFilter[b.dataset.cat]; drawBigMap(false); });
+  el.querySelectorAll('[data-z]').forEach(b => b.onclick = () => zoomBigMap(+b.dataset.z)); }
+
+// ---------- Character sheet ----------
+// ---------- Progressive / regressive: every stat says which way it's moving and why ----------
+const arrow = d => d === 'up' ? '<b style="color:#57c785">▲</b>' : d === 'down' ? '<b style="color:#e5534b">▼</b>' : '<b style="color:#8a8578">▬</b>';
+function weekDelta(kind, k) { const day = Sim.dayIndex(), log = S.statLog || []; const old = log.find(e => e.d >= day - 7); if (!old || old.d >= day) return 0; const now = kind === 'st' ? S.stats[k] : S.skills[k], was = old[kind][k] ?? now; const d = now - was; return Math.abs(d) < .05 ? 0 : kind === 'st' ? d : Math.round(d); }
+const HOW = { Strength: 'The gym (weights) and fighting build it.', Stamina: 'Running and gym cardio build it.', Speed: 'Running (sprint) builds it.', Agility: 'Fighting and boxing build it.' };
+function statTrend(k) { const day = Sim.dayIndex(), n = S.needs;
+  if (k === 'Condition') { const avg = (n.hunger + n.energy + n.hygiene + n.warmth) / 400, target = 2 + avg * 8 - S.injury * 3 - (S.ill ? 2 : 0);
+    const lows = [n.hunger < 35 && 'not eating enough', n.energy < 35 && 'short on sleep', n.hygiene < 35 && 'not washing', n.warmth < 35 && 'cold', S.injury && 'injured', S.ill && 'sick'].filter(Boolean);
+    if (target > S.stats.Condition + .3) return ['up', 'Rising — you\'re eating, sleeping and keeping warm.'];
+    if (target < S.stats.Condition - .3) return ['down', `Falling — ${lows.join(', ') || 'the way you\'re living'}. Food, sleep and warmth bring it back.`];
+    return ['flat', 'Steady — it follows how you live: food, sleep, hygiene, warmth.']; }
+  const last = S.statTrained[k], idle = last == null ? null : day - last;
+  if (S.stats[k] <= 1 && (idle == null || idle > 4)) return ['flat', `At the floor. ${HOW[k]}`];
+  if (idle != null && idle <= 1) return ['up', `Training — ${idle === 0 ? 'worked today' : 'worked yesterday'}. ${HOW[k]}`];
+  if (idle == null || idle > 4) return ['down', `Slipping — ${idle == null ? 'never trained' : `not trained in ${idle} days`}. ${HOW[k]}`];
+  return ['flat', `Holding — trained ${idle} days ago. It starts slipping after 4 days off.`]; }
+function skillTrend(k) { const day = Sim.dayIndex(), used = (S.skillUsed || {})[k], idle = used == null ? null : day - used, lv = S.skills[k], peak = S.skillPeak[k] || 0, floor = Math.ceil(peak * .7);
+  if (lv < peak) return [idle != null && idle <= 2 ? 'up' : 'down', `Rusty — was level ${peak}. Coming back is 2.2× faster than learning it.`];
+  if (!lv && !S.skillXp[k]) return ['flat', 'Not started.'];
+  if (idle != null && idle <= 2) return ['up', `Improving — used ${idle === 0 ? 'today' : idle === 1 ? 'yesterday' : '2 days ago'}.`];
+  if (idle != null && idle > 14 && lv > floor) return ['down', `Rusting — unused ${idle} days. Never drops below level ${floor}.`];
+  return ['flat', idle == null ? 'Holding.' : `Holding — unused ${idle} day${idle === 1 ? '' : 's'}; rust starts after 14.`]; }
+function toggleSheet() { const sh = $('sheet'); if (!sh.classList.contains('hide')) { sh.classList.add('hide'); return; } sh.classList.remove('hide');
+  const bar = (v, max = 10) => `<i style="display:block;height:6px;background:#2a2722;border-radius:3px;overflow:hidden"><u style="display:block;height:100%;width:${v / max * 100}%;background:var(--gold)"></u></i>`;
+  const openCases = S.cases.filter(c => !c.closed && c.ev > 2).length; const people = S.contacts.map(id => citizens[id]).sort((a, b) => b.aff + b.trust - a.aff - a.trust);
+  sh.innerHTML = `<h3>${esc(S.name)} · ${S.age}</h3>
+  <div><h5>THE FILE</h5><div class="li"><span>Traits</span><span class="r">${S.traits.join(', ')}</span></div><div class="li"><span>The Want</span><span class="r">${{ condo: 'The condo', name: 'The name', debtfree: 'Debt-free', out: 'Getting out' }[S.want]}</span></div>
+    <div class="li"><span>Home</span><span class="r">${S.home >= 0 ? esc(M.lots[S.home].name) : S.couch >= 0 ? 'A friend\'s couch' : 'None'}</span></div><div class="li"><span>Work</span><span class="r">${S.jobs.map(j => Sim.jobDef(j).ladder[j.level]).join(' + ') || 'None'}</span></div>${(S.biz || []).length ? `<div class="li"><span>You own</span><span class="r">${S.biz.map(b => esc(M.lots[b.lot].name)).join(', ')}</span></div>` : ''}
+    <div class="li"><span>Fame</span><span class="r">${Math.round(S.fame)} · ${S.followers.toLocaleString()} on Loop</span></div><div class="li"><span>Notoriety</span><span class="r">${Math.round(S.notoriety)}</span></div>
+    <div class="li"><span>Record</span><span class="r">${S.record.length ? S.record.map(r => esc(r.what)).join(', ') : 'Clean'}</span></div>${openCases ? `<p style="color:var(--warn);font-size:13px">You have a feeling someone's asking questions about you.</p>` : ''}</div>
+  <div><h5>THE BODY — GROWING ▲ · SLIPPING ▼</h5>${Sim.STATS.map(k => { const [dir, why] = statTrend(k), dd = weekDelta('st', k); return `<div style="margin:8px 0"><div class="li" style="border:0;padding:0"><span>${arrow(dir)} ${k}</span><span class="r">${S.stats[k].toFixed(1)}${dd ? ` <small style="color:${dd > 0 ? '#57c785' : '#e5534b'}">${dd > 0 ? '+' : ''}${dd.toFixed(1)} this week</small>` : ''}</span></div>${bar(S.stats[k])}<small style="color:var(--mute);font-size:11.5px">${why}</small></div>`; }).join('')}
+    <p class="sub" style="font-size:12px">${S.injury ? 'Injured. ' : ''}${S.ill ? 'Sick. ' : ''}${S.intox > 1 ? 'Intoxicated. ' : ''}Mood: ${Sim.mood()}.</p></div>
+  <div><h5>SKILLS — USE IT OR IT RUSTS</h5>${Sim.SKILLS.map(k => { const [dir, why] = skillTrend(k), lv = S.skills[k], need = 10 + lv * 8, dd = weekDelta('sk', k); return `<div style="margin:7px 0"><div class="li" style="border:0;padding:0"><span>${arrow(dir)} ${k}</span><span class="r">Lv ${lv}${dd ? ` <small style="color:${dd > 0 ? '#57c785' : '#e5534b'}">${dd > 0 ? '+' : ''}${dd} this week</small>` : ''}</span></div>${lv < 10 ? bar(S.skillXp[k], need) : ''}<small style="color:var(--mute);font-size:11.5px">${why}</small></div>`; }).join('')}</div>
+  <div><h5>PEOPLE</h5>${people.slice(0, 10).map(c => `<div class="li"><span>${esc(c.name)}</span><span class="r">${Sim.relWord(c)}</span></div>`).join('') || '<p class="sub">Nobody yet.</p>'}</div>`; }
+
+// ---------- HUD ----------
+function showWhere(name, blurb) { $('wName').textContent = name; $('wBlurb').textContent = blurb; $('where').style.opacity = 1; whereTimer = 4; }
+function updateHud(dt) { const d = Sim.dateOf(); $('cT').textContent = Sim.clockText(); $('cD').textContent = `${d.wname}, ${d.mname} ${d.dom}, ${d.year}`; $('cW').textContent = `${Sim.weatherOf().name} · ${Sim.tempC()}°C`; $('pT').textContent = Sim.clockText();
+  $('money').textContent = Sim.fmtMoney(S.money); $('mood').textContent = `${Sim.mood()}${S.injury ? ' · injured' : ''}${S.ill ? ' · sick' : ''}${S.intox > 1 ? ' · drunk' : ''}`;
+  { const nv = Object.values(S.needs); const avg = nv.reduce((a, b) => a + b, 0) / nv.length, low = Math.min(...nv); const q = Math.min(avg / 100, (low + 30) / 100); const hue = Math.round(Math.max(0, Math.min(1, (q - .2) / .6)) * 125); $('plumb').style.background = `linear-gradient(135deg,hsl(${hue},95%,80%),hsl(${hue},75%,42%))`; $('plumb').style.boxShadow = `0 0 14px hsla(${hue},90%,55%,.7)`; }
+  $('nlist').innerHTML = [['FOOD', 'hunger'], ['ENERGY', 'energy'], ['HYGIENE', 'hygiene'], ['SOCIAL', 'social'], ['FUN', 'fun'], ['WARMTH', 'warmth']].map(([l, k]) => { const v = S.needs[k]; return `<div class="need" title="${k}"><span>${l}</span><i><u style="width:${v}%;background:${v < 25 ? 'var(--bad)' : v < 50 ? 'var(--warn)' : 'var(--good)'}"></u></i></div>`; }).join('');
+  if (whereTimer > 0) { whereTimer -= dt; if (whereTimer <= 0) $('where').style.opacity = 0; }
+  const pr = $('prompt'); if (promptObj) { pr.classList.remove('hide'); pr.innerHTML = `<kbd>${promptObj.k}</kbd>${esc(promptObj.label)}${promptObj.sub ? ` <span style="color:var(--mute);font-weight:400">· ${esc(promptObj.sub)}</span>` : ''}`; } else pr.classList.add('hide'); }
+
+// ---------- Main loop ----------
+const clock = new THREE.Clock(); let hudT = 0, t = 0, invitesT = 0, stepPh = 0;
+// frame time is lightly smoothed: browsers deliver jittery rAF deltas (16.4, 17.1, 16.2 ms…) and feeding that
+// straight into motion makes everything shimmer. Real hitches (>25% off) pass through untouched.
+let sdt = 1 / 60; const camFocus = new THREE.Vector3(); let camK = 1, camFov = 58, camDist = 0, camInit = false;
+// what the camera can see right now (last frame's view, a little padded): the city only adds people and cars outside it
+const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sp = new THREE.Sphere(new THREE.Vector3(), 4);
+function inView(x, z) { _sp.center.set(x, 1.2, z); return _fr.intersectsSphere(_sp); }
+// one bad frame must never stop the game: the loop always reschedules, errors are shown once and play goes on
+const seenErr = new Set(); function reportErr(e) { const m = String(e && (e.message || e)).slice(0, 140); console.error(e); if (seenErr.has(m) || seenErr.size > 6) return; seenErr.add(m); try { notify('Glitch (game kept running): ' + m, 'bad'); } catch (er) {} }
+addEventListener('error', e => reportErr(e.error || e.message)); addEventListener('unhandledrejection', e => reportErr(e.reason));
+let glLost = false; renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); glLost = true; try { if (S && mode === 'play') Sim.save(); } catch (er) {} $('fade').textContent = 'The graphics driver reset. Your game is saved — hold on…'; $('fade').classList.add('on'); });
+renderer.domElement.addEventListener('webglcontextrestored', () => { glLost = false; $('fade').classList.remove('on'); if (GFX === 'high') { disposeFx(); setGfx('low'); notify('Graphics dropped to Fast after a driver reset.', 'warn'); } });
+function frame() { requestAnimationFrame(frame); if (glLost) return; try { frameInner(); } catch (e) { reportErr(e); } }
+function frameInner() { if (mode !== 'intake' && camera.view && camera.view.enabled) camera.clearViewOffset(); camera.updateMatrixWorld(); _pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm); const raw0 = clock.getDelta(); watchFps(raw0); const raw = Math.min(raw0, .066); sdt = Math.abs(raw - sdt) < sdt * .25 ? sdt + (raw - sdt) * .2 : raw; const dt = sdt; t += dt; try { updateCastings(dt); } catch (e) { console.warn(e); } try { padPoll(dt); } catch (e) {}
+  if (mode === 'load') return;
+  if (mode === 'title' || mode === 'intake') { updateEnv(t);
+    if (mode === 'intake' && preview) { const mo = M.stationByName('Morrow').pos, bx = mo[0] + 30, bz = mo[1] + 52; preview.position.set(bx + 2, .07, bz); preview.rotation.y = Math.sin(t * .4) * .5 + .3; P.animateHuman(preview, t * 2, 0, dt);
+      // options on the left, the person on the right (on a phone held upright: the person on top, options below):
+      // frame them to fill the open part of the screen, and shift the projection so they stand in its middle
+      const W0 = innerWidth, H0 = innerHeight, pr = $('ipane').getBoundingClientRect(), tall = W0 <= 760 && H0 > W0;
+      const rh = tall ? Math.max(.25, pr.top / H0) : 1, rw = tall ? 1 : Math.max(.3, 1 - pr.right / W0);
+      const fill = tall ? .9 : .78, vis = 1.9 / (fill * rh), half = Math.tan(camera.fov * Math.PI / 360); let dist = vis / 2 / half;
+      const aw = rw * W0 / (rh * H0); if (aw < .55) dist *= .55 / aw; // a narrow strip: step back so they fit side to side
+      const cx = bx + 2, ux = .36, uz = .93; camera.position.set(cx + ux * dist, .98, bz + uz * dist); camera.lookAt(cx, .95, bz);
+      camera.setViewOffset(W0, H0, tall ? 0 : -pr.right / 2, tall ? (H0 - pr.top) / 2 : 0, W0, H0); } else if (camShow) { const a = t * .03; camera.position.set(camShow.x + Math.cos(a) * 60, camShow.y + 10, camShow.z + Math.sin(a) * 30 + 40); camera.lookAt(camShow.tx, 40, camShow.tz); }
+    sun.position.copy(camera.position).addScaledVector(env.sunDir, 200); sun.target.position.copy(camera.position); W.updateWorld(dt, t, env, camera.position); renderer.render(scene, camera); return; }
+  // ---- play ----
+  const paused = mgActive || speed === 0; if (!paused) advance(dt * speed / 6, { outside: !interior, moving: player.spd > .5 || !!driving });
+  updatePlayer(dt); tickFx(dt); try { gunFrame(dt); } catch (e) { reportErr(e); }
+  const seamIn = !!(interior && interior.seamless && seam); if (!interior) updateSeam(dt);
+  const focus = seamIn ? (() => { const w = toWorld(player.x, player.z); return seamFocus.set(w.x, .09, w.z); })() : driving ? driving.mesh.position : player.g.position;
+  if (interior && !seamIn) { const cx = player.x * .5, cz = player.z * .5; camera.position.set(cx + Math.sin(yaw) * dist * Math.cos(pitch), dist * Math.sin(pitch) + 1, cz + Math.cos(yaw) * dist * Math.cos(pitch)); camera.lookAt(cx, .8, cz); IN.cutaway(interior, camera.position); render(interior.scene); }
+  else {
+    // chase camera: the focus point is spring-damped (no 1:1 jitter), leads the car a little at speed, and pulls in
+    // quickly when a wall gets in the way but eases back out slowly — no snapping.
+    const ease = r => 1 - Math.exp(-dt * r);
+    if (seamIn) { const I = interior; if (seamEase > 0) { seamEase -= dt; pitch += (.85 - pitch) * ease(3); dist += (Math.max(I.W, I.D) * .95 - dist) * ease(3); }
+      const cx = player.x * .5, cz = player.z * .5, lx = cx + Math.sin(yaw) * dist * Math.cos(pitch), lz = cz + Math.cos(yaw) * dist * Math.cos(pitch), ly = dist * Math.sin(pitch) + 1;
+      const w = toWorld(lx, lz), t0 = toWorld(cx, cz); v3.set(w.x, ly + .09, w.z); if (seamEase > 0) camera.position.lerp(v3, ease(6)); else camera.position.copy(v3); camera.lookAt(t0.x, .89, t0.z); IN.cutaway(I, { x: lx, z: lz }); camFocus.set(t0.x, 0, t0.z); camInit = false; }
+    else {
+    if (seamEase > 0) { seamEase -= dt; pitch += (.32 - pitch) * ease(3); dist += (6.5 - dist) * ease(3); }
+    const lead = driving ? v3.set(driving.vx || 0, 0, driving.vz || 0).multiplyScalar(.28).clampLength(0, 6) : v3.set(0, 0, 0);
+    const want = new THREE.Vector3(focus.x + lead.x, focus.y, focus.z + lead.z);
+    if (!camInit || want.distanceToSquared(camFocus) > 400) { camFocus.copy(want); camInit = true; } else camFocus.lerp(want, ease(driving ? 9 : 16));
+    if (driving && !drag) { const spd = Math.hypot(driving.vx || 0, driving.vz || 0); const head = spd > 3 && driving.v > 0 ? driving.rot + Math.atan2(Math.sin(Math.atan2(driving.vx, driving.vz) - driving.rot), Math.cos(Math.atan2(driving.vx, driving.vz) - driving.rot)) * .6 : driving.rot; // in a slide, look where the car is going
+      let d = (head + Math.PI) - yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(driving.v) > 1.5) yaw += d * ease(2.6); }
+    const sp01 = driving ? Math.min(1, Math.abs(driving.v) / driving.spec.top) : 0;
+    camDist += ((driving ? dist + sp01 * 2.2 : dist) - (camDist || dist)) * ease(3); const fovT = 58 + sp01 * 9; if (Math.abs(fovT - camFov) > .01) { camFov += (fovT - camFov) * ease(2.5); camera.fov = camFov; camera.updateProjectionMatrix(); }
+    const camH = driving ? 2.2 : 1.55, cd = camDist || dist;
+    const cp = new THREE.Vector3(camFocus.x + Math.sin(yaw) * cd * Math.cos(pitch), camFocus.y + camH + cd * Math.sin(pitch), camFocus.z + Math.cos(yaw) * cd * Math.cos(pitch));
+    let k = 1; for (let i = 1; i <= 20; i++) { const f = i / 20; if (inBuilding(camFocus.x + (cp.x - camFocus.x) * f, camFocus.z + (cp.z - camFocus.z) * f)) { k = Math.max(.1, (i - 1.6) / 20); break; } }
+    camK += (k - camK) * ease(k < camK ? 22 : 2.2);
+    cp.x = camFocus.x + (cp.x - camFocus.x) * camK; cp.z = camFocus.z + (cp.z - camFocus.z) * camK; cp.y = Math.max(.5, camFocus.y + camH + (cp.y - camFocus.y - camH) * camK);
+    camera.position.copy(cp); camera.lookAt(camFocus.x, camFocus.y + camH, camFocus.z);
+    if (seam && seam.cutOut) { const L = seam.L, m = .6; if (Math.abs(cp.x - L.x) > L.w / 2 + m || Math.abs(cp.z - L.z) > L.d / 2 + m) { W.lotHidden(seam.o, false); seam.cutOut = false; } } } // the building stays cut away until the camera has left its footprint
+    if (shake > 0) { shake = Math.max(0, shake - dt * 2.2); const s2 = shake * shake; camera.rotation.z += (Math.sin(t * 41) + Math.sin(t * 27.3)) * s2 * .02; camera.rotation.x += (Math.sin(t * 35.7) + Math.sin(t * 19.1)) * s2 * .014; } // smooth noise, not per-frame random
+    if (S.intox > 1.5) camera.rotation.z += Math.sin(t * 1.3) * .015 * S.intox;
+    updateEnv(t); sun.position.copy(focus).addScaledVector(env.sunDir, 200); sun.target.position.copy(focus);
+    W.updateWorld(dt, t, env, camera.position); PR.update(camera.position.x, camera.position.z, t);
+    lampT -= dt; if (lampT <= 0) { lampT = .5; const lp = W.world.lampPos.map(p => [p, (p.x - focus.x) ** 2 + (p.z - focus.z) ** 2]).sort((a, b) => a[1] - b[1]).slice(0, lampLights.length); lampLights.forEach((l, i) => { if (lp[i]) l.position.copy(lp[i][0]); l.intensity = env.night * 32; }); }
+    if (driving) { headlight.intensity = env.night * 180; headlight.position.set(focus.x, 1, focus.z); headlight.target.position.set(focus.x + Math.sin(driving.rot) * 20, 0, focus.z + Math.cos(driving.rot) * 20); } else headlight.intensity = 0;
+    const [r, c] = M.toCell(focus.x, focus.z); const dn = M.districtName(r, c); if (dn !== lastDistrict) { lastDistrict = dn; const z = M.zoneAt(r, c); showWhere(dn, (Object.values(M.ZONES).find(q => q.name === dn) || M.ZONES[z])?.blurb || ''); if (player && !interior) { const hs = N.onEnterDistrict(dn); const h = hs[(Math.random() * hs.length) | 0]; if (h && Math.random() < .45) for (let k = 0; k < 8; k++) { const a = Math.random() * 6.28, x = player.x + Math.sin(a) * 70, z = player.z + Math.cos(a) * 70; if (!inView(x, z)) { walkers.addAt(h, x, z); break; } } /* never pops in on screen */ } }
+    const dens = Math.min(1.4, .4 + (M.ZONES[M.zoneAt(r, c)]?.wealth ?? .3) * .6 + ('DMANQ'.includes(M.zoneAt(r, c)) ? .4 : 0)) * ('XFP'.includes(M.zoneAt(r, c)) ? .15 : 1);
+    SG.update(dt, focus.x, focus.z); { const cars = traffic.list.filter(c => c.x != null); if (driving) cars.push({ x: driving.mesh.position.x, z: driving.mesh.position.z, cur: Math.abs(driving.v) }); walkers.update(dt, focus.x, focus.z, Sim.hourOf(), Sim.dayIndex(), dens, cars, copWant(), inView); }
+    { const ob = m => ({ x: m.position.x, z: m.position.z, r: 1.05, rot: m.rotation.y, w: m.userData.wid / 2, l: m.userData.len / 2 }); const obs = [{ x: focus.x, z: focus.z, r: .45 }]; if (driving) obs.push(ob(driving.mesh)); if (carMesh && (!driving || driving.mesh !== carMesh)) obs.push(ob(carMesh)); if (hotMesh && (!driving || driving.mesh !== hotMesh)) obs.push(ob(hotMesh));
+      for (const w of walkers.list) obs.push({ x: w.g.position.x, z: w.g.position.z, r: w.ko ? .9 : .45 }); for (const m of parkedMeshes.values()) if (Math.abs(m.position.x - focus.x) + Math.abs(m.position.z - focus.z) < 260) obs.push(ob(m));
+      traffic.update(dt, focus.x, focus.z, dens * (Sim.hourOf() > 6 && Sim.hourOf() < 22 ? 1 : .4), obs, inView); }
+    parkedT -= dt; if (parkedT <= 0) { parkedT = .7; for (const pc of P.parked) { const d = Math.hypot(pc.x - focus.x, pc.z - focus.z); const has = parkedMeshes.has(pc.id); if (d < 160 && !has && !pc.stolen) { const g = P.makeCar(P.carById(pc.spec).type, pc.color); g.position.set(pc.x, 0, pc.z); g.rotation.y = pc.rot; scene.add(g); parkedMeshes.set(pc.id, g); } else if (d > 190 && has) { scene.remove(parkedMeshes.get(pc.id)); parkedMeshes.delete(pc.id); } } }
+    checkArrest(dt); checkAlarm(); updatePolice(dt); updateGrudges(dt); checkRedLight(dt); updateGig();
+    if ($('bigmap').classList.contains('hide')) render(scene);
+  }
+  ST.update(dt); A.update({ inside: !!interior, night: env.night > .5, snow: env.snow, driving: !!driving, speed: driving ? driving.v : 0, top: driving ? driving.spec.top : 1 });
+  if (!driving && player.spd > .6 && player.y === 0) { const ph = Math.floor(player.phase / Math.PI); if (ph !== stepPh) { stepPh = ph; A.step(!!interior); } }
+  promptT -= dt; if (promptT <= 0) { promptT = .12; promptObj = computePrompt(); }
+  hudT -= dt; if (hudT <= 0) { hudT = .25; updateHud(.25); drawMinimap(); routeT -= .25; if (S.gps && routeT <= 0) { routeT = 1.5; computeRoute(); } if (S.gps && !interior && Math.hypot(S.gps.x - player.x, S.gps.z - player.z) < 10 && !gig) { notify('You\'ve arrived.'); S.gps = null; route = null; } }
+  if (S.stats.Condition <= .2 && !mgActive) collapse();
+}
+let collapsing = false;
+async function collapse() { if (collapsing) return; collapsing = true; if (driving) exitCar(); if (interior) exitLot(); const h = M.nearestLot(player.x, player.z, L => L.type === 'hospital' || L.type === 'clinic'); await skip(12 * 60, `You collapsed. You wake up at ${h.name}.`); S.stats.Condition = 5; S.injury = 0; S.ill = 0; S.needs.hunger = 55; S.needs.warmth = 90; S.needs.energy = 60; player.x = h.door.x + h.door.nx * 2; player.z = h.door.z + h.door.nz * 2; notify('Care was free. The time wasn\'t.', 'warn'); collapsing = false; }
+frame();
+window.__vita = { get S() { return S; }, N, GG, EM, GN, cycleGun, gunCounter, streetGuns, setFire: v => { fireHeld = v; }, punch: () => punch(), doAct: a => doAct(a), aim: () => aimTarget, seam: () => seam, shooters: () => shooters, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, connectPanel, burnerOpen: () => { $("phone").classList.remove("hide"); openApp("Burner"); }, bizFront, showHelp, toggleSheet, buyFrom, toggleMask, crimeCtx, nearestCop, ranRed, carjack, chase: () => chase, pad, M, Sim, P, W, PR, SG, scene, renderer, camera, get camFocus() { return camFocus; }, player: () => player, setSpeed, enterLot, tryEnter, runMini, interior: () => interior, ST, talk: c => talkTo(c), exitLot: () => exitLot(), walkers, traffic, parked: () => parkedMeshes, carMesh: () => carMesh, driving: () => driving, step: dt => updatePlayer(dt), input, stick, enterOwn: () => enterCar('own'), exitCar: () => exitCar(), giveCar: id => { S.car = { spec: id || P.CARS[3].id, color: 0xd62828, fuel: 1, damage: 0 }; spawnOwnCar(); }, hitPed: (w, v) => hitPedestrian(w, { v, rot: Math.atan2(w.g.position.x - player.x, w.g.position.z - player.z), data: {} }, 0) };
+
+// ---------- Story hooks, quick bar, audio unlock ----------
+document.querySelectorAll('#quick [data-q]').forEach(b => b.onclick = () => { A.sfx('click'); ({ p: togglePhone, m: toggleBigMap, c: toggleSheet, h: showHelp })[b.dataset.q](); });
+addEventListener('pointerdown', () => A.start(), { once: true }); addEventListener('keydown', () => A.start(), { once: true });
+ST.init({ scene, camera, player: () => player, interior: () => interior, isTouch, save: () => Sim.save(), feed: p => Sim.hooks.feed(p), sfx: A.sfx, resetRoute: () => { route = null; routeT = 0; } });
+{ const _doAct = doAct; doAct = a => { ST.ev('act:' + a.act); return _doAct(a); };
+  const _talk = talkTo; talkTo = (c, b) => { ST.ev('talk', c); return _talk(c, b); };
+  const _enter = enterLot; enterLot = (L, ...r) => { const out = _enter(L, ...r); A.sfx('door'); ST.ev('enter', L); return out; };
+  const _exit = exitLot; exitLot = () => { A.sfx('door'); return _exit(); };
+  const _phone = togglePhone; togglePhone = () => { const was = $('phone').classList.contains('hide'); _phone(); if (was) { A.sfx('click'); ST.ev('phone'); } };
+  const _car = enterCar; enterCar = (...a) => { const r = _car(...a); document.body.classList.add('driving'); ST.ev('drive'); return r; };
+  const _xcar = exitCar; exitCar = () => { document.body.classList.remove('driving'); return _xcar(); };
+  const _loop = postLoop; postLoop = (...a) => { const r = _loop(...a); ST.ev('loop'); return r; }; }

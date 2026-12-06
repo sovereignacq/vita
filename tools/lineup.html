@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>VITA lineup (dev)</title>
+<style>html,body{margin:0;background:#222}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head><body>
+<script type="module">
+import * as THREE from 'three';
+import * as HB from '../js/human.js';
+import * as P from '../js/people.js';
+const q = new URLSearchParams(location.search); const view = q.get('view') || 'row', n = +(q.get('n') || 8);
+const r = new THREE.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight); r.setPixelRatio(1); r.shadowMap.enabled = true; r.toneMapping = THREE.ACESFilmicToneMapping; r.outputColorSpace = THREE.SRGBColorSpace; document.body.appendChild(r.domElement);
+const sc = new THREE.Scene(); sc.background = new THREE.Color('#9aa3ad');
+const cam = new THREE.PerspectiveCamera(view === 'face' ? 22 : 30, innerWidth / innerHeight, .05, 100);
+sc.add(new THREE.HemisphereLight('#dfe8f5', '#5a5048', 1.3)); const sun = new THREE.DirectionalLight('#fff1dc', 2.4); sun.position.set(3, 6, 5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.camera.left = -6; sun.shadow.camera.right = 6; sun.shadow.camera.top = 4; sun.shadow.camera.bottom = -2; sun.shadow.bias = -.0004; sun.shadow.normalBias = .02; sc.add(sun);
+const fl = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshStandardMaterial({ color: '#8a8580', roughness: .9 })); fl.rotation.x = -Math.PI / 2; fl.receiveShadow = true; sc.add(fl);
+if (q.get('dbg')) globalThis.__vitaMaskDebug = 1;
+await HB.load();
+const people = []; const t0 = performance.now();
+for (let i = 0; i < n; i++) { const L = { ...P.randomLook(i * 31 + 7 + (+(q.get('seed') || 0))), age: 22 + (i * 13) % 50, seed: i * 7919 + 13 + (+(q.get('seed') || 0)) }; if (q.get('style')) L.hairStyle = q.get('style'); const g = P.makeHuman(L); g.position.set((i - (n - 1) / 2) * .8, 0, 0); sc.add(g); people.push(g); }
+window.__buildMs = performance.now() - t0;
+if (view === 'face') { const f = people[+(q.get('i') || 0)]; f.position.x = 0; people.forEach((p, i) => { if (p !== f) p.visible = false; }); cam.position.set(.25, 1.62, 1.1); cam.lookAt(0, 1.58, 0); }
+else if (view === 'side') { cam.position.set(7.5, 1.3, 0); cam.lookAt(0, .95, 0); }
+else { cam.position.set(0, 1.25, 7.2); cam.lookAt(0, .95, 0); }
+const pose = q.get('pose') || 'idle'; let ph = 0; const clock = new THREE.Clock();
+window.__frames = 0;
+function loop() { requestAnimationFrame(loop); const dt = Math.min(clock.getDelta(), .05);
+  people.forEach((g, i) => { const sp = pose === 'walk' ? 1.4 : pose === 'run' ? 6 : 0; const phx = (+(q.get('phase') || 0)) + i * .7; P.animateHuman(g, phx, sp, dt, pose === 'fight' ? 'fight' : pose === 'sit' ? 'sit' : undefined); if (pose === 'punch' && !g.userData.act && window.__frames === 2) P.playAct(g, 'punch'); });
+  r.render(sc, cam); window.__frames++; }
+loop();
+</script></body></html>
