@@ -6,9 +6,23 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
 
 ---
 
-## [Unreleased → next publish] Startup crash fix and startup safeguards — VITA-BUG-0044 (P0)
-- **Date:** December 7, 2026
-- **Branch / commit:** `develop` (commit hash in `DEVELOPMENT_LOG.md` once committed)
+## 1796673153-086e — Startup guard: correct "engine" vs "game files" message in the artifact viewer (VITA-BUG-0061)
+- **Date:** December 7, 2026, 19:52 UTC
+- **Commit:** `cab8856` on `develop`. **Rollback checkpoint:** `b05318a`, local tag `checkpoint-v1796671549-df56`.
+- **Found by:** opening the published 1796671549-df56 files in the artifact viewer emulator (required test 10). The viewer's
+  Content-Security-Policy `connect-src` does not list `cdn.jsdelivr.net` (its `script-src` does), so the guard's `fetch()` probe
+  of the engine always failed there: any failed game file would have been reported as "Could not load the 3D engine".
+- **Implemented:** `index.html` probes the engine with a `<script type="module">` (allowed by `script-src`) instead of `fetch()`.
+  Normal startup does not touch this path; it only runs after a script failed to load.
+- **Tests (separate from game fixes):** `tests/startup.cjs` SG gains one check: a game module missing (404) while the engine loads
+  must show "Could not load the game files", not the engine message. The wire helper gains a `missing` option. No assertion weakened.
+- **Verified:** SG 9/9 checks PASS; fresh start (T3/T2/T9) PASS on the exact published files; viewer emulator shows the engine box
+  with "Try again" and no CSP violation; all 26 published files' sha256 equal commit `cab8856`.
+- **Only `index.html` changed**; the other 25 files are byte-identical to 1796671549-df56.
+
+## 1796671549-df56 — Startup crash fix and startup safeguards — VITA-BUG-0044 (P0)
+- **Date:** December 7, 2026, 19:25 UTC
+- **Branch / commit:** `develop`, commits `4917634` (fix, docs, tests) and `b05318a` (search description meta tag); published from `b05318a`.
 - **Rollback checkpoint:** commit `a88039f`, local tag `checkpoint-v1796620710-48f9` (the live build before this fix)
 - **Problem:** live version 1796620710-48f9 crashed or hung on the loading screen.
 - **Root cause (evidence in TEST_RESULTS.md):** Phase 2's unique storefront names (7,979) produced one glow-blurred canvas texture per name at build time.
@@ -66,4 +80,24 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
   - Gang territory; owning a business; the drug trade and empire; age mix; Loop fame and castings; all walks of life.
   - Guns; seamless building entry; Mixamo animation retargeting.
 - **Partially done or in progress at that time:** a character patch (clothes edges, hairline, coats) was not applied. "De-block visuals" was in progress. A general bug pass is recorded as VITA-BUG-0001, details missing.
-- **Missing information:** the artifact version ids published before 1796586584-17c9, their dates, and per-change test results were not recorded in any surviving file, so they are not listed here.
+- **Recovered (December 7, 2026):** the artifact's publish history, returned by the artifact service, lists every version id. The number in
+  each id is its Unix publish time, which gives the dates below. Which features went into which pre-git version, and per-change test
+  results, were not recorded anywhere and remain **[missing]**.
+
+| Version | Published (UTC) | Commit / checkpoint |
+|---|---|---|
+| 1796494161-9c61 | 2026-12-05 18:09 | before version control [content per version missing] |
+| 1796502576-43ac | 2026-12-05 20:29 | before version control [content per version missing] |
+| 1796517155-ab05 | 2026-12-06 00:32 | before version control [content per version missing] |
+| 1796534039-4994 | 2026-12-06 05:13 | before version control [content per version missing] |
+| 1796542007-80d5 | 2026-12-06 07:26 | before version control [content per version missing] |
+| 1796548631-fb60 | 2026-12-06 09:17 | before version control [content per version missing] |
+| 1796568521-e655 | 2026-12-06 14:48 | before version control [content per version missing] |
+| 1796570588-5a2d | 2026-12-06 15:23 | before version control [content per version missing] |
+| 1796572885-5b02 | 2026-12-06 16:01 | before version control [content per version missing] |
+| 1796582704-7e6c | 2026-12-06 18:45 | before version control [content per version missing] |
+| 1796586584-17c9 | 2026-12-06 19:49 | `5f89d27` (first commit) |
+| 1796595803-6cfd | 2026-12-06 22:23 | `a2bd213` — Phase 1 |
+| 1796620710-48f9 | 2026-12-07 05:18 | `24a90ac` / `a88039f` — Phase 2 (had VITA-BUG-0044) |
+| 1796671549-df56 | 2026-12-07 19:25 | `b05318a` — crash fix |
+| 1796673153-086e | 2026-12-07 19:52 | `cab8856` — engine probe fix (live) |

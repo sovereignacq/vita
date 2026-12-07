@@ -50,7 +50,7 @@ Final run on the code being published: 11 of 11 scenarios PASS, 0 FAIL, 0 NOT RU
 | T8 | Mobile landscape: new character, then reopen → Continue (touch stick) | **PASS** | title 8.8 s | new character: touch input moves the player (20.27 (idle 0.00) m); new character: stable (28 frames, heap 323 MB); Continue: state equals the save; Continue: touch input moves the player (4.48 (idle 0.00) m); Continue: stable (29 frames) |
 | T12-4x | Constrained: CPU 4× slower, JS heap capped at 512 MB (phone landscape) | **PASS** | title 19.1 s, ready 10985 ms, longest task 5018 ms | touch input moves the player (3.89 (idle 0.00) m); stable (31 frames/15 s, heap 354 MB) |
 | T12-6x | Constrained: CPU 6× slower, JS heap capped at 512 MB (phone landscape) | **PASS** | title 23.1 s, ready 15157 ms, longest task 6104 ms | touch input moves the player (14.98 (idle 0.00) m); stable (23 frames/15 s, heap 341 MB) |
-| SG | Startup safeguards (damaged save, backup save, engine unavailable) | **PASS** |  | damaged save + backup: Continue loads the backup, state equals it; damaged save copied aside, not deleted; player told the backup was used; game playable after recovery (1.09 (idle 0.00) m); damaged save, no backup: clear message, stays on title (couldn't be read (the save file is damaged (not readable JSON)). It has been kept, untouched, in case it can be recovered.); …and the damaged save is still there; engine unreachable: error with retry, not a frozen bar (Could not load the 3D engine / VITA loads three.js from cdn.jsdelivr.net. Check your connection (or any content blocker) and try again |
+| SG | Startup safeguards (damaged save, backup save, engine unavailable) | **PASS** |  | damaged save + backup: Continue loads the backup, state equals it; damaged save copied aside, not deleted; player told the backup was used; game playable after recovery (1.09 (idle 0.00) m); damaged save, no backup: clear message, stays on title (couldn't be read (the save file is damaged (not readable JSON)). It has been kept, untouched, in case it can be recovered.); …and the damaged save is still there; engine unreachable: error with retry, not a frozen bar (Could not load the 3D engine / VITA loads three.js from cdn.jsdelivr.net. Check your connection (or any content blocker) and try again; game file missing, engine loads: says "Could not load the game files" (added with VITA-BUG-0061; SG re-run on `cab8856`: all checks PASS) |
 | T1b/T11b | Save from the crashing live build (48f9, commit a88039f) → this build | **PASS** |  | Continue enters the world; state equals the old save (guns g19:12 m500:3, ammo {"9mm":37,"12 ga":9}, items it_test_watch); relationship kept ({"met":true,"aff":42,"trust":31,"rel":"friend","num":true}); keyboard input moves the player (1.09 (idle 0.00) m); stable (9 frames/12 s, heap 345 MB); no page errors (this build) |
 
 Scenario coverage against the brief:
@@ -69,7 +69,7 @@ Scenario coverage against the brief:
 | 10 | Published artifact | See §4 |
 | 11 | Inventory, weapons, relationships, world state | T1/T5/T11, T1b/T11b |
 | 12 | Constrained CPU and memory | T12-4x, T12-6x (CPU 4× and 6× slower, V8 heap capped at 512 MB, phone landscape) |
-| — | Safeguards | SG: damaged save with a backup; damaged save with no backup; engine unreachable |
+| — | Safeguards | SG: damaged save with a backup; damaged save with no backup; engine unreachable; a game file missing while the engine loads |
 
 ### 3. Regression suites (after the fix)
 
@@ -87,11 +87,23 @@ Scenario coverage against the brief:
 
 ### 4. Published artifact (required test 10)
 
-PUBLISHED_RESULT
+- **Live version 1796673153-086e** (and 1796671549-df56 before it): all 26 published files listed by the artifact service have the
+  same sha256 as the repo at the publish commit (`cab8856`; `b05318a` for df56).
+- **The same bytes, run through the startup suite:** fresh start T3/T2/T9 **PASS** and safeguards SG **PASS** (`VITA_ROOT` pointed at
+  a copy of exactly the published files; df56 also PASS on its bytes).
+- **The real artifact viewer (emulator) in this session:** the page starts (viewer `ready` mark). three.js cannot be fetched because this
+  session's network refuses `cdn.jsdelivr.net`, and WebGL is off in the emulator. The startup guard shows "Could not load the 3D
+  engine … cdn.jsdelivr.net is unreachable" with a working "Try again" button instead of a frozen bar.
+  - On df56 this check also found VITA-BUG-0061 (the viewer's CSP blocks the guard's `fetch` probe). Fixed in 086e; re-checked: no CSP
+    violation, same correct message.
+- **NOT RUN here:** the published game loading all the way to the title inside the real viewer, and gameplay there. They need a network
+  that reaches `cdn.jsdelivr.net` and a GPU (VITA-BUG-0060). This is a limit of this session, and it is not reported as passed.
 
 ### 5. Changes to test scripts (separate from game fixes)
 
 - **New:** `tests/startup.cjs`. No existing test file or assertion was changed.
+- **Added after the first publish (with VITA-BUG-0061):** SG checks that a missing game module (404) while the engine loads is reported as
+  "Could not load the game files". The `wire` helper gained a `missing` option to answer 404 for one path.
 - Corrections made to the new suite while building it, each found by a failing run:
   1. Movement check. Software GL runs at about 1 fps and the game clamps each frame's step, so 6 s of W moved the player 0.54 m (requirement was 1 m). Now the suite measures idle drift first, holds the input for 9 s, and requires ≥ 0.25 m and 5× the idle drift.
   2. Save comparison. The game keeps running after Continue, so the clock and continuously trained stats moved on by fractions (`t` 480.495 → 480.583). Now the clock may only move forward (< 2 game hours) and stats and skills may differ by < 0.05; every other field must be identical.
@@ -105,13 +117,16 @@ PUBLISHED_RESULT
 - A damaged save with no backup: the explanation went to a toast on the title screen, where the HUD is hidden, so the player saw nothing. It is now a panel above the title.
 - Loading the backup save: the notice expired before the player saw it. It is now a panel after entering the world.
 - Engine unreachable: the box said "VITA hit an error". The guard now checks whether the engine's host is reachable and names it.
+- VITA-BUG-0061 (found by the viewer check, not the suite): in the artifact viewer the reachability check used `fetch`, which the viewer's
+  CSP blocks, so a missing game file would have been blamed on the engine. The check now loads the engine as a module script. SG has
+  a new check for this case.
 
 ### 7. Environment limits (stated, not hidden)
 
 - Software rendering only (about 1–40 fps depending on the graphics setting). No real-GPU frame times.
 - Touch is emulated (Playwright `hasTouch`/`isMobile`). No real phone, Safari or iOS memory limits.
 - Memory pressure is emulated with a V8 heap cap of 512 MB. A real phone's whole-tab memory limit (GPU and canvas included) was not reproduced. The browser-RSS measurement in §1 is the evidence for that part.
-- The artifact viewer in this session cannot reach `cdn.jsdelivr.net`, so the published page cannot be opened here end to end (see §4).
+- The artifact viewer in this session cannot reach `cdn.jsdelivr.net` and has WebGL off, so the published page cannot be opened here end to end (see §4).
 
 ---
 

@@ -17,13 +17,13 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 
 | Item | Value |
 |---|---|
-| Live artifact version | 1796620710-48f9 (has the loading crash VITA-BUG-0044); next publish carries the fix |
-| Last good published version | 1796595803-6cfd (commit `a2bd213`) |
-| Current priority | P0: startup crash → fixed in code, verifying, then publish |
-| Rollback checkpoint for the next publish | commit `a88039f` (local tag `checkpoint-v1796620710-48f9`) |
-| GitHub | `main` and `develop` at `7b7b85a` (merge of the local history with the repo's initial commit); crash fix to follow |
+| Live artifact version | **1796673153-086e** (commit `cab8856`): crash fix VITA-BUG-0044 + guard fix VITA-BUG-0061 |
+| Previous versions | 1796671549-df56 (`b05318a`, crash fix); 1796620710-48f9 (`a88039f`, had the crash). Full list: `CHANGELOG.md` |
+| Current priority | Real-device check of the fix (VITA-BUG-0060), then Phase B hardening (`ROADMAP.md`) |
+| Rollback checkpoint | `b05318a` (local tag `checkpoint-v1796671549-df56`); before the crash fix: `a88039f` (`checkpoint-v1796620710-48f9`) |
+| GitHub | `main` = production (the published build), `develop` = development; both pushed at the end of each session. Tags are local only (proxy 403) |
 | Open bugs | see `KNOWN_ISSUES.md` (Open section) |
-| Next steps | finish the startup suite → regressions → commit → publish → record the version → Google Doc log |
+| Next steps | real-device check (A2) → B1 world invariants + event journal → B5 save v3 |
 
 ---
 
@@ -63,10 +63,23 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 - Pre-push scan of all 74 blobs in history: no credentials, keys, tokens or e-mail addresses. The base64 assets produced false positives.
 - A personal first name appeared in two code comments in `js/empire.js`. Reworded in the working tree; the older commits still contain it, because history was not rewritten.
 
+**Published:**
+- 1796671549-df56 (19:25 UTC) from `b05318a`. Rollback checkpoint `a88039f` / tag `checkpoint-v1796620710-48f9`.
+- Required test 10 on df56: all 26 published sha256 equal the repo; fresh and safeguards PASS on the published bytes; the artifact viewer
+  emulator showed the guard's engine box with "Try again" (the session cannot reach the CDN, and WebGL is off there).
+- That viewer check found **VITA-BUG-0061**: the viewer's CSP `connect-src` blocks the guard's `fetch` probe, so a failed game file would
+  have been blamed on the engine. Fixed with a module-script probe (`cab8856`), SG gained a missing-game-file check, SG and fresh
+  re-run on the exact files (PASS), viewer re-checked (no CSP violation).
+- 1796673153-086e (19:52 UTC) from `cab8856` (only `index.html` changed). Rollback checkpoint `b05318a` / tag `checkpoint-v1796671549-df56`.
+- The artifact's publish history gave every earlier version id and its publish time; recorded in `CHANGELOG.md` (feature content of
+  the pre-git versions is still [missing]).
+
 **Unresolved:**
 - Real-device check (VITA-BUG-0060).
-- Checking the published artifact itself in this session (CDN blocked here).
-- Pushing tags (proxy).
+- The published game loading to the title inside the real viewer (CDN blocked and no WebGL in this session): NOT RUN.
+- Pushing tags (proxy 403).
+- Earlier commits still contain a personal first name in two `js/empire.js` comments (history not rewritten, by rule).
+- `assets/anims.js` holds animation data derived from Mixamo in a public repository; the licence terms for redistributing it should be checked.
 
 ---
 
