@@ -1,0 +1,92 @@
+{
+ "root": "/home/user/vita/",
+ "when": "2026-12-07T19:34:47.188Z",
+ "results": [
+  {
+   "id": "T3/T2/T9",
+   "name": "No save → new character (desktop)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "title reached",
+     "ok": true,
+     "detail": "9.5 s; stages engine@18 people@674 city@1196 surfaces@2489 streets@2561 population@2744 gangs@2858 maps@2882 ready@2952"
+    },
+    {
+     "what": "Continue disabled with no save",
+     "ok": true
+    },
+    {
+     "what": "entered the world",
+     "ok": true
+    },
+    {
+     "what": "keyboard input moves the player",
+     "ok": true,
+     "detail": "1.09 (idle 0.00) m"
+    },
+    {
+     "what": "stable",
+     "ok": true,
+     "detail": "10 frames/12 s, heap 311 MB, new errors 0"
+    },
+    {
+     "what": "new game saved",
+     "ok": true
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ],
+   "titleSec": 9.5,
+   "readyMs": 2952,
+   "longestTaskMs": 3360
+  },
+  {
+   "id": "SG",
+   "name": "Startup safeguards (damaged save, backup save, engine unavailable)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "damaged save + backup: Continue loads the backup, state equals it",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "what": "damaged save copied aside, not deleted",
+     "ok": true
+    },
+    {
+     "what": "player told the backup was used",
+     "ok": true
+    },
+    {
+     "what": "game playable after recovery",
+     "ok": true,
+     "detail": "1.28 (idle 0.00) m"
+    },
+    {
+     "what": "damaged save, no backup: clear message, stays on title",
+     "ok": true,
+     "detail": "couldn't be read (the save file is damaged (not readable JSON)). It has been kept, untouched, in case it can be recovered."
+    },
+    {
+     "what": "…and the damaged save is still there",
+     "ok": true
+    },
+    {
+     "what": "engine unreachable: error with retry, not a frozen bar",
+     "ok": true,
+     "detail": "Could not load the 3D engine / VITA loads three.js from cdn.jsdelivr.net. Check your connection (or any content blocker) and try again. Your saved game has not "
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ]
+  }
+ ]
+}

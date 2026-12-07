@@ -1,0 +1,97 @@
+{
+ "root": "/tmp/claude-0/s/538562594050/scratchpad/p3/pubnext/",
+ "when": "2026-12-07T19:52:25.857Z",
+ "results": [
+  {
+   "id": "T3/T2/T9",
+   "name": "No save → new character (desktop)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "title reached",
+     "ok": true,
+     "detail": "11.2 s; stages engine@24 people@902 city@1467 surfaces@2909 streets@2961 population@3098 gangs@3225 maps@3252 ready@3325"
+    },
+    {
+     "what": "Continue disabled with no save",
+     "ok": true
+    },
+    {
+     "what": "entered the world",
+     "ok": true
+    },
+    {
+     "what": "keyboard input moves the player",
+     "ok": true,
+     "detail": "0.9 (idle 0.00) m"
+    },
+    {
+     "what": "stable",
+     "ok": true,
+     "detail": "9 frames/12 s, heap 338 MB, new errors 0"
+    },
+    {
+     "what": "new game saved",
+     "ok": true
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ],
+   "titleSec": 11.2,
+   "readyMs": 3325,
+   "longestTaskMs": 4201
+  },
+  {
+   "id": "SG",
+   "name": "Startup safeguards (damaged save, backup save, engine unavailable)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "damaged save + backup: Continue loads the backup, state equals it",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "what": "damaged save copied aside, not deleted",
+     "ok": true
+    },
+    {
+     "what": "player told the backup was used",
+     "ok": true
+    },
+    {
+     "what": "game playable after recovery",
+     "ok": true,
+     "detail": "0.9 (idle 0.00) m"
+    },
+    {
+     "what": "damaged save, no backup: clear message, stays on title",
+     "ok": true,
+     "detail": "couldn't be read (the save file is damaged (not readable JSON)). It has been kept, untouched, in case it can be recovered."
+    },
+    {
+     "what": "…and the damaged save is still there",
+     "ok": true
+    },
+    {
+     "what": "engine unreachable: error with retry, not a frozen bar",
+     "ok": true,
+     "detail": "Could not load the 3D engine / VITA loads three.js from cdn.jsdelivr.net. Check your connection (or any content blocker) and try again. Your saved game has not "
+    },
+    {
+     "what": "game file missing, engine fine: says game files, not the engine",
+     "ok": true,
+     "detail": "Could not load the game files / Part of VITA did not download. Check your connection and try again. Your saved game has not been changed. / Failed to load js/ga"
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ]
+  }
+ ]
+}
