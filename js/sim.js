@@ -200,7 +200,7 @@ export function dayTick() {
   // jobs: missed shifts
   for (const j of S.jobs) { const def = jobDef(j); if (def.gig) continue; const yday = day - 1; if (!isWorkday(j, yday)) continue; if (j.lastPaid !== yday && yday >= 0) { j.misses++; if (j.misses >= 3) { hooks.notify(`You were let go from ${def.ladder[j.level]} — three missed shifts.`, 'bad'); S.jobs = S.jobs.filter(x => x !== j); } else hooks.notify(`Missed shift at ${M.lots[j.venue]?.name}. (${j.misses}/3 strikes)`, 'warn'); } }
   if (S.ill) { S.ill += 1; if (S.ill > 6) { S.ill = 0; hooks.notify('You\'ve shaken off the illness.'); } }
-  S.injury = Math.max(0, S.injury - .1);
+  S.injury = Math.max(0, S.injury - (S.misc.treated && day - S.misc.treated.day < 10 ? .45 : .1)); // treated wounds heal in days; untreated ones barely
   investigate();
   N.dayTick(day);
   storyProgression(day);
@@ -260,16 +260,19 @@ export function makeNemesis(c, why, sev = 3, o = {}) { const last = S.cases.at(-
 
 // ---------- Crime: a choice, never forced. Witnesses, cameras, the long game ----------
 export function crime(kind, severity, ctx) { // ctx: {district wealth, witnesses:[citizens], night, x, z, where}
+  // perception (life.js §37) decides who actually saw: those people are the witnesses, and an officer among them is ctx.cop
+  if (hooks.perceive) ctx = { ...ctx, ...hooks.perceive(kind, severity, ctx) };
   const sly = S.traits.includes('Sly') ? .7 : 1, caut = S.traits.includes('Cautious') ? .85 : 1, street = 1 - S.skills['Street Smarts'] * .05;
   let ev = 0; const seen = []; const masked = !!S.masked; let named = !masked || !!ctx.cop && !masked; const desc = N.description();
-  for (const w of ctx.witnesses) { const eager = N.eagerWitness(w); const p = eager ? 1 : (ctx.night ? .35 : .65) * sly * caut * street * (masked ? 1.25 : 1); /* a masked figure is the most describable person there — but only by clothes and build */ if (Math.random() < p) { const knows = N.recognises(w); if (knows) named = true; ev += knows ? 1 : .5; seen.push(w); if (knows) { w.trust -= 15; w.aff -= 8; }
+  for (const w of ctx.witnesses) { const eager = N.eagerWitness(w) || ctx.perceived; const p = eager ? 1 : (ctx.night ? .35 : .65) * sly * caut * street * (masked ? 1.25 : 1); /* a masked figure is the most describable person there — but only by clothes and build */ if (Math.random() < p) { const knows = N.recognises(w); if (knows) named = true; ev += knows ? 1 : .5; seen.push(w); if (knows) { w.trust -= 15; w.aff -= 8; }
       if (w.profile === 'Protector' || w.profile === 'Hothead') { w.grudge = (w.grudge || 0) + 1; if (w.grudge >= 2 || severity >= 3) makeNemesis(w, `what they saw you do (${kind.toLowerCase()})`, 1, { named: knows, say: false, face: false }); } } }
   const camP = ctx.wealth * .8; if (Math.random() < camP) ev += 1.5; if (ctx.cop) ev += 4; // a police officer saw it themselves
   const c = { id: S.cases.length + 1, kind, sev: severity, day: dayIndex(), ev, where: ctx.where, district: ctx.district, closed: false, named, desc: desc.key, descText: desc.text, t: S.t, x: ctx.x, z: ctx.z };
   S.cases.push(c); S.notoriety = Math.min(100, S.notoriety + severity * (ev > 0 ? 2 : .5)); addXp('Street Smarts', 3 + severity);
   if (ev >= 1) hooks.feed({ who: 'The Wire', text: `${kind} reported at ${ctx.where}, ${ctx.district}. ${!named ? `Police are looking for ${desc.text}. ` : ''}${ctx.cop ? 'An officer on patrol witnessed it.' : seen.length ? seen.length + ' witness' + (seen.length > 1 ? 'es' : '') + ' gave statements.' : 'Police are reviewing footage.'}`, news: true });
+  if (ctx.inc != null && hooks.linkCase) hooks.linkCase(ctx.inc, c.id);
   if (ctx.cop) hooks.copSaw(c, ctx.cop);
-  return { ev, seen: seen.length + (ctx.cop ? 1 : 0), id: c.id, cop: !!ctx.cop, named };
+  return { inc: ctx.inc, ev, seen: seen.length + (ctx.cop ? 1 : 0), id: c.id, cop: !!ctx.cop, named };
 }
 function investigate() { // no automatic police: cases are built over days
   for (const c of S.cases) { if (c.closed) continue; if (c.slow) { if (c.ev >= 6 + c.sev) S.waitingArrest = c.id; continue; } /* the conspiracy file only grows from what happens */ if (c.ev <= 0) { if (dayIndex() - c.day > 3) c.closed = true; continue; } const M2 = M.ZONES[Object.keys(M.ZONES).find(k => M.ZONES[k].name === c.district)]?.wealth ?? .4; c.ev += Math.random() * (.35 + M2 * .6) * (c.sev >= 3 ? 1.4 : 1) * (c.named === false ? .5 : 1);

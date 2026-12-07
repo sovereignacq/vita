@@ -16,6 +16,7 @@ import * as N from './nemesis.js';
 import * as GG from './gangs.js';
 import * as EM from './empire.js';
 import * as GN from './guns.js';
+import * as LF from './life.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -158,6 +159,7 @@ function beginPlay(s, fresh) {
   player = { g: P.makeHuman(S.look), x: 0, z: 0, y: 0, vy: 0, rot: 0, spd: 0, phase: 0 }; scene.add(player.g);
   const spawnLot = S.home >= 0 ? M.lots[S.home] : S.couch >= 0 ? M.lots[S.couch] : M.lots.find(L => L.type === 'shelter');
   if (S.pos) { player.x = S.pos.x; player.z = S.pos.z; } else { player.x = spawnLot.door.x + spawnLot.door.nx * 2; player.z = spawnLot.door.z + spawnLot.door.nz * 2; yaw = Math.atan2(-spawnLot.door.nx, -spawnLot.door.nz); player.rot = Math.atan2(spawnLot.door.nx, spawnLot.door.nz); }
+  for (const u of (S.life && S.life.units) || []) { u.drawn = false; u.arrived = false; } // vehicles were on screen when saved: the far simulation resumes them
   N.migrate(); GN.bind(S); S.gunSel = -1; setMaskVisual(); if (S.car) spawnOwnCar(); lastHourAbs = Math.floor(S.t / 60); lastDistrict = '';
   if (fresh) { S.born = S.t; Sim.save(); }
   $('meName').textContent = S.name; ST.begin(S, !!fresh); A.start();
@@ -358,9 +360,9 @@ function controlsHtml() { return `<div class="read" style="display:grid;grid-tem
 let lastHourAbs = 0;
 function advance(mins, ctx) { // used for both real-time and skips
   let left = mins; while (left > 0) { const step = Math.min(left, 30); Sim.needsTick(step / 60, ctx); S.t += step; left -= step;
-    const ha = Math.floor(S.t / 60); while (lastHourAbs < ha) { lastHourAbs++; if (lastHourAbs % 24 === 0) Sim.dayTick(); Sim.hourTick(); if (lastHourAbs % 2 === 0) Sim.save(); } }
+    const ha = Math.floor(S.t / 60); while (lastHourAbs < ha) { lastHourAbs++; if (lastHourAbs % 24 === 0) Sim.dayTick(); Sim.hourTick(); LF.hourTick(c => c ? P.citizenState(c, Sim.hourOf(), Sim.dayIndex()) : null); if (lastHourAbs % 2 === 0) Sim.save(); } }
 }
-async function skip(mins, label, ctx = {}) { $('fade').textContent = label || ''; $('fade').classList.add('on'); await wait(500); advance(mins, { outside: false, ...ctx }); await wait(700); $('fade').classList.remove('on'); }
+async function skip(mins, label, ctx = {}) { $('fade').textContent = label || ''; $('fade').classList.add('on'); await wait(500); advance(mins, { outside: false, ...ctx }); lifeSkip(mins); await wait(700); $('fade').classList.remove('on'); }
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------- Environment ----------
@@ -500,21 +502,23 @@ function carFrame(dt) { const d = driving, m = d.mesh; const fuel = d.data.fuel 
 function hitPedestrian(w, d, lx) { const sp = Math.abs(d.v), dir = Math.sign(d.v) || 1, fx = Math.sin(d.rot) * dir, fz = Math.cos(d.rot) * dir, side = Math.sign(lx || 1) * .25;
   const sx = Math.cos(d.rot) * side, sz = -Math.sin(d.rot) * side; const c = w.cit; const bad = sp > 14;
   w.g.rotation.y = Math.atan2(fx, fz); // swept off their feet in the car's direction, falling back onto the hood
-  P.knock(w, (fx + sx) * sp * .55, (fz + sz) * sp * .55, Math.min(5, 1 + sp * .2), { spin: -(3 + sp * .22), rollV: (Math.random() - .5) * sp * .25, stay: bad, down: 3 });
+  P.knock(w, (fx + sx) * sp * .55, (fz + sz) * sp * .55, Math.min(5, 1 + sp * .2), { spin: -(3 + sp * .22), rollV: (Math.random() - .5) * sp * .25, down: 3 }); // life.js decides whether they get up
   A.sfx('bad'); { const k = bad ? .7 : .5; d.v *= k; if (d.vx != null) { d.vx *= k; d.vz *= k; } if (d.mesh) P.bumpCar(d.mesh, Math.min(.4, sp * .02)); } d.data.damage = (d.data.damage || 0) + sp / 60; shake = Math.min(1, sp / 20);
   notify(bad ? `You hit ${c.name}. They're not getting up.` : `You knocked ${c.name} down.`, 'bad'); c.aff -= bad ? 60 : 35; c.trust -= bad ? 60 : 35; if (bad) c.injured = true;
-  Sim.makeNemesis(c, 'you hit them with a car', bad ? 4 : 3, { injured: true }); Sim.crime(bad ? 'Hit-and-run' : 'Reckless driving', bad ? 3 : 2, crimeCtx('the street')); }
+  Sim.makeNemesis(c, 'you hit them with a car', bad ? 4 : 3, { injured: true }); const r = Sim.crime(bad ? 'Hit-and-run' : 'Reckless driving', bad ? 3 : 2, crimeCtx('the street', { victim: c.id }));
+  const st = LF.injure(c, { kind: 'vehicle', speed: sp, by: 'player', inc: r.inc, x: w.g.position.x, z: w.g.position.z }); if (st === 'dead') { w.ko.dead = true; notify(`${c.name} is dead.`, 'bad'); } }
 let shake = 0;
 // ---------- Interaction ----------
-function crimeCtx(where) { const [r, c] = M.toCell(player.x, player.z); const z = M.zoneAt(r, c); const wit = interior ? interior.people.map(p => p.cit).filter(Boolean) : walkers.witnesses(player.x, player.z);
-  return { x: player.x, z: player.z, cop: interior || chase ? null : nearestCop(player.x, player.z), wealth: interior ? M.ZONES[interior.lot.zone].wealth * .9 : M.ZONES[z]?.wealth || .3, witnesses: wit, night: Sim.sunInfo().night > .5, where: interior ? interior.lot.name : where, district: interior ? interior.lot.district : M.districtName(r, c) }; }
+function crimeCtx(where, o = {}) { const wp = worldPos(); const [r, c] = M.toCell(wp.x, wp.z); const z = M.zoneAt(r, c); const wit = []; // who saw is decided by perception (life.js), in Sim.hooks.perceive
+  return { ...o, x: wp.x, z: wp.z, cop: chase ? null : undefined, wealth: interior ? M.ZONES[interior.lot.zone].wealth * .9 : M.ZONES[z]?.wealth || .3, witnesses: wit, night: Sim.sunInfo().night > .5, where: interior ? interior.lot.name : where, district: interior ? interior.lot.district : M.districtName(r, c) }; }
 function computePrompt() {
   if (mgActive || !$('panel').classList.contains('hide')) return null;
   if (driving) return { k: 'E', label: 'Get out', fn: exitCar };
+  { const bw = nearestBody(); if (bw) return { k: 'E', label: bw.cit.alive === false ? 'Search the body (crime)' : `Search ${bw.cit.met ? bw.cit.name.split(' ')[0] : 'them'} (crime)`, fn: () => lootPanel(bw) }; }
   if (interior) { let b = null, bd = 1.5; for (const a of interior.acts) { const d = Math.hypot(a.p.x - player.x, a.p.z - player.z); if (d < bd) { bd = d; b = a; } } const np = nearestPerson(); return b ? { k: 'E', label: b.label, fn: () => doAct(b), talk: np } : np ? { k: 'F', label: 'Talk to ' + np.cit.name, fn: talkNearest } : null; }
   if (S.car && carMesh && Math.hypot(carMesh.position.x - player.x, carMesh.position.z - player.z) < 3.2) { const spec = P.carById(S.car.spec); return { k: 'E', label: `Drive your ${spec.brand} ${spec.model}`, fn: () => enterCar('own') }; }
   if (S.hot && hotMesh && Math.hypot(hotMesh.position.x - player.x, hotMesh.position.z - player.z) < 3.2) return { k: 'E', label: 'Drive the stolen car', fn: () => enterCar('hot', { mesh: hotMesh, spec: S.hot.spec, data: S.hot }) };
-  { let jc = null, jd = 3.4; for (const c of traffic.list) { if (c.x == null || c.cur > 3 || c.police) continue; const d = Math.hypot(c.x - player.x, c.z - player.z); if (d < jd) { jd = d; jc = c; } } if (jc) return { k: 'E', label: `Carjack the ${jc.spec.brand} ${jc.spec.model} (crime)`, fn: () => carjack(jc) }; }
+  { let jc = null, jd = 4.2; for (const c of traffic.list) { if (c.x == null || c.cur > 4 || c.police || !c.seats || c.seats[0] == null) continue; const d = Math.hypot(c.x - player.x, c.z - player.z); if (d < jd) { jd = d; jc = c; } } if (jc) return { k: 'E', label: `Carjack the ${jc.spec.brand} ${jc.spec.model} (crime)`, fn: () => carjack(jc) }; }
   for (const [id, mesh] of parkedMeshes) if (Math.hypot(mesh.position.x - player.x, mesh.position.z - player.z) < 3) { const pc = P.parked[id]; const spec = P.carById(pc.spec); return { k: 'E', label: `${spec.brand} ${spec.model} — break in (crime)`, fn: () => stealCar(pc) }; }
   for (const st of M.STATIONS) if (st.door && Math.abs(st.door.x - player.x) < 4 && Math.abs(st.door.z - player.z) < 4) return { k: 'E', label: `Ride the El from ${st.name} — $2.50`, fn: () => elMenu(st) };
   { const ft = M.stationByName('Sterling Quay Ferry Terminal'); if (ft && ft.door && Math.hypot(ft.door.x + 8 - player.x, ft.door.z - player.z) < 5) return { k: 'E', label: 'Take the ferry — $4', fn: ferryMenu }; }
@@ -541,7 +545,19 @@ function tryEnter(L) {
 }
 async function burgle(L) { const sc = await runMini('lockpick', 'Pick the lock', { skill: S.skills['Street Smarts'] + S.skills.Repair / 2, reps: 3 });
   if (sc == null) return; if (sc < .5) { const r = Sim.crime('Attempted break-in', 2, crimeCtx(L.name)); notify(r.seen ? 'The lock fought you and someone saw.' : 'You couldn\'t get it open.', 'warn'); return; }
-  const r = Sim.crime('Burglary', 3, crimeCtx(L.name)); enterLot(L, false, null, true); notify(r.seen ? 'You\'re in. Someone may have seen you.' : 'You\'re in. Quiet.', r.seen ? 'warn' : ''); }
+  breakIn(L); }
+function breakIn(L) { const r = Sim.crime('Burglary', 3, crimeCtx(L.name)); const Pp = LF.homeProps(L); Pp.burgled = Pp.burgled || { t: S.t, items: [], discovered: false }; Pp.burgled.inc = r.inc; Pp.burgled.caseId = r.id;
+  enterLot(L, false, null, true); notify(r.seen ? 'You\'re in. Someone may have seen you.' : 'You\'re in. Quiet.', r.seen ? 'warn' : ''); occupantsNotice(L, 'awake'); }
+// somebody is home: awake people see you at once; sleepers may wake to the noise
+function occupantsNotice(L, why) { if (!interior || interior.lot !== L || !interior.burglar) return; const home = interior.people.filter(p => p.cit && !p.ko); if (!home.length) return;
+  const r = Sim.crime('Home invasion', 4, crimeCtx(L.name, { sight: 30, loud: 25 })); /* a small home: you're seen or heard */ const I = LF.incById(r.inc); for (const p of home) if (I && !I.victims.includes(p.cit.id)) I.victims.push(p.cit.id);
+  notify(why === 'woke' ? `A light comes on. ${home[0].cit.name.split(' ')[0]} is awake.` : `${home[0].cit.name.split(' ')[0]} is home.`, 'bad'); }
+function burglePanel(L) { const Pp = LF.homeProps(L);
+  panel('Their things', `Everything here belongs to ${Pp.owner === 'landlord' ? 'the tenant' : citizens[Pp.owner]?.name || 'someone'}. You can carry ${LF.CARRY_MAX} kg (${LF.carried().toFixed(1)} now).`, [
+    ...Pp.containers.map(C => ({ label: C.name, right: !C.searched ? 'search' : C.items.length ? `${C.items.length} left` : 'empty', fn: () => containerPanel(L, C) })), { label: 'Done', fn: closePanel }]); }
+function containerPanel(L, C) { const Pp = LF.homeProps(L); if (!C.searched) { C.searched = true; if (interior && interior.sleepers && interior.sleepers.length && Math.random() < .14) { const c = interior.sleepers.shift(); interior.addPerson(c, interior.staffSpots[0] || new THREE.Vector3()); occupantsNotice(L, 'woke'); } }
+  panel(C.name, C.items.length ? 'Take what you want. It\'s missed the moment they look.' : 'Nothing worth taking.', [...C.items.map(it => ({ label: it.name, right: it.kind === 'cash' ? Sim.fmtMoney(it.value) : `~${Sim.fmtMoney(it.value)} · ${LF.weightOf(it)} kg`, fn: () => {
+      const r = LF.take(it, { list: C.items, desc: L.name }); if (!r.ok) return notify(r.why === 'gone' ? 'Already gone.' : r.why, 'warn'); LF.burgled(L, [it]); A.sfx('click'); containerPanel(L, C); } })), { label: 'Back', fn: () => burglePanel(L) }]); }
 function maskedArrival(L) { if (!S.masked || !interior || L.kind === 'res') return; interior.maskedEntry = S.t; S.misc.seenMasked = { lot: L.id, t: S.t, desc: N.description().key };
   const who = interior.people.find(p => (interior.staff || []).includes(p.cit)) || interior.people[0]; if (!who) return;
   notify(pick2([`${who.cit.name.split(' ')[0]} looks up, and their eyes go straight to your mask.`, 'The room goes a little quieter. Everybody clocks the mask.', `${who.cit.name.split(' ')[0]}'s hand drifts under the counter.`]), 'say'); }
@@ -588,6 +604,12 @@ function populateInterior(I, L, host, burglar) {
   // people: workers on shift, patrons, household
   for (const p of I.people || []) { I.scene.remove(p.g); if (p.sign) I.scene.remove(p.sign); } I.people = [];
   const h = Sim.hourOf(), d = Sim.dayIndex(); const add = (cit, pos, pose) => { const g = P.makeHuman(cit.look); g.position.set(pos.x, 0, pos.z); g.rotation.y = Math.atan2(player.x - pos.x, player.z - pos.z); g.userData.pose = pose; I.scene.add(g); P.animateHuman(g, 0, 0, 0, pose); I.people.push({ cit, g, pose }); };
+  I.addPerson = add; I.sleepers = [];
+  // anyone who was left on the floor in here is still on the floor (life.js holds where; nothing respawns them upright)
+  for (const id of LF.L().active) { const c = citizens[id]; if (!c || !c.down || c.down.lot !== L.id || !LF.isDown(c)) continue; add(c, new THREE.Vector3(c.down.lx ?? 0, 0, c.down.lz ?? 0)); const ip = I.people[I.people.length - 1];
+    P.knock(ip, 0, 0, 0, { stay: true, down: 1e9 }); const k = ip.ko; k.phase = 'down'; k.downT = 99; k.lie = -Math.PI / 2; k.tilt = k.lie; k.cy = k.base + .16 * ip.g.scale.y; P.stepKO(ip, 0); reacting.add(ip); }
+  if (burglar && L.kind === 'res') { const home = citizens.filter(c => c.home === L.id && c.alive !== false && LF.canAct(c) && !c.body && P.citizenState(c, h, d) === 'home'); const night = h < 6 || h >= 23;
+    for (const c of home.slice(0, 2)) { if (night) I.sleepers.push(c); else add(c, I.staffSpots[0] || new THREE.Vector3(0, 0, 0)); } }
   if (!burglar) { if (L.kind !== 'res') { const workers = P.workersAt(L.id, h, d); workers.slice(0, I.staffSpots.length).forEach((c, i) => add(c, I.staffSpots[i]));
       if (!workers.length && I.staffSpots.length && L.type !== 'stadium') { const fill = citizens[(L.id * 7) % citizens.length]; add(fill, I.staffSpots[0]); }
       I.staff = I.people.map(p => p.cit);
@@ -625,7 +647,7 @@ async function doAct(a) {
     case 'mirror': return lookEditor();
     case 'computer': return panel('Computer', 'Hours vanish here.', [{ label: 'Make art / music (Music & Art)', right: '1 hr', fn: async () => { closePanel(); await skip(60, 'Creating…'); Sim.addXp('Music & Art', 5 * (S.traits.includes('Creative') ? 1.5 : 1)); bump({ fun: 12 }); S.misc.portfolio = (S.misc.portfolio || 0) + 1; notify('New piece finished. Post it on Loop.'); } },
       { label: 'Study code (Tech)', right: '1 hr', fn: async () => { closePanel(); await skip(60, 'Studying…'); Sim.addXp('Tech', 5); bump({ fun: -4 }); } }, { label: 'Open phone apps', fn: () => { closePanel(); togglePhone(); } }, { label: 'Close', fn: closePanel }]);
-    case 'valuables': if (L.id === S.home) return notify('Your things are where you left them.'); { const take = Math.round(80 + Math.random() * 400 * M.ZONES[L.zone].wealth * 3); S.misc.loot = (S.misc.loot || 0) + take; Sim.crime('Theft from home', 3, crimeCtx(L.name)); return notify(`You pocket valuables worth about ${Sim.fmtMoney(take)}. Pawn shops will fence it.`, 'warn'); }
+    case 'valuables': if (L.id === S.home) return notify('Your things are where you left them.'); return burglePanel(L);
     case 'pool': await skip(60, 'Playing pool…'); bump({ fun: 20, social: 8 }); return;
     case 'order': { const menu = MENUS[t] || MENUS.diner; return panel(L.name, 'What can I get you?', [...menu.map(([nm, pr, eff]) => ({ label: nm, right: Sim.fmtMoney(pr).replace(/\.\d+$/, '') + (pr % 1 ? '.' + String(Math.round(pr % 1 * 100)).padStart(2, '0') : ''), disabled: S.money < pr, fn: async () => { Sim.pay(pr, `${nm} — ${L.name}`); bump(eff); closePanel(); await skip(20, ''); notify(`${nm}. ${n.hunger > 85 ? 'Full.' : ''}`); } })), { label: 'Never mind', fn: closePanel }]); }
     case 'drink': return panel(L.name, `Mood: ${t === 'club' ? 'loud' : 'warm'}. ${S.age < 21 ? 'They check your ID. You\'re ' + S.age + '.' : ''}`, [
@@ -640,7 +662,8 @@ async function doAct(a) {
     case 'browse': return panel('The shelves', `${interior.people.length} people in here.`, [{ label: 'Pocket something (shoplifting)', right: 'crime', fn: () => { closePanel(); shoplift(L); } }, ...(REGISTER.has(t) ? [{ label: 'Rob the register', right: 'serious crime', fn: () => { closePanel(); robRegister(L); } }] : []), { label: 'Just looking', fn: closePanel }]);
     case 'work': return Sim.canOwn(L) ? bizFront(L) : workMenu(L);
     case 'care': { const wait = { 'West Mercy Hospital': 180, 'Exchange General': 90, 'Crown Medical': 35, 'Mesquite Clinic': 45 }[L.name] || 90; if (!S.injury && !S.ill && S.stats.Condition > 6) return notify('Triage nurse: “You\'re okay. Rest, eat, stay warm.”');
-      await skip(wait + 60, `Waiting room · ${Math.round(wait / 60 * 10) / 10} hr wait at ${L.name}`); S.injury = 0; S.ill = 0; S.stats.Condition = Math.max(S.stats.Condition, 6); return notify(`Treated at ${L.name}. Free — healthcare is off the ladder in Sterling. It cost you time.`, 'gold'); }
+      await skip(wait + 60, `Waiting room · ${Math.round(wait / 60 * 10) / 10} hr wait at ${L.name}`); const was = S.injury; S.injury = Math.round(S.injury * .35 * 10) / 10; S.ill = 0; S.stats.Condition = Math.max(S.stats.Condition, Math.min(6, S.stats.Condition + 2)); S.misc.treated = { day: Sim.dayIndex(), from: was };
+      return notify(`Treated at ${L.name}. Free — healthcare is off the ladder in Sterling. ${was > .5 ? 'Stitched and dressed; it will take days to heal.' : ''}`, 'gold'); }
     case 'precinct': { const open = S.cases.filter(c => !c.closed && c.ev > 0); return panel(L.name, 'Front desk', [{ label: open.length ? 'Turn yourself in (leniency)' : 'Ask if anyone is looking for you', fn: () => { closePanel(); if (open.length) { const c = open.sort((a, b) => b.sev - a.sev)[0]; c.sev = Math.max(1, c.sev - 1); arrest(c, true); } else notify('“Nothing in the system for you.”'); } }, ...(!S.lic.hand ? [{ label: 'Apply for a handgun permit · background check', right: '$150', disabled: S.money < 150, fn: () => { const c = GN.check(); closePanel(); if (!c.ok) return notify(c.why, 'warn'); Sim.pay(150, 'Handgun permit application'); S.lic.hand = { ready: Sim.dayIndex() + 3 }; notify('Approved. The permit is good in three days — then any gun store will sell you a handgun.', 'ok'); } }] : []), { label: 'Leave', fn: closePanel }]); }
     case 'court': { const fines = S.misc.fines || 0; return panel(L.name, 'Clerk of court', [{ label: fines ? `Pay outstanding fines` : 'No fines on file', right: fines ? Sim.fmtMoney(fines) : '', disabled: !fines || S.money < fines, fn: () => { Sim.pay(fines, 'Court fines'); S.misc.fines = 0; closePanel(); } }, { label: 'Leave', fn: closePanel }], S.lateDays >= 15 ? '<p class="line">There\'s an eviction case on file under your name.</p>' : ''); }
     case 'freemeal': bump({ hunger: 55, social: 5 }); await skip(30, ''); return notify('Hot food, no questions. The anchors are the city\'s mercy layer.');
@@ -683,7 +706,7 @@ function checkAlarm() { const a = S.misc.alarm; if (!a) return; if (S.t - a.t < 
 async function shoplift(L) { const staff = interior.people.filter(p => !p.pose).length; const sc = await runMini('timing', 'Palm it', { skill: S.skills['Street Smarts'] + (S.traits.includes('Sly') ? 3 : 0) - staff, reps: 2 });
   if (sc == null) return; const r = Sim.crime('Shoplifting', 1, crimeCtx(L.name)); if (sc < .5 || r.seen && Math.random() < .5) { S.banned.push(L.id); notify(`The clerk saw. You're banned from ${L.name}. They took a photo.`, 'bad'); exitLot(); return; }
   const what = { bodega: 'snacks', grocery: 'groceries', liquor: 'a bottle', clothing: 'a winter coat', pawn: 'a watch', dispensary: 'a pre-roll', gunstore: 'a box of ammo', gas: 'snacks' }[L.type] || 'something';
-  if (what === 'groceries' || what === 'snacks') S.groceries += 2; if (what === 'a winter coat') S.coat = true; if (what === 'a watch') S.misc.loot = (S.misc.loot || 0) + 120; notify(`You walk out with ${what}. ${r.ev ? 'Something tells you a camera caught it.' : ''}`, 'warn'); }
+  if (what === 'groceries' || what === 'snacks') S.groceries += 2; if (what === 'a winter coat') S.coat = true; if (what === 'a watch') LF.playerItems().push({ id: 'shop' + S.t, kind: 'watch', name: 'Watch (shoplifted)', value: 120, owner: L.id, stolen: true, from: L.name, t: S.t }); notify(`You walk out with ${what}. ${r.ev ? 'Something tells you a camera caught it.' : ''}`, 'warn'); }
 function shopMenu(L) { const t = L.type; const o = [];
   const buy = (label, price, fn) => o.push({ label, right: Sim.fmtMoney(price), disabled: S.money < price, fn: () => { Sim.pay(price, `${label} — ${L.name}`); fn(); closePanel(); } });
   if (t === 'bodega' || t === 'gas') { buy('Groceries (4 meals)', 38, () => S.groceries += 4); buy('Coffee', 3, () => bumpNeed({ energy: 10 })); buy('Hand warmers', 6, () => bumpNeed({ warmth: 30 })); buy('Scratch-off ticket', 2, () => { const w = Math.random() < .08 ? 50 : Math.random() < .002 ? 5000 : 0; if (w) { Sim.earn(w, 'Scratch-off win'); notify(`Winner! ${Sim.fmtMoney(w)}`, 'gold'); } else notify('Nothing.'); }); }
@@ -693,10 +716,14 @@ function shopMenu(L) { const t = L.type; const o = [];
   if (t === 'dispensary') { if (S.age < 21) o.push({ label: 'You need to be 21', disabled: true, fn: () => {} }); else buy('Pre-roll', 15, () => { S.intox += .7; bumpNeed({ fun: 18, energy: -6 }); }); }
   if (t === 'clothing') { buy('Winter coat (warmth)', 140, () => { S.coat = true; notify('Warm. Sterling winters are dangerous without one.'); }); buy('New outfit (then style it)', 60, () => { S.misc.freshDay = Sim.dayIndex(); setTimeout(lookEditor, 50); }); }
   if (t === 'pawn') { o.push({ label: 'Pick up product to move (5 for $150, back room)', right: '$150', disabled: S.money < 150, fn: () => { Sim.pay(150, 'Back room at ' + L.name); S.misc.stash = (S.misc.stash || 0) + 5; Sim.crime('Possession with intent', 1, crimeCtx(L.name)); closePanel(); notify('Five packages. Sell them to people on the street: talk to someone, then Offer them product.', 'warn'); } }); }
+  if (t === 'pawn') { const goods = LF.playerItems().filter(i => i.value > 0 && i.kind !== 'gun' && i.kind !== 'documents'); if (goods.length) o.push({ label: `Sell goods (${goods.length} item${goods.length > 1 ? 's' : ''})`, right: Sim.fmtMoney(goods.reduce((a, i) => a + i.value * .4, 0)), fn: () => pawnPanel(L) }); }
   if (t === 'pawn') { const loot = S.misc.loot || 0; o.push({ label: loot ? 'Sell what you\'re carrying (no questions)' : 'Nothing to sell', right: loot ? Sim.fmtMoney(loot * .45) : '', disabled: !loot, fn: () => { Sim.earn(Math.round(loot * .45), 'Pawn — ' + L.name); S.misc.loot = 0; closePanel(); } }); }
   if (t === 'gunstore') return gunCounter(L);
   if (t === 'pawn') o.push({ label: 'Used guns (counter check)', fn: () => gunCounter(L, true) });
   o.push({ label: 'Leave', fn: closePanel }); panel(L.name, M.hoursText(L), o); }
+function pawnPanel(L) { const goods = LF.playerItems().filter(i => i.value > 0 && i.kind !== 'gun' && i.kind !== 'documents');
+  const sell = it => { const k = S.items.indexOf(it); if (k < 0) return; S.items.splice(k, 1); const pr = Math.round(it.value * .4); Sim.earn(pr, `Pawn — ${it.name}`); if (it.stolen) { S.misc.fenced = (S.misc.fenced || 0) + 1; } };
+  panel(L.name, 'Forty cents on the dollar. No questions — but the counter keeps a ledger.', [...goods.map(it => ({ label: it.name, right: Sim.fmtMoney(Math.round(it.value * .4)), fn: () => { sell(it); pawnPanel(L); } })), ...(goods.length > 1 ? [{ label: 'Sell all of it', fn: () => { for (const it of [...goods]) sell(it); closePanel(); } }] : []), { label: 'Done', fn: closePanel }]); }
 function dealerMenu(L) { const pool = P.CARS.filter(c => L.name.includes('Lucky') ? c.price < 30000 : c.tier >= 1); panel(L.name, S.car ? `You drive a ${P.carById(S.car.spec).model}. Trade-in value ${Sim.fmtMoney(P.carById(S.car.spec).price * .45)}.` : 'Cash or finance (10% down, 60 months).', [
   ...pool.slice(0, 7).map(c => ({ label: `${c.brand} ${c.model} · ${c.type}`, right: Sim.fmtMoney(c.price), disabled: S.money < c.price * .1, fn: () => { closePanel(); buyCar(c); } })),
   ...(L.name.includes('Lucky') ? [{ label: 'Hartford Fairlane (1998) — runs, mostly', right: '$2,900', disabled: S.money < 2900, fn: () => { closePanel(); buyCar(P.carById('beater'), true); } }] : []), { label: 'Leave', fn: closePanel }]); }
@@ -786,26 +813,27 @@ function talkTo(c, body) { if (body && body.flee !== undefined) body.stop = 30; 
   opts.push({ label: 'Insult them', fn: go('insult') }, { label: 'Goodbye', fn: () => { closePanel(); if (body) body.stop = 0; } });
   panel(known ? c.name : 'A stranger', sub, opts, meters + (c.mem.length ? `<p class="sub">They remember: ${c.mem.slice(-3).map(m => m.what).join(', ')}.</p>` : '')); }
 const reacting = new Set(); // interior people mid-reaction (walkers animate themselves)
-function tickFx(dt) { for (const o of reacting) { if (o.ko) P.stepKO(o, dt); P.animateHuman(o.g, 0, 0, dt, o.pose); if (!o.ko && !o.g.userData.act && o.pose !== 'fight') reacting.delete(o); } }
+function tickFx(dt) { for (const o of reacting) { if (o.ko && o.ko.phase !== 'up') o.ko.stay = !!(o.cit && LF.isDown(o.cit)); if (o.ko) P.stepKO(o, dt); P.animateHuman(o.g, 0, 0, dt, o.pose); if (!o.ko && !o.g.userData.act && o.pose !== 'fight') reacting.delete(o); } }
 async function punch() { const np = nearestPerson(); if (!np || np.ko || player.ko || P.busy(player.g)) return; const c = np.cit, vg = np.g, isW = walkers.list.includes(np);
   const ang = Math.atan2(vg.position.x - player.x, vg.position.z - player.z), bx = Math.sin(ang), bz = Math.cos(ang); player.rot = ang; player.lock = .5;
   const face = () => { const r = ang + Math.PI; vg.rotation.y = r; if (isW) np.face = { r, t: 2.5 }; }; if (!isW) reacting.add(np);
   const pushBack = m => { if (isW) np.off = { x: (np.off?.x || 0) + bx * m, z: (np.off?.z || 0) + bz * m }; else { vg.position.x += bx * m * .5; vg.position.z += bz * m * .5; } };
   const land = async (down, opts) => { await wait(170); face(); A.sfx('bad'); shake = .35; if (down) P.knock(np, bx * (isW ? 2.4 : 1.2), bz * (isW ? 2.4 : 1.2), 1.4, opts); else { P.playAct(vg, 'flinch'); pushBack(.7); if (isW) np.stop = .7; } };
-  const fights = ['Hothead', 'Bruiser', 'Protector', 'Wildcard', 'Stoic'].includes(c.profile); const r = Sim.crime(c.hurtN >= 2 ? 'Aggravated assault' : 'Assault', c.hurtN >= 2 ? 3 : 2, crimeCtx('the street'));
+  const fights = ['Hothead', 'Bruiser', 'Protector', 'Wildcard', 'Stoic'].includes(c.profile); const r = Sim.crime(c.hurtN >= 2 ? 'Aggravated assault' : 'Assault', c.hurtN >= 2 ? 3 : 2, crimeCtx('the street', { victim: c.id }));
+  const hurtLF = ko => { const wp = worldPos(); LF.injure(c, { kind: 'blunt', ko, by: 'player', inc: r.inc, x: wp.x, z: wp.z }); if (interior && c.down) { c.down.lot = interior.lot.id; c.down.lx = vg.position.x; c.down.lz = vg.position.z; } };
   // damage adds up: every landed punch counts, and enough of it puts a person out cold (it fades over a few hours)
   const tough = 5 + (['Bruiser', 'Stoic'].includes(c.profile) ? 2 : 0) + (c.age >= 60 ? -1.5 : 0);
   const hit = n => { const now = S.t; c.hurt = Math.max(0, (c.hurt || 0) - Math.max(0, now - (c.hurtT || now)) / 120) + n * (1 + S.stats.Strength * .08); c.hurtT = now; c.hurtN = (c.hurtN || 0) + 1; return c.hurt >= tough; };
-  const outCold = async () => { await land(true, { spin: -3.6, down: 28 }); c.injured = true; c.hurt = 0; if (isW) setTimeout(() => { if (walkers.list.includes(np) && !np.ko) np.flee = 10; }, 31000);
+  const outCold = async () => { hurtLF(true); await land(true, { spin: -3.6, down: 3 }); c.injured = true; c.hurt = 0; if (isW) setTimeout(() => { if (walkers.list.includes(np) && !np.ko) np.flee = 10; }, 31000);
     Sim.makeNemesis(c, 'you knocked them out', 3, { injured: true }); c.aff -= 50; c.trust -= 50; notify(`${c.name} is out cold.${r.seen ? ' People saw.' : ''}`, 'bad'); };
-  if (!fights) { P.playAct(player.g, 'punch'); const down = Math.random() < .3 + S.stats.Strength * .05; if (hit(down ? 2.2 : 1.4)) return outCold(); await land(down, { spin: -3.3, down: 2.6 });
+  if (!fights) { P.playAct(player.g, 'punch'); const down = Math.random() < .3 + S.stats.Strength * .05; if (hit(down ? 2.2 : 1.4)) return outCold(); hurtLF(false); await land(down, { spin: -3.3, down: 2.6 });
     if (isW) setTimeout(() => { if (walkers.list.includes(np) && !np.ko) np.flee = 8; }, down ? 4200 : 650); c.aff -= 30; c.trust -= 35; Sim.makeNemesis(c, 'you hit them', 2, { injured: true });
     return notify(`${c.name} ${down ? 'hits the pavement' : 'stumbles back'} and runs.${r.seen ? ' People saw.' : ''}`, 'warn'); }
   // they square up: both take a stance while the brawl plays out
   P.playAct(player.g, 'punch'); await land(false); const oldPose = np.pose; await wait(350); face(); np.pose = 'fight'; player.pose = 'fight'; if (isW) np.stop = 999;
   const sc = await runMini('timing', `${c.name} squares up`, { skill: S.skills['Hand-to-Hand'] + S.stats.Strength / 2 - 1, reps: 3, straight: 'Brawl it out' }); const won = (sc ?? .4) > .5 + (c.profile === 'Bruiser' ? .15 : 0);
   np.pose = oldPose; player.pose = null; if (isW) np.stop = 0; Sim.addXp('Hand-to-Hand', 4);
-  if (won) { P.playAct(player.g, 'punch'); if (hit(2 + (sc ?? .5) * 3)) { await outCold(); return; } await land(true, { spin: -3.6, down: 4.5 }); notify(`${c.name} goes down. This won't be forgotten.`, 'warn'); }
+  if (won) { P.playAct(player.g, 'punch'); if (hit(2 + (sc ?? .5) * 3)) { await outCold(); return; } hurtLF(false); await land(true, { spin: -3.6, down: 4.5 }); notify(`${c.name} goes down. This won't be forgotten.`, 'warn'); }
   else { face(); P.playAct(vg, 'punch'); await wait(170); A.sfx('bad'); shake = .6; P.knock(player, -bx * 1.8, -bz * 1.8, 1.2, { spin: -3.4, down: 1.8 }); S.injury += 1; S.stats.Condition = Math.max(0, S.stats.Condition - 2); notify('They put you on the ground. You\'re hurt — clinics are free.', 'bad'); if (isW) setTimeout(() => { np.flee = 4; }, 1400); }
   c.aff -= 40; c.trust -= 40; Sim.makeNemesis(c, won ? 'you beat them in a fight' : 'you started a fight', won ? 3 : 2, { injured: won }); }
 
@@ -854,11 +882,11 @@ function shoot(g, o) { const t = aimTarget; player.rot = aimRotation(); player.g
 function wound(t, res) { const c = t.cit, isW = walkers.list.includes(t); if (!isW) reacting.add(t);
   c.shot = (c.shot || 0) + res.dmg; const dx = t.g.position.x - player.x, dz = t.g.position.z - player.z, dl = Math.hypot(dx, dz) || 1, bx = dx / dl, bz = dz / dl;
   const fatal = c.shot >= 4.5 || (res.zone === 'head' && res.dmg >= 3.5), down = fatal || c.shot >= 2; c.injured = true; c.aff -= 80; c.trust -= 80;
-  if (down) { if (isW) { t.stop = 0; t.flee = 0; t.pose = null; } P.knock(t, bx * 1.4, bz * 1.4, .5, { spin: -3.2, stay: true, down: 999 }); blood(t); }
+  if (down) { if (isW) { t.stop = 0; t.flee = 0; t.pose = null; t.goal = null; } P.knock(t, bx * 1.4, bz * 1.4, .5, { spin: -3.2, down: 4 }); blood(t); }
   else { P.playAct(t.g, 'flinch'); if (isW) { t.flee = 14; t.stop = 0; t.pose = null; } }
-  if (fatal) { c.alive = false; c.deadDay = Sim.dayIndex(); N.onDeath(c); }
   const cop = !!t.cop, kind = fatal ? (cop ? 'Murder of a police officer' : 'Homicide') : (cop ? 'Shooting a police officer' : 'Aggravated assault with a firearm');
-  const r = Sim.crime(kind, fatal ? 5 : 4, crimeCtx('the street')); if (cop) { const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; } if (chase) chase.armed = true;
+  const r = Sim.crime(kind, fatal ? 5 : 4, crimeCtx('the street', { victim: c.id, weapon: true }));
+  { const wp = worldPos(); LF.injure(c, { kind: 'gunshot', zone: res.zone, dmg: fatal ? 9 : c.shot, fatal, by: 'player', inc: r.inc, x: wp.x, z: wp.z }); if (interior && c.down) { c.down.lot = interior.lot.id; c.down.lx = t.g.position.x; c.down.lz = t.g.position.z; } if (down && !fatal) LF.incapacitate(c); if (fatal && t.ko) t.ko.dead = true; } if (cop) { const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; } if (chase) chase.armed = true;
   if (!fatal) Sim.makeNemesis(c, cop ? 'you shot them on duty' : 'you shot them', 4, { injured: true });
   if (chase && chase.w === t && down) endChase('down'); const sh = shooters.find(s => s.w === t); if (sh && down) sh.t = 999;
   notify(fatal ? `${c.name} is dead.` : down ? `${c.name} is down, bleeding. They need a hospital.` : `You hit ${c.name} in the ${res.zone === 'limb' ? 'arm' : res.zone}. They run.`, 'bad'); }
@@ -948,20 +976,29 @@ async function deal(c, body, k = 'weed') { if (!(EM.carried(k) > 0)) return;
   notify(`Sold ${EM.PRODUCTS[k].name.toLowerCase()} for ${Sim.fmtMoney(price)}. ${EM.carried(k)} left.${r.seen ? ' Somebody watched that happen.' : ''}`, r.seen ? 'warn' : ''); }
 // Carjacking: pull a driver out of a car that's stopped or crawling (at a light, in a queue). The driver is a real
 // citizen: they remember it, they might fight for the car, and anyone watching is a witness.
-async function carjack(c) { const i = traffic.list.indexOf(c); if (i < 0 || driving) return; traffic.list.splice(i, 1); c.cur = 0; const spec = c.spec;
-  const pool = citizens.filter(q => q.alive !== false && !q.body && q.age >= 18); const drv = pool[(Math.random() * pool.length) | 0]; const fighter = drv && ['Hothead', 'Bruiser', 'Protector'].includes(drv.profile);
-  const fx = Math.sin(c.rot), fz = Math.cos(c.rot); player.rot = Math.atan2(c.x - player.x, c.z - player.z);
-  const sc = await runMini('timing', `Pull the ${fighter ? 'driver — they\'re fighting back' : 'driver'} out`, { skill: S.skills['Hand-to-Hand'] + S.stats.Strength / 2 + S.skills['Street Smarts'] / 2 - (fighter ? 2 : 0), reps: fighter ? 3 : 2, straight: 'Yank the door' });
-  if (sc == null) { traffic.list.push(c); return; }
+async function carjack(c) { if (!traffic.list.includes(c) || driving) return; const spec = c.spec; const drv = c.seats && c.seats[0] != null ? citizens[c.seats[0]] : null; if (!drv) return;
+  const D = LF.dials(drv), gun = !!GN.drawn(), key = S.masked ? 'desc:' + N.description().key : 'player'; const fx = Math.sin(c.rot), fz = Math.cos(c.rot); player.rot = Math.atan2(c.x - player.x, c.z - player.z);
+  // who is behind the wheel decides: a gun in the window makes most people comply; without one, Nerve and Heat decide
+  const comply = gun ? D.nerve < .85 : D.nerve < .35, fight = !comply && D.heat > .55 && D.nerve > .55, bolt = !comply && !fight;
+  c.halt = true; // somebody at the window: they brake
+  if (bolt && Math.random() < .6) { c.halt = false; c.v = 17; c.cur = Math.max(c.cur, 4); const r = Sim.crime('Attempted carjacking', 2, crimeCtx('the street', { victim: drv.id }));
+    LF.note(drv, 'someone tried to carjack them', { kind: 'victim', inc: r.inc, perp: key }); LF.schedule(1 + Math.random() * 3, 'call', { by: drv.id, inc: r.inc }); Sim.makeNemesis(drv, 'you tried to carjack them', 2); return notify('The locks thunk down. They floor it.', 'warn'); }
+  const sc = gun && comply ? 1 : await runMini('timing', fight ? `${drv.name.split(' ')[0]} is fighting back` : 'Pull the driver out', { skill: S.skills['Hand-to-Hand'] + S.stats.Strength / 2 + S.skills['Street Smarts'] / 2 - (fight ? 2 : 0) + (gun ? 2 : 0), reps: fight ? 3 : 2, straight: 'Yank the door' });
+  if (sc == null) { c.halt = false; return; }
   const ex = c.x + fz * 1.7, ez = c.z - fx * 1.7; // driver's door side
-  if (sc >= .5) { const r = Sim.crime('Carjacking', 3, crimeCtx('the street')); Sim.addXp('Street Smarts', 3); Sim.addXp('Hand-to-Hand', 2);
-    if (drv) { const w = walkers.addAt(drv, ex, ez); if (w) { P.playAct(w.g, 'flinch'); w.flee = 10; } drv.aff = Math.min(drv.aff, -40); drv.trust = Math.min(drv.trust, -50); Sim.makeNemesis(drv, 'you carjacked them', 3); }
-    for (const w of walkers.list) if (Math.hypot(w.g.position.x - c.x, w.g.position.z - c.z) < 25 && w.cit !== drv) w.flee = 4 + Math.random() * 3; // bystanders scatter
-    if (hotMesh && hotMesh !== c.g) scene.remove(hotMesh); hotMesh = c.g; S.hot = { spec: spec.id, color: c.color ?? 0x777777, x: c.x, z: c.z, rot: c.rot, fuel: .35 + Math.random() * .5 };
+  if (sc >= .5) { traffic.detach(c); c.seats[0] = null; drv.inCar = null;
+    const r = Sim.crime('Carjacking', gun ? 4 : 3, crimeCtx('the street', { victim: drv.id, weapon: gun })); Sim.addXp('Street Smarts', 3); Sim.addXp('Hand-to-Hand', 2);
+    LF.note(drv, `was carjacked (${spec.brand} ${spec.model})`, { kind: 'victim', inc: r.inc, perp: key });
+    const w = walkers.addAt(drv, ex, ez); if (w) { if (fight && !gun) { P.knock(w, -fz * 1.6, fx * 1.6, 1, { spin: -3, down: 2.5 }); LF.injure(drv, { kind: 'blunt', by: 'player', inc: r.inc }); } else { P.playAct(w.g, 'flinch'); w.flee = 10; } }
+    if (LF.dials(drv).conscience > .15 || true) LF.schedule(1 + Math.random() * 3, 'call', { by: drv.id, inc: r.inc }); // it's their car: they call
+    drv.aff = Math.min(drv.aff, -40); drv.trust = Math.min(drv.trust, -50); Sim.makeNemesis(drv, 'you carjacked them', 3);
+    // the car is still theirs: the record says whose it is; expensive cars have trackers
+    if (hotMesh && hotMesh !== c.g) scene.remove(hotMesh); hotMesh = c.g; S.hot = { spec: spec.id, color: c.color ?? 0x777777, x: c.x, z: c.z, rot: c.rot, fuel: .35 + Math.random() * .5, owner: drv.id, inc: r.inc, tracker: spec.tier >= 3 };
+    { const I = LF.incById(r.inc); if (I) I.vehicle = { spec: spec.id, owner: drv.id, tracker: spec.tier >= 3 }; if (spec.tier >= 3) { const cs = S.cases.find(x => x.id === r.id); if (cs) cs.ev += 2; } }
     enterCar('hot', { mesh: c.g, spec: spec.id, data: S.hot }); A.sfx('bad'); shake = .3;
-    return notify(`You drag ${drv ? drv.name.split(' ')[0] : 'the driver'} out and take the ${spec.model}.${r.seen ? ' Plenty of people saw that.' : ''}`, 'warn'); }
-  Sim.crime('Attempted carjacking', 2, crimeCtx('the street')); c.v = 17; c.cur = 5; traffic.list.push(c); if (drv) Sim.makeNemesis(drv, 'you tried to carjack them', 2);
-  if (fighter && Math.random() < .6) { S.injury += .5; P.knock(player, -fx * 1.2, -fz * 1.2, 1, { spin: -2.6, down: 1.4 }); shake = .5; return notify('The door slams into you and they floor it.', 'bad'); }
+    return notify(gun && comply ? `${drv.name.split(' ')[0]} puts their hands up and gets out. You take the ${spec.model}.` : `You drag ${drv.name.split(' ')[0]} out and take the ${spec.model}.${r.seen ? ' People saw that.' : ''}`, 'warn'); }
+  const r = Sim.crime('Attempted carjacking', 2, crimeCtx('the street', { victim: drv.id })); c.halt = false; c.v = 17; c.cur = 5; LF.note(drv, 'someone tried to carjack them', { kind: 'victim', inc: r.inc, perp: key }); LF.schedule(1 + Math.random() * 3, 'call', { by: drv.id, inc: r.inc }); Sim.makeNemesis(drv, 'you tried to carjack them', 2);
+  if (fight && Math.random() < .6) { S.injury += .5; P.knock(player, -fx * 1.2, -fz * 1.2, 1, { spin: -2.6, down: 1.4 }); shake = .5; return notify('The door slams into you and they floor it.', 'bad'); }
   notify('The locks thunk down. They floor it.', 'warn'); }
 async function stealCar(pc) { const spec = P.carById(pc.spec); const diff = spec.tier; const sk = S.skills['Street Smarts'] + S.skills.Repair / 2;
   if (diff >= 3 && sk < 4) return notify(`A ${spec.brand} has real security. You'd need Street Smarts 4+.`, 'warn');
@@ -1002,20 +1039,33 @@ function nearestCop(x, z, r = 40) { let best = null, bd = r; for (const w of wal
   for (const c of traffic.list) if (c.police && c.x != null && !c.halt) { const d = Math.hypot(c.x - x, c.z - z); if (d < bd) { bd = d; best = { car: c }; } } return best; }
 const surname = c => c.name.split(' ').slice(-1)[0];
 Sim.hooks.copSaw = (cs, cop) => { if (chase) { chase.cs.push(cs); return; } let w = cop.w;
-  if (!w && cop.car) { const c = cop.car, fx = Math.sin(c.rot), fz = Math.cos(c.rot); c.halt = true; c.lights = true; const o = walkers.pickOfficer(); if (o) w = walkers.addAt(o, c.x + fz * 1.8, c.z - fx * 1.8, { ...o.look, ...P.COP_LOOK }); }
+  if (!w && cop.car) { const c = cop.car; c.halt = true; c.lights = true; chase = { w: null, cs: [cs], t: 0, car: c, lost: 0, stun: .6, cool: 0, waitCar: true }; A.sfx('bad'); notify('A patrol car brakes hard. The lights come on.', 'bad'); return; }
   if (!w) return; w.ctl = true; w.cur = 0; chase = { w, cs: [cs], t: 0, car: cop.car || null, lost: 0, stun: .6, cool: 0 }; A.sfx('bad');
   notify(`Officer ${surname(w.cit)} saw that. “Police! Stop right there!”`, 'bad'); };
-function endChase(why) { if (!chase) return; const { w, car } = chase; chase = null; if (car) { car.lights = false; setTimeout(() => { car.halt = false; }, 8000); }
-  if (walkers.list.includes(w)) { if (w.ko) w.ctl = false; else walkers.release(w); w.cur = 0; }
+function endChase(why) { if (!chase) return; const { w, car } = chase; chase = null;
+  if (w && walkers.list.includes(w)) { if (w.ko) w.ctl = false; else { walkers.release(w); w.ctl = false; } w.cur = 0;
+    // the officer walks back and gets in; the car stays stopped and secured until someone is behind the wheel
+    if (car && !w.ko && traffic.list.includes(car)) { const fx = Math.sin(car.rot), fz = Math.cos(car.rot); w.goal = { x: car.x + fz * 1.8, z: car.z - fx * 1.8, r: .8, enter: true, t: 120 }; boarding.push({ car, w }); } }
+  else if (car && !w) { car.halt = false; car.lights = false; } // never got out
   if (why === 'lost') notify('You lost them. They saw your face, though — that case is open.', 'warn'); }
 function updatePolice(dt) {
-  if (!chase) return; const w = chase.w; if (!walkers.list.includes(w) || w.ko) return endChase('down');
+  if (!chase) return;
+  if (chase.waitCar) { const car = chase.car; chase.t += dt; if (!traffic.list.includes(car) || chase.t > 25) { chase.car = null; return endChase('lost'); }
+    if (!car.secured) return; // the car stops first; nobody steps out of a moving car
+    const fx = Math.sin(car.rot), fz = Math.cos(car.rot), id = car.seats && car.seats[0]; const o = id != null ? citizens[id] : walkers.pickOfficer(); if (!o) { chase.car = null; return endChase('lost'); }
+    if (car.seats) car.seats[0] = null; o.inCar = null; const w = walkers.addAt(o, car.x + fz * 1.8, car.z - fx * 1.8, { ...o.look, ...P.COP_LOOK }); if (!w) { chase.car = null; return endChase('lost'); }
+    w.ctl = true; w.cur = 0; chase.w = w; chase.waitCar = false; chase.t = 0; notify(`Officer ${surname(o)} gets out. “Police! Stop right there!”`, 'bad'); return; }
+  const w = chase.w; if (!walkers.list.includes(w) || w.ko) return endChase('down');
   chase.t += dt; chase.cool -= dt; chase.stun -= dt; if (interior) chase.lost += dt;
   const tx = driving ? driving.mesh.position.x : player.x, tz = driving ? driving.mesh.position.z : player.z; const dx = tx - w.px, dz = tz - w.pz, d = Math.hypot(dx, dz);
   const hold = chase.armed && (GN.drawn() || performance.now() - lastFireMs < 5000); const v = chase.stun > 0 || interior || mgActive ? 0 : hold ? (d > 14 ? 5.6 : 0) : d > 1.25 ? 5.6 : 0; if (d > .01 && v > 0) { const q = { x: w.px + dx / d * v * dt, z: w.pz + dz / d * v * dt }; W.collide(q, .35); w.px = q.x; w.pz = q.z; }
   w.rot += Math.atan2(Math.sin(Math.atan2(dx, dz) - w.rot), Math.cos(Math.atan2(dx, dz) - w.rot)) * (1 - Math.exp(-dt * 10)); w.cur += (v - (w.cur || 0)) * (1 - Math.exp(-dt * 6));
   if (!hold && !driving && !interior && d < 1.6 && !player.ko && !mgActive && chase.cool <= 0 && $('panel').classList.contains('hide')) return copStop();
   if (d > 65 || (driving && d > 22 && chase.t > 2) || chase.t > 75 || chase.lost > 8) { for (const c of chase.cs) c.ev += 1.5; endChase('lost'); } }
+// the player puts an officer on the ground: a crime with a victim who saw your face, lying next to a car that stays put
+function koOfficer(w) { const bx = w.px - player.x, bz = w.pz - player.z, bl = Math.hypot(bx, bz) || 1; P.playAct(player.g, 'punch'); endChase('down'); w.ctl = false; w.goal = null; P.knock(w, bx / bl * 2, bz / bl * 2, 1.4, { spin: -3, down: 3 }); shake = .5; A.sfx('bad');
+  const r = Sim.crime('Assaulting a police officer', 4, { ...crimeCtx('the street', { victim: w.cit.id }), cop: null }); LF.note(w.cit, 'saw who hit them', { kind: 'victim', perp: S.masked ? 'desc:' + N.description().key : 'player', inc: r.inc });
+  LF.injure(w.cit, { kind: 'blunt', ko: true, by: 'player', inc: r.inc, x: w.px, z: w.pz }); const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; Sim.makeNemesis(w.cit, 'you assaulted them on duty', 4, { injured: true }); notify('The officer goes down. That will follow you.', 'bad'); return r; }
 function copStop() { const w = chase.w, cs = chase.cs, main = cs.reduce((a, b) => b.sev > a.sev ? b : a); chase.cool = 2.5; player.spd = 0;
   panel(`Officer ${surname(w.cit)}`, `“Hands where I can see them. You're under arrest for ${main.kind.toLowerCase()}.”`, [
     { label: 'Go quietly', right: 'cooperating counts', fn: () => { closePanel(); endChase('caught'); for (const c of cs) if (c !== main) c.ev += 3; arrest(main, true); } },
@@ -1023,8 +1073,7 @@ function copStop() { const w = chase.w, cs = chase.cs, main = cs.reduce((a, b) =
       if (sc == null) { endChase('caught'); return arrest(main, true); } if (sc >= .5) { if (chase) { chase.stun = 2.2; chase.cool = 4; } P.playAct(w.g, 'flinch'); main.ev += 1; S.notoriety = Math.min(100, S.notoriety + 3); notify('You twist out of the grip. Run!', 'warn'); }
       else { endChase('caught'); main.sev = Math.min(4, main.sev + 1); arrest(main); } } },
     { label: 'Fight the officer', right: 'Hand-to-Hand · a serious crime', fn: async () => { closePanel(); const sc = await runMini('timing', 'Fight', { skill: S.skills['Hand-to-Hand'] + S.stats.Strength / 2 - 3, reps: 3, straight: 'Give up' });
-      if ((sc ?? 0) >= .67) { const bx = w.px - player.x, bz = w.pz - player.z, bl = Math.hypot(bx, bz) || 1; P.playAct(player.g, 'punch'); endChase('down'); w.ctl = false; P.knock(w, bx / bl * 2, bz / bl * 2, 1.4, { spin: -3, down: 3 }); shake = .5; A.sfx('bad');
-        const r = Sim.crime('Assaulting a police officer', 4, { ...crimeCtx('the street'), cop: null }); const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; Sim.makeNemesis(w.cit, 'you assaulted them on duty', 4, { injured: true }); notify('The officer goes down. That will follow you.', 'bad'); }
+      if ((sc ?? 0) >= .67) koOfficer(w); 
       else { endChase('caught'); main.sev = Math.min(4, main.sev + 1); arrest(main); } } }]); }
 // running a red light: a patrol officer who sees it pulls you over; in richer districts a camera might catch it
 function checkRedLight(dt) { rl.cool -= dt; if (!driving || interior) { rl.pf = null; return; } const m = driving.mesh, x = m.position.x, z = m.position.z, fx = Math.sin(driving.rot), fz = Math.cos(driving.rot);
@@ -1467,7 +1516,7 @@ function frameInner() { if (mode !== 'intake' && camera.view && camera.view.enab
       camera.setViewOffset(W0, H0, tall ? 0 : -pr.right / 2, tall ? (H0 - pr.top) / 2 : 0, W0, H0); } else if (camShow) { const a = t * .03; camera.position.set(camShow.x + Math.cos(a) * 60, camShow.y + 10, camShow.z + Math.sin(a) * 30 + 40); camera.lookAt(camShow.tx, 40, camShow.tz); }
     sun.position.copy(camera.position).addScaledVector(env.sunDir, 200); sun.target.position.copy(camera.position); W.updateWorld(dt, t, env, camera.position); renderer.render(scene, camera); return; }
   // ---- play ----
-  const paused = mgActive || speed === 0; if (!paused) advance(dt * speed / 6, { outside: !interior, moving: player.spd > .5 || !!driving });
+  const paused = mgActive || speed === 0; if (!paused) { advance(dt * speed / 6, { outside: !interior, moving: player.spd > .5 || !!driving }); try { lifeFrame(dt * speed); } catch (e) { reportErr(e); } }
   updatePlayer(dt); tickFx(dt); try { gunFrame(dt); } catch (e) { reportErr(e); }
   const seamIn = !!(interior && interior.seamless && seam); if (!interior) updateSeam(dt);
   const focus = seamIn ? (() => { const w = toWorld(player.x, player.z); return seamFocus.set(w.x, .09, w.z); })() : driving ? driving.mesh.position : player.g.position;
@@ -1517,10 +1566,149 @@ function frameInner() { if (mode !== 'intake' && camera.view && camera.view.enab
   hudT -= dt; if (hudT <= 0) { hudT = .25; updateHud(.25); drawMinimap(); routeT -= .25; if (S.gps && routeT <= 0) { routeT = 1.5; computeRoute(); } if (S.gps && !interior && Math.hypot(S.gps.x - player.x, S.gps.z - player.z) < 10 && !gig) { notify('You\'ve arrived.'); S.gps = null; route = null; } }
   if (S.stats.Condition <= .2 && !mgActive) collapse();
 }
+// ---------- Life: bodies, witnesses, emergency response (life.js is the authority; this draws it) ----------
+// The shared state lives in life.js: who is hurt, where bodies lie, what each person saw, who called, which unit is coming.
+// Here: what the renderer knows (who is standing where, sight lines), and drawing what life.js decides.
+const walkerOf = c => c && c.body ? walkers.list.find(w => w.cit === c) : null;
+const lastInc = c => { const A = LF.L().inc; for (let i = A.length - 1; i >= 0; i--) if (A[i].victims.includes(c.id) || A[i].dead.includes(c.id)) return A[i]; return null; };
+const wrapAng = a => Math.atan2(Math.sin(a), Math.cos(a));
+// where the player is, in the world (inside a building: its door)
+function worldPos() { if (interior && !(interior.seamless && seam)) { const L = interior.lot; return { x: L.door.x, z: L.door.z }; } if (interior && seam) return toWorld(player.x, player.z); return { x: player.x, z: player.z }; }
+LF.host.observers = (x, z, r) => { const out = [];
+  if (interior) { for (const p of interior.people) if (p.cit && !p.ko) { const X = p.g.position.x, Z = p.g.position.z, d = Math.hypot(X - x, Z - z); if (d < r) out.push({ cit: p.cit, x: X, z: Z, rot: p.g.rotation.y, busy: p.pose === 'phone' ? 'phone' : null, indoor: true, ref: { p } }); } return out; }
+  for (const w of walkers.list) { if (w.ko) continue; const X = w.g.position.x, Z = w.g.position.z; if (Math.abs(X - x) > r || Math.abs(Z - z) > r) continue; const d = Math.hypot(X - x, Z - z);
+    if (d < r) out.push({ cit: w.cit, x: X, z: Z, rot: w.g.rotation.y, busy: w.pose === 'phone' ? 'phone' : (w.stop > 0 && w.face) ? 'talk' : null, indoor: false, ref: { w } }); }
+  for (const c of traffic.list) { if (c.x == null || !c.seats || c.seats[0] == null) continue; const d = Math.hypot(c.x - x, c.z - z); if (d < r) out.push({ cit: citizens[c.seats[0]], x: c.x, z: c.z, rot: c.rot, busy: null, indoor: false, ref: { car: c } }); }
+  return out; };
+LF.host.los = (ax, az, bx, bz) => interior ? true : losClear(ax, az, bx, bz);
+LF.host.near = (x, z) => !interior && Math.hypot(x - player.x, z - player.z) < 220;
+LF.host.notify = (m, k) => notify(m, k); LF.host.feed = p => Sim.hooks.feed(p);
+LF.host.playerPos = () => worldPos();
+LF.host.say = (c, line) => { if (c.body && Math.hypot(c.body.position.x - player.x, c.body.position.z - player.z) < 30) notify(`${c.name.split(' ')[0]}: “${line}”`); };
+LF.host.called = (c, I) => { const w = walkerOf(c); if (w && !w.ko && !w.crew) { w.pose = 'phone'; w.stop = Math.max(w.stop || 0, 10); }
+  const p = worldPos(); if (I.reports.length === 1 && Math.hypot(I.x - p.x, I.z - p.z) < 90 && c.body) notify(`${c.met ? c.name.split(' ')[0] : 'Someone'} is on the phone to emergency services.`, 'warn'); };
+// a perceiver decided what to do: the body does it (life.js §34 decision table → walker steering)
+LF.host.react = (c, act, ev, p) => { const ip = p && p.o && p.o.ref && p.o.ref.p; if (ip && !ip.ko) { const first = c.name.split(' ')[0];
+    if (act.kind === 'confront') { ip.pose = 'fight'; reacting.add(ip); notify(`${first}: “${ev.kind === 'invasion' ? 'Get out of my house!' : 'Hey! I saw that!'}”`, 'bad'); }
+    else if (act.kind === 'flee' || act.kind === 'shelter') { ip.pose = 'phone'; if (ev.kind === 'invasion') notify(`${first} backs away and calls the police.`, 'bad'); }
+    else if (act.kind === 'film' || act.kind === 'watch') ip.pose = 'phone'; return; }
+  const w = p && p.o && p.o.ref && p.o.ref.w; if (!w || w.ko || w.ctl || w.crew || !walkers.list.includes(w)) return;
+  const X = w.g.position.x, Z = w.g.position.z, look = Math.atan2(ev.x - X, ev.z - Z);
+  switch (act.kind) {
+    case 'flee': w.goal = null; w.flee = 8 + Math.random() * 6; w.stop = 0; w.pose = null; break;
+    case 'shelter': { let best = null, bd = 40; for (const L of W.nearby(W.world.doorGrid, X, Z)) { const d = Math.hypot(L.door.x - X, L.door.z - Z); if (d < bd) { bd = d; best = L; } }
+      if (best) { w.goal = { x: best.door.x + best.door.nx * .6, z: best.door.z + best.door.nz * .6, run: true, enter: true, r: .9, t: 25 }; w.flee = 0; w.stop = 0; w.pose = null; } else { w.flee = 10; w.stop = 0; } break; }
+    case 'help': w.goal = { x: ev.x + (Math.random() - .5) * 1.6, z: ev.z + (Math.random() - .5) * 1.6, r: 1, run: true, pose: 'kneel', lx: ev.x, lz: ev.z, t: 80 }; w.flee = 0; w.stop = 0; break;
+    case 'confront': if (ev.actor === 'player' && !interior) { w.goal = { x: player.x, z: player.z, r: 2.4, pose: 'fight', lx: player.x, lz: player.z, t: 7 }; w.flee = 0; LF.host.say(c, ['Hey! What the hell is wrong with you?', 'Back off! I saw that!', 'You think nobody\'s watching?'][c.id % 3]); } break;
+    case 'watch': case 'film': w.goal = null; w.stop = 6 + Math.random() * 8; w.face = { r: look, t: w.stop }; w.pose = act.kind === 'film' ? 'phone' : null; break;
+  } };
+LF.host.body = (c, what) => { const w = walkerOf(c);
+  if ((what === 'loaded' || what === 'recovered') && w) { const i = walkers.list.indexOf(w); if (i >= 0) walkers.remove(i); for (const q of walkers.list) if (q.goal && q.goal.pose === 'kneel' && !q.crew && Math.hypot(q.goal.lx - w.g.position.x, q.goal.lz - w.g.position.z) < 3) q.goal.t = 0; }
+  if (what === 'died' && w && w.ko) w.ko.dead = true;
+  if (interior) { const ip = interior.people.find(p => p.cit === c); if (ip && (what === 'loaded' || what === 'recovered')) { interior.scene.remove(ip.g); interior.people.splice(interior.people.indexOf(ip), 1); } } };
+// streaming: a body may not get up while life.js says it can't; bodies near the player are put back where they lay
+P.WH.held = c => LF.isDown(c);
+P.WH.bodies = (x, z, r) => { const out = []; for (const id of LF.L().active) { const c = citizens[id]; if (c && c.down && !c.down.lot && !c.body && LF.isDown(c) && Math.hypot(c.down.x - x, c.down.z - z) < r) out.push(c); } return out; };
+// every car has a driver: a citizen who lives within a couple of km, or a precinct's patrol unit
+P.TH.driver = (x, z) => { for (let k = 0; k < 40; k++) { const c = citizens[(Math.random() * citizens.length) | 0];
+    if (!c || c.alive === false || c.body || c.inCar || c.jailed || c.age < 18 || !LF.canAct(c) || (c.duty && c.duty.busy) || c.id === S.partner) continue;
+    if (k < 28) { const h = M.lots[c.home]; if (!h || !h.door || Math.hypot(h.door.x - x, h.door.z - z) > 1800) continue; } return c.id; } return null; };
+P.TH.adoptPolice = (x, z) => { let b = null, bd = 1e18; for (const u of LF.units()) { if (u.kind !== 'police' || u.state !== 'available' || !u.crew.length) continue; const c = citizens[u.crew[0]];
+    if (!c || !LF.canAct(c) || c.body || c.inCar || (c.duty && c.duty.state === 'injured')) continue; const d = Math.hypot(u.x - x, u.z - z); if (d < bd) { bd = d; b = u; } }
+  if (b) { b.state = 'patrol'; b.x = x; b.z = z; } return b; };
+{ const rel = P.TH.release; P.TH.release = c => { rel(c); if (c.unit) { const u = LF.units().find(q => q.id === c.unit); if (u && u.state === 'patrol') u.state = 'available'; } }; }
+// Sim.crime asks who actually saw: perception from where the player is, not a radius roll
+const EVK = [[/murder|homicide/i, 'murder', 40, 0], [/firearm|shooting a police/i, 'shooting', 45, 160], [/shots fired/i, 'gunshot', 30, 160], [/assault/i, 'assault', 32, 14], [/hit-and-run|reckless/i, 'hit', 40, 30],
+  [/carjack/i, 'carjack', 34, 18], [/robbery/i, 'robbery', 26, 8], [/home invasion/i, 'invasion', 20, 6], [/burglary|break-in|theft from home/i, 'burglary', 16, 4], [/pickpocket|shoplift|theft from a person|looting/i, 'theft', 9, 0], [/dealing/i, 'deal', 10, 0], [/vehicle theft/i, 'theft', 18, 10]];
+Sim.hooks.perceive = (kind, sev, ctx) => { const [, k, sight, loud] = EVK.find(e => e[0].test(kind)) || [0, 'crime', 25, 6]; const wp = worldPos();
+  const I = LF.incident(kind, { x: wp.x, z: wp.z, sev, perp: 'player', victim: ctx.victim ?? null, where: ctx.where, district: ctx.district, lot: interior ? interior.lot.id : null, named: !S.masked && false });
+  const ex = interior ? player.x : wp.x, ez = interior ? player.z : wp.z;
+  const per = LF.perceive({ kind: k, x: ex, z: ez, inc: I.id, actor: 'player', victim: ctx.victim ?? null, sight: ctx.sight ?? sight, loud: ctx.loud ?? loud, weapon: !!ctx.weapon || k === 'shooting', what: kind.toLowerCase(), indoor: !!interior });
+  const saw = per.filter(p => p.saw); let cop = null;
+  for (const p of saw) { if (p.cit.job !== 'officer' || !p.o.ref) continue; if (p.o.ref.w && p.o.ref.w.cop && !p.o.ref.w.crew) { cop = { w: p.o.ref.w }; break; } if (p.o.ref.car && p.o.ref.car.police) { cop = { car: p.o.ref.car }; break; } }
+  return { witnesses: saw.map(p => p.cit), perceived: true, cop: ctx.cop === null ? null : cop, inc: I.id }; };
+Sim.hooks.linkCase = (incId, caseId) => { const I = LF.incById(incId); if (I && I.caseId == null) I.caseId = caseId; };
+
+// ---- responders on screen: vehicles drive the route life.js planned; crews get out, work, get back in ----
+const unitVis = new Map(); const DRIVE = new Set(['enroute', 'transporting', 'returning']), SCENE = new Set(['onscene', 'treating', 'collecting', 'securing']);
+const boarding = []; // officers walking back to a patrol car: { car, w }
+function unitMesh(u) { if (u.kind === 'police') return P.policeLivery(P.makeCar('sedan', 0x0d0f13)); return P.emsLivery(P.makeCar('van', u.kind === 'coroner' ? 0x2b2f35 : 0xf4f4f2), u.kind === 'coroner'); }
+const crewLook = (c, u) => ({ ...c.look, ...(u.kind === 'police' ? P.COP_LOOK : u.kind === 'ems' ? P.EMS_LOOK : P.ME_LOOK) });
+const laneOff = (rot, k = 1.7) => [-Math.cos(rot) * k, Math.sin(rot) * k]; // drive on the right
+function dropUnit(u, v) { scene.remove(v.g); for (const w of v.crew) { const i = walkers.list.indexOf(w); if (i >= 0 && !w.ko) walkers.remove(i); } unitVis.delete(u.id); u.drawn = false; }
+function makeUnitVis(u) { let g = null, rot = 0; const tc = traffic.list.find(c => c.unit === u.id);
+  if (tc && tc.x != null) { traffic.detach(tc); g = tc.g; rot = tc.rot; u.x = tc.x; u.z = tc.z; for (const id of tc.seats || []) if (id != null && citizens[id]) citizens[id].inCar = null; } // the patrol car on screen is the one that answers
+  else { g = unitMesh(u); scene.add(g); const R = u.route && u.route[u.ri]; rot = R ? Math.atan2(R[0] - u.x, R[1] - u.z) : 0; }
+  const v = { g, rot, v: 0, crew: [], out: false, gT: 0 }; unitVis.set(u.id, v); u.drawn = true; return v; }
+function unitFrame(dt) {
+  for (const u of LF.units()) { let v = unitVis.get(u.id); const active = u.state !== 'available' && u.state !== 'patrol'; const d = Math.hypot(u.x - player.x, u.z - player.z);
+    if (!active || interior || d > 340) { if (v) dropUnit(u, v); continue; }
+    if (!v) { if (d > 260) continue; v = makeUnitVis(u); }
+    const I = u.inc != null ? LF.incById(u.inc) : null; const fx = Math.sin(v.rot), fz = Math.cos(v.rot); const door = { x: u.x + fz * 1.9, z: u.z - fx * 1.9 };
+    v.crew = v.crew.filter(w => walkers.list.includes(w));
+    if (DRIVE.has(u.state)) { const out = v.crew.filter(w => !w.ko);
+      if (out.length) { v.v = 0; for (const w of out) if (!w.goal || !w.goal.enter) w.goal = { x: door.x, z: door.z, r: .8, enter: true, run: u.state !== 'returning', t: 90 }; }
+      else { v.crew = []; v.out = false; const R = u.route || []; while (u.ri < R.length && Math.hypot(R[u.ri][0] - u.x, R[u.ri][1] - u.z) < 3) u.ri++;
+        if (u.ri >= R.length) { v.v = Math.max(0, v.v - 14 * dt); if (v.v < .3) { v.v = 0; u.arrived = true; } }
+        else { const [tx, tz] = R[u.ri]; const want = Math.atan2(tx - u.x, tz - u.z), turn = Math.abs(wrapAng(want - v.rot)); v.rot += wrapAng(want - v.rot) * (1 - Math.exp(-dt * 3.2));
+          const last = R[R.length - 1], toEnd = Math.hypot(last[0] - u.x, last[1] - u.z); let vmax = LF.unitSpeed(u) * (turn > .7 ? .4 : 1); if (u.ri >= R.length - 2) vmax = Math.min(vmax, toEnd * .7 + 1.5);
+          const px = player.x - u.x, pz = player.z - u.z, ahead = px * fx + pz * fz, side = Math.abs(px * fz - pz * fx); if (!driving && ahead > 0 && ahead < 9 && side < 2.2) vmax = 0; // don't run anyone over
+          v.v += Math.max(-12 * dt, Math.min(6 * dt, vmax - v.v)); u.x += fx * v.v * dt; u.z += fz * v.v * dt; u.arrived = false; } } }
+    else if (SCENE.has(u.state)) { v.v = 0; // stopped, parking brake on, crew out
+      if (!v.out) { v.out = true; for (const id of u.crew) { const c = citizens[id]; if (!c || c.body || !LF.canAct(c) || (c.duty && c.duty.state === 'injured')) continue; const w = walkers.addAt(c, door.x + (Math.random() - .5), door.z + (Math.random() - .5), crewLook(c, u)); if (w) { w.crew = u.id; w.cop = u.kind === 'police'; v.crew.push(w); } } }
+      v.gT -= dt; if (v.gT <= 0) { v.gT = .5; const pat = u.patient != null ? citizens[u.patient] : null; const at = pat && pat.down ? pat.down : I ? { x: I.x, z: I.z } : { x: u.x, z: u.z };
+        v.crew.forEach((w, i) => { if (w.ko) return; const s = i ? 1 : -1;
+          if (u.kind === 'police') w.goal = u.state === 'securing' ? { x: door.x + fx * 2.5 * s, z: door.z + fz * 2.5 * s, r: .6, lx: at.x, lz: at.z, t: 5 } : { x: at.x + 2.2 * s, z: at.z + 1.4, r: .7, lx: at.x, lz: at.z, t: 5, pose: i ? 'phone' : null };
+          else w.goal = { x: at.x + .85 * s, z: at.z + .3 * s, r: .35, run: true, pose: 'kneel', lx: at.x, lz: at.z, t: 5 }; }); } }
+    else if (u.state === 'clearing' || u.state === 'handoff') { v.v = 0; for (const w of v.crew) if (!w.ko && (!w.goal || !w.goal.enter)) w.goal = { x: door.x, z: door.z, r: .8, enter: true, t: 90 }; }
+    const [ox, oz] = laneOff(v.rot, SCENE.has(u.state) || u.state === 'clearing' ? 2.6 : 1.7); v.g.position.set(u.x + ox, 0, u.z + oz); v.g.rotation.y = v.rot;
+    if (v.g.userData.bar) P.policeLights(v.g, u.state !== 'returning' && u.state !== 'handoff', t); }
+  // patrol cars in traffic carry their unit's position (dispatch picks the nearest)
+  for (const c of traffic.list) if (c.unit && c.x != null) { const u = LF.units().find(q => q.id === c.unit); if (u && u.state === 'patrol') { u.x = c.x; u.z = c.z; } }
+  // officers walking back to a patrol car get in, and only then does it drive
+  for (let i = boarding.length - 1; i >= 0; i--) { const b = boarding[i]; if (!traffic.list.includes(b.car)) { boarding.splice(i, 1); continue; }
+    if (!walkers.list.includes(b.w)) { const o = b.w.cit; if (!o.body && LF.canAct(o) && !b.w.ko) { b.car.seats[0] = o.id; o.inCar = b.car.id; b.car.halt = false; b.car.lights = false; } boarding.splice(i, 1); } } }
+// one step of the street without drawing it (tests drive whole scenarios through the same code the frame runs)
+function worldStep(dt) { const paused = mgActive || speed === 0; if (!paused) { advance(dt * speed / 6, { outside: !interior }); lifeFrame(dt * speed); } tickFx(dt);
+  if (!interior) { const f = driving ? driving.mesh.position : player.g.position; walkers.update(dt, f.x, f.z, Sim.hourOf(), Sim.dayIndex(), .8, traffic.list.filter(c => c.x != null), copWant(), inView);
+    traffic.update(dt, f.x, f.z, .8, [{ x: f.x, z: f.z, r: .45 }], inView); updatePolice(dt); } }
+// time skips: units leave the screen and the far simulation runs the elapsed time
+function lifeSkip(mins) { for (const u of LF.units()) { const v = unitVis.get(u.id); if (v) dropUnit(u, v); } let s = mins * 6; while (s > 0) { const st = Math.min(s, 30); LF.update(st); s -= st; } }
+
+// what people near the player notice on their own: a body on the ground, an officer who remembers your face
+let lifeT = 0;
+function lifeFrame(dt) { LF.update(dt); unitFrame(dt); lifeT -= dt; if (lifeT > 0) return; lifeT = 1;
+  if (interior) return;
+  for (const w of walkers.list) { const c = w.cit;
+    // bodies: whoever walks past and sees one may call it in
+    if (w.ko && w.ko.phase === 'down' && LF.isDown(c)) { const I = lastInc(c); if (I && I.open && I.status === 'unreported' && !(w.seenT > S.t - 1)) { w.seenT = S.t; LF.perceive({ kind: c.alive === false ? 'body' : 'down', x: w.ko.cx, z: w.ko.cz, inc: I.id, actor: null, victim: c.id, sight: 24, again: true, what: c.alive === false ? 'a body' : 'someone down' }); } continue; }
+    if (w.ko || w.crew || w.ctl) continue;
+    // someone who ran over to help and is kneeling by a bleeding person puts pressure on the wound
+    if (w.goal && w.goal.pose === 'kneel' && Math.hypot(w.goal.x - w.px, w.goal.z - w.pz) < 1.4) { for (const q of walkers.list) if (q.ko && q.cit.health && q.cit.health.bleed != null && Math.hypot(q.ko.cx - w.goal.lx, q.ko.cz - w.goal.lz) < 2.5) LF.firstAid(q.cit, c.id); }
+    // an officer hurt on duty doesn't go back to patrol: radio it in, then leave the street
+    if (w.cop && c.duty && c.duty.state === 'injured' && !w.goal) { if (!w.radioed) { w.radioed = true; w.goal = { x: w.px, z: w.pz, r: 50, pose: 'phone', t: 25 }; } else { let best = null, bd = 80; for (const L of W.nearby(W.world.doorGrid, w.px, w.pz)) { const d = Math.hypot(L.door.x - w.px, L.door.z - w.pz); if (d < bd) { bd = d; best = L; } } w.goal = best ? { x: best.door.x, z: best.door.z, r: .9, enter: true, t: 60 } : { x: w.px, z: w.pz, r: 50, pose: 'phone', t: 30 }; } continue; }
+    // recognition: an officer (or anyone you hurt) who sees the face they remember acts on it
+    if (w.cop && !chase && !driving) { const d = Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z); if (d > 28 || !losClear(w.g.position.x, w.g.position.z, player.x, player.z)) continue;
+      const key = S.masked ? 'desc:' + N.description().key : 'player'; const m = (c.mem || []).find(m => m.kind === 'victim' && m.perp === key && !(m.acted > S.t - 10));
+      if (m) { m.acted = S.t; const I = LF.incById(m.inc); let cs = I && I.caseId != null ? S.cases.find(x => x.id === I.caseId) : null;
+        if (!cs) cs = S.cases.filter(x => !x.closed && /police officer/i.test(x.kind)).pop(); if (cs) { cs.ev += 2; cs.named = cs.named || key === 'player'; Sim.hooks.copSaw(cs, { w }); notify(`Officer ${surname(c)} knows you — the one who put them down.`, 'bad'); } } } } }
+
+// ---- searching a body: what they actually carry, taken once ----
+function nearestBody() { let b = null, bd = 1.9; const list = interior ? interior.people : walkers.list; for (const w of list) { if (!w.ko || !w.cit || !LF.isDown(w.cit) && w.cit.alive !== false) continue; const d = Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z); if (d < bd) { bd = d; b = w; } } return b; }
+function lootPanel(w) { const c = w.cit, dead = c.alive === false, inv = LF.inventoryOf(c);
+  const sub = dead ? `${c.name} is dead.` : `${c.name} is unconscious${LF.health(c).state === 'critical' ? ', bleeding badly' : ''}.`;
+  const items = inv.map(it => ({ label: it.kind === 'wallet' ? `Wallet${it.cash ? ' — ' + Sim.fmtMoney(it.cash) : ' (empty)'}` : it.name, right: it.kind === 'gun' ? 'a police weapon' : it.value ? '~' + Sim.fmtMoney(it.value) : '', fn: () => {
+    const r = LF.take(it, { list: inv, desc: c.name }); if (!r.ok) return notify(r.why === 'gone' ? 'It\'s gone.' : r.why, 'warn'); LF.robbed(c, it);
+    if (it.kind === 'gun' && it.gun) { const g = S.items.pop(); GN.give(it.gun, { loaded: 15, hist: true, street: true }); notify('You take the officer\'s gun. That is a very serious crime.', 'bad'); }
+    if (!w.searched) { w.searched = true; Sim.crime(dead ? 'Looting a body' : 'Theft from a person', dead ? 3 : 2, crimeCtx('the street', { victim: c.id, sight: 14 })); }
+    if (!dead && !LF.conscious(c)) Sim.makeNemesis(c, 'you robbed them while they were out', 2, { named: false, say: false, face: false });
+    A.sfx('click'); lootPanel(w); } }));
+  panel(dead ? 'Searching the body' : `Searching ${c.name.split(' ')[0]}`, sub, [...items, { label: inv.length ? 'Leave the rest' : 'Nothing else on them', fn: closePanel }]); }
+
 let collapsing = false;
-async function collapse() { if (collapsing) return; collapsing = true; if (driving) exitCar(); if (interior) exitLot(); const h = M.nearestLot(player.x, player.z, L => L.type === 'hospital' || L.type === 'clinic'); await skip(12 * 60, `You collapsed. You wake up at ${h.name}.`); S.stats.Condition = 5; S.injury = 0; S.ill = 0; S.needs.hunger = 55; S.needs.warmth = 90; S.needs.energy = 60; player.x = h.door.x + h.door.nx * 2; player.z = h.door.z + h.door.nz * 2; notify('Care was free. The time wasn\'t.', 'warn'); collapsing = false; }
+async function collapse() { if (collapsing) return; collapsing = true; if (driving) exitCar(); if (interior) exitLot(); const h = M.nearestLot(player.x, player.z, L => L.type === 'hospital' || L.type === 'clinic'); await skip(12 * 60, `You collapsed. You wake up at ${h.name}.`); S.stats.Condition = 5; S.injury = Math.round(S.injury * .5 * 10) / 10; S.misc.treated = { day: Sim.dayIndex() }; S.ill = 0; S.needs.hunger = 55; S.needs.warmth = 90; S.needs.energy = 60; player.x = h.door.x + h.door.nx * 2; player.z = h.door.z + h.door.nz * 2; notify('Care was free. The time wasn\'t.', 'warn'); collapsing = false; }
 frame();
-window.__vita = { get S() { return S; }, N, GG, EM, GN, cycleGun, gunCounter, streetGuns, setFire: v => { fireHeld = v; }, punch: () => punch(), doAct: a => doAct(a), aim: () => aimTarget, seam: () => seam, shooters: () => shooters, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, connectPanel, burnerOpen: () => { $("phone").classList.remove("hide"); openApp("Burner"); }, bizFront, showHelp, toggleSheet, buyFrom, toggleMask, crimeCtx, nearestCop, ranRed, carjack, chase: () => chase, pad, M, Sim, P, W, PR, SG, scene, renderer, camera, get camFocus() { return camFocus; }, player: () => player, setSpeed, enterLot, tryEnter, runMini, interior: () => interior, ST, talk: c => talkTo(c), exitLot: () => exitLot(), walkers, traffic, parked: () => parkedMeshes, carMesh: () => carMesh, driving: () => driving, step: dt => updatePlayer(dt), input, stick, enterOwn: () => enterCar('own'), exitCar: () => exitCar(), giveCar: id => { S.car = { spec: id || P.CARS[3].id, color: 0xd62828, fuel: 1, damage: 0 }; spawnOwnCar(); }, hitPed: (w, v) => hitPedestrian(w, { v, rot: Math.atan2(w.g.position.x - player.x, w.g.position.z - player.z), data: {} }, 0) };
+window.__vita = { worldStep: (dt, n = 1) => { for (let i = 0; i < n; i++) worldStep(dt); }, wound: (t, r) => wound(t, r), koOfficer: w => koOfficer(w), breakIn: L => breakIn(L), hitPed: (w, d, lx) => hitPedestrian(w, d, lx), computePrompt: () => computePrompt(), boarding, LF, lifeFrame: d => lifeFrame(d), unitVis, lootPanel, nearestBody, burglePanel, containerPanel, worldPos, get S() { return S; }, N, GG, EM, GN, cycleGun, gunCounter, streetGuns, setFire: v => { fireHeld = v; }, punch: () => punch(), doAct: a => doAct(a), aim: () => aimTarget, seam: () => seam, shooters: () => shooters, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, connectPanel, burnerOpen: () => { $("phone").classList.remove("hide"); openApp("Burner"); }, bizFront, showHelp, toggleSheet, buyFrom, toggleMask, crimeCtx, nearestCop, ranRed, carjack, chase: () => chase, pad, M, Sim, P, W, PR, SG, scene, renderer, camera, get camFocus() { return camFocus; }, player: () => player, setSpeed, enterLot, tryEnter, runMini, interior: () => interior, ST, talk: c => talkTo(c), exitLot: () => exitLot(), walkers, traffic, parked: () => parkedMeshes, carMesh: () => carMesh, driving: () => driving, step: dt => updatePlayer(dt), input, stick, enterOwn: () => enterCar('own'), exitCar: () => exitCar(), giveCar: id => { S.car = { spec: id || P.CARS[3].id, color: 0xd62828, fuel: 1, damage: 0 }; spawnOwnCar(); }, hitPed: (w, v) => hitPedestrian(w, { v, rot: Math.atan2(w.g.position.x - player.x, w.g.position.z - player.z), data: {} }, 0) };
 
 // ---------- Story hooks, quick bar, audio unlock ----------
 document.querySelectorAll('#quick [data-q]').forEach(b => b.onclick = () => { A.sfx('click'); ({ p: togglePhone, m: toggleBigMap, c: toggleSheet, h: showHelp })[b.dataset.q](); });

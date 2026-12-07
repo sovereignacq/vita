@@ -104,13 +104,18 @@ export function playAct(g, kind, dur) { g.userData.act = { kind, t: 0, dur: dur 
 const BASE_CLIP = { fight: 'Fighting_Idle', aim: 'Idle', aim2: 'Rifle_Aiming_Idle', phone: 'Texting_While_Standing', sit: 'Sitting_Idle', drive: 'Driving', talk: 'Talking', carry: 'Box_Idle' };
 export function busy(g) { return !!(g.userData.act || g.userData.ko); }
 
+// kneeling beside someone on the ground (paramedics, a friend checking on them): no capture clip for it, so it's posed
+function kneel(R) { R.hips.position.y = .5; R.hips.rotation.set(0, 0, 0); R.torso.rotation.set(.45, 0, 0); R.head.rotation.set(.35, 0, 0);
+  R.legs[0].hip.rotation.x = -1.45; R.legs[0].knee.rotation.x = 1.55; R.legs[1].hip.rotation.x = .05; R.legs[1].knee.rotation.x = 1.6;
+  R.arms.forEach((a, i) => { a.sh.rotation.x = -.95 + Math.sin(performance.now() / 300 + i) * .12; a.sh.rotation.z = (i ? -1 : 1) * .12; a.el.rotation.x = -.5; }); }
 export function animateHuman(g, phase, speed, dt, pose) {
   const R = g.userData.rig; if (!R) return; const now = performance.now() / 1000 + g.id * .37;
   // skinned citizens move with motion capture; the knockdown model below still throws and lays the body
   if (R.skinned && !g.userData.noClips && AN.drive(g, dt, pose === 'sit' ? 0 : speed, BASE_CLIP[pose] || 'Idle')) { R.hips.rotation.set(0, 0, 0);
     const act = g.userData.act; if (act) { act.t += dt; if (act.t >= act.dur) g.userData.act = null; }
     if ((pose === 'aim' || pose === 'aim2') && g.userData.gun) poseGun(g, g.userData.aimPitch || 0);
-    if (g.userData.ko) koPose(g, R); return; }
+    if (pose === 'kneel' && !g.userData.ko) kneel(R); if (g.userData.ko) koPose(g, R); return; }
+  if (pose === 'kneel') return kneel(R);
   if (pose === 'sit') { R.hips.position.y = .5; R.hips.rotation.set(0, 0, 0); R.torso.rotation.set(.05, 0, 0); R.legs.forEach(l => { l.hip.rotation.x = -1.5; l.knee.rotation.x = 1.5; }); R.arms.forEach(a => { a.sh.rotation.x = -.4; a.sh.rotation.z = 0; a.el.rotation.x = -.6; }); R.head.rotation.set(0, Math.sin(now * .3) * .25, 0); return; }
   const A = Math.min(.78, speed * .135), run = clamp01((speed - 3.6) / 2.4);
   // legs: hip swing; knee folds during the swing phase (peaks as the leg passes under the body), slight flex in stance
@@ -252,8 +257,17 @@ export function policeLivery(root) { const u = root.userData, g = u.body, w = u.
   const r = lbRed(), b = lbBlue(); const lr = new THREE.Mesh(boxGeo, r); lr.scale.set(w * .34, .08, .2); lr.position.set(-w * .19, u.ht + .1, l * .02); g.add(lr); const lb = new THREE.Mesh(boxGeo, b); lb.scale.set(w * .34, .08, .2); lb.position.set(w * .19, u.ht + .1, l * .02); g.add(lb);
   const push = new THREE.Mesh(boxGeo, trimMat); push.scale.set(w * .6, .3, .08); push.position.set(0, .5, l / 2 + .14); g.add(push);
   u.bar = { r, b }; u.police = true; return root; }
+// an ambulance: white van, red stripe, light bar, box body (EMS); the Medical Examiner's van is plain and dark
+export function emsLivery(root, coroner = false) { const u = root.userData, g = u.body, w = u.wid, l = u.len;
+  const stripe = new THREE.MeshStandardMaterial({ color: coroner ? 0x3a3f46 : 0xc0161c, roughness: .5 }); for (const s of [-1, 1]) { const m = new THREE.Mesh(boxGeo, stripe); m.scale.set(.02, .16, l * .9); m.position.set(s * (w / 2 + .006), u.hb - .2, 0); g.add(m); }
+  if (coroner) { u.coroner = true; return root; }
+  const box = new THREE.Mesh(boxGeo, new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: .4 })); box.scale.set(w * 1.02, .32, l * .5); box.position.set(0, u.ht - .02, -l * .2); g.add(box);
+  const r = lbRed(), b = lbBlue(); const lr = new THREE.Mesh(boxGeo, r); lr.scale.set(w * .36, .09, .2); lr.position.set(-w * .2, u.ht + .19, l * .08); g.add(lr); const lb = new THREE.Mesh(boxGeo, r === b ? b : lbRed()); lb.scale.set(w * .36, .09, .2); lb.position.set(w * .2, u.ht + .19, l * .08); g.add(lb);
+  u.bar = { r, b: lb.material }; u.ems = true; return root; }
 export function policeLights(root, on, t) { const bar = root.userData.bar; if (!bar) return; const ph = on ? ((t * 7) | 0) % 4 : -1;
   bar.r.color.setHex(ph === 0 || ph === 1 ? 0xff2020 : 0x3a0606); bar.b.color.setHex(ph === 2 || ph === 3 ? 0x2a5cff : 0x06123a); }
+export const EMS_LOOK = { uniform: true, top: '#e9edf2', pants: '#1b2433', shoes: '#0c0c0c', coat: false };
+export const ME_LOOK = { uniform: true, top: '#3a3f46', pants: '#22262c', shoes: '#0c0c0c', coat: false };
 export const COP_LOOK = { uniform: true, top: '#1c2b48', pants: '#161e31', shoes: '#0c0c0c', coat: false };
 // sprung-body motion: pitch under braking/acceleration, roll in corners, a little bounce. a = {long, lat} accel (m/s²)
 export function carSuspension(m, along, alat, dt) { const u = m.userData, s = u.susp || (u.susp = { p: 0, r: 0, vp: 0, vr: 0, h: 0, vh: 0 });
@@ -326,6 +340,8 @@ const ZW = z => M.ZONES[z].wealth; let SHELTER = null;
 // where is this citizen at this hour? 'home' | 'work' | 'out' | 'leisure'
 export function citizenState(c, hour, day) {
   if (!c.alive) return 'gone'; if (c.jailed) return 'jail';
+  if (c.health) { const hs = c.health.state; // the body's state comes before the timetable (life.js)
+    if (hs === 'hospital') return 'hospital'; if (['down', 'out', 'critical', 'care', 'transport'].includes(hs)) return 'down'; if (hs === 'severe' || hs === 'recovering' || (c.duty && c.duty.state === 'injured')) return 'home'; }
   const role = c.role || 'worker', h = (hour + c.id * .37) % 4, wd = (day + 6) % 7, wk = wd !== 0 && wd !== 6; // wd: 0 Sunday .. 6 Saturday (sim.dateOf)
   if (role === 'hustler') { if (hour >= 4 && hour < 11.5) return 'home'; return h < 3.3 ? 'out' : 'home'; } // late nights, late mornings
   if (role === 'unhoused') return hour >= 21.5 || hour < 7 ? 'home' : 'out'; // the shelter at night, the street all day
@@ -369,7 +385,7 @@ export class Walkers {
     if (!ok) return;
     const [ax, az] = M.parseNode(a); const [r, c] = M.toCell(ax, az); const z = M.zoneAt(r, c);
     // pick a citizen who lives within reach and is out right now
-    const loc = localCitizens(r, c); let cit = cop ? this.pickOfficer() : null; if (!cop) for (let k = 0; k < 40; k++) { const pool = k < 30 && loc.length ? loc : citizens; const cc = pool[(Math.random() * pool.length) | 0]; const hl = M.lots[cc.home]; if (cc.body || !cc.alive) continue; if (Math.abs(hl.r - r) + Math.abs(hl.c - c) > 7 && k < 30) continue; const s = citizenState(cc, hour, day); if (s === 'out' || s === 'leisure' || (k > 30 && s !== 'home')) { cit = cc; break; } }
+    const loc = localCitizens(r, c); let cit = cop ? this.pickOfficer() : null; if (!cop) for (let k = 0; k < 40; k++) { const pool = k < 30 && loc.length ? loc : citizens; const cc = pool[(Math.random() * pool.length) | 0]; const hl = M.lots[cc.home]; if (cc.body || !cc.alive) continue; if (Math.abs(hl.r - r) + Math.abs(hl.c - c) > 7 && k < 30) continue; if (cc.inCar || (cc.health && cc.health.state !== 'ok' && cc.health.state !== 'hurt' && cc.health.state !== 'recovering')) continue; const s = citizenState(cc, hour, day); if (s === 'out' || s === 'leisure' || (k > 30 && s !== 'home')) { cit = cc; break; } }
     if (!cit) return; const g = makeHuman(cop ? { ...cit.look, ...COP_LOOK } : cit.look); this.scene.add(g); cit.body = g;
     this.list.push(this.fresh({ cit, g, a, b, t, side: Math.random() < .5 ? -1 : 1, speed: cop ? 1.15 : 1.2 + Math.random() * .5, phase: Math.random() * 6, stop: 0, flee: 0, cop }));
   }
@@ -377,7 +393,7 @@ export class Walkers {
   // somebody steps out of a door a little way off: a shop letting out, a neighbour heading out
   spawnFromDoor(px, pz, hour, day, view) { const lots = doorsNear(px, pz, 95).filter(L => { const d = Math.hypot(L.door.x - px, L.door.z - pz); return d > 22 && goesIn(L, hour) && (!view || !view(L.door.x, L.door.z) || d > 90); }); if (!lots.length) return false;
     const L = lots[(Math.random() * lots.length) | 0]; const loc = localCitizens(L.r, L.c); let cit = null;
-    for (let k = 0; k < 30; k++) { const pool = k < 22 && loc.length ? loc : citizens; const cc = pool[(Math.random() * pool.length) | 0]; if (cc.body || !cc.alive || cc.jailed) continue; const s = citizenState(cc, hour, day); if (s === 'out' || s === 'leisure') { cit = cc; break; } }
+    for (let k = 0; k < 30; k++) { const pool = k < 22 && loc.length ? loc : citizens; const cc = pool[(Math.random() * pool.length) | 0]; if (cc.body || cc.inCar || !cc.alive || cc.jailed || (cc.health && !['ok', 'hurt', 'recovering'].includes(cc.health.state))) continue; const s = citizenState(cc, hour, day); if (s === 'out' || s === 'leisure') { cit = cc; break; } }
     if (!cit) return false; const w = this.addAt(cit, L.door.x, L.door.z); if (w) { this.fresh(w); w.from = L.id; } return !!w; }
   prime(px, pz, hour, day, target) { let n = 0; for (let k = 0; k < target * 3 && this.list.filter(w => !w.cop).length < target; k++) { this.spawnNear(px, pz, hour, day, false, { min: 12, max: 195, any: true }); n++; } for (const w of this.list) w.life = Math.random() * 200; }
   // officers come from the precincts' rosters; a beat cop is a real citizen with a name and a memory
@@ -388,12 +404,16 @@ export class Walkers {
     if (!this.primed || jump > 120) { this.primed = true; this.prime(px, pz, hour, day, target); }
     if (cops < copWant && Math.random() < .05) this.spawnNear(px, pz, hour, day, true, { view });
     else if (this.list.length - cops < target && Math.random() < .3) { if (!(Math.random() < .4 && this.spawnFromDoor(px, pz, hour, day, view))) this.spawnNear(px, pz, hour, day, false, { view }); }
+    this.bodyT = (this.bodyT || 0) - dt; if (this.bodyT <= 0) { this.bodyT = 1; for (const c of WH.bodies(px, pz, 200)) if (!c.body) this.placeBody(c); }
     // two people who know each other's faces stop for a word
     this.chatT -= dt; if (this.chatT <= 0) { this.chatT = .5; for (const a of this.list) { if (a.cop || a.ko || a.ctl || a.enter || a.flee > 0 || a.stop > 0 || a.px == null) continue; for (const b of this.list) { if (b === a || b.cop || b.ko || b.ctl || b.enter || b.flee > 0 || b.stop > 0 || b.px == null) continue; if (Math.hypot(a.px - b.px, a.pz - b.pz) < 2.2 && Math.random() < .25) { const T = 5 + Math.random() * 9; a.stop = b.stop = T; a.face = { r: Math.atan2(b.px - a.px, b.pz - a.pz), t: T }; b.face = { r: Math.atan2(a.px - b.px, a.pz - b.pz), t: T }; a.pose = b.pose = null; break; } } } }
     for (let i = this.list.length - 1; i >= 0; i--) { const w = this.list[i];
-      if (w.ko) { const r = stepKO(w, dt); animateHuman(w.g, 0, 0, dt); // knocked down: physics owns the body
-        if (w.ko && w.ko.stay && w.ko.phase === 'down' && w.ko.downT > 14) { w.cit.body = null; this.scene.remove(w.g); this.list.splice(i, 1); continue; }
-        if (r === 'up') { const p = this.pathPos(w); w.off = { x: w.g.position.x - p.x, z: w.g.position.z - p.z }; w.px = w.g.position.x; w.pz = w.g.position.z; w.rot = w.g.rotation.y; w.flee = 7; w.stop = 0; }
+      if (w.ko) { const held = WH.held(w.cit); if (w.ko.phase !== 'up') w.ko.stay = held || w.ko.dead; // health decides who gets up, not a timer
+        const r = stepKO(w, dt); animateHuman(w.g, 0, 0, dt); // knocked down: physics owns the body
+        // a body that stays down stays in the world: its place is written to the citizen's record
+        if (w.ko && w.ko.phase === 'down' && held) w.cit.down = { x: w.ko.cx, z: w.ko.cz, rot: w.g.rotation.y, lie: w.ko.lie, side: w.ko.side, uniform: w.cop || undefined };
+        if (w.ko && Math.hypot(w.g.position.x - px, w.g.position.z - pz) > 235) { if (held) w.cit.down = { x: w.ko.cx, z: w.ko.cz, rot: w.g.rotation.y, lie: w.ko.lie ?? -Math.PI / 2, side: w.ko.side || 1, uniform: w.cop || undefined }; this.remove(i); continue; } // unloaded, not deleted
+        if (r === 'up') { w.cit.down = null; const p = this.pathPos(w); w.off = { x: w.g.position.x - p.x, z: w.g.position.z - p.z }; w.px = w.g.position.x; w.pz = w.g.position.z; w.rot = w.g.rotation.y; w.flee = 7; w.stop = 0; }
         if (w.ko || Math.hypot(w.g.position.x - px, w.g.position.z - pz) < 220) continue; }
       if (w.ctl) { w.g.position.set(w.px, .14, w.pz); w.g.rotation.y = w.rot; w.phase += gaitRate(w.cur || 0) * dt; animateHuman(w.g, w.phase, w.cur || 0, dt, w.pose); continue; } // game.js steers them
       if (w.cop && w.flee > 0) w.flee = 0;
@@ -401,6 +421,11 @@ export class Walkers {
       if (w.cit.gang && !w.cop && !(w.flee > 0) && !(w.stop > 0) && !w.enter && Math.random() < dt * .025) { w.stop = 25 + Math.random() * 50; w.pose = Math.random() < .3 ? 'phone' : null; }
       // done being out: head for a door close by (their errand, a shop that's open, home) and go in
       if (!w.cop && !(w.flee > 0) && !(w.stop > 0) && !w.face) { w.life -= dt; if (w.life < 0 && !w.enter && w.px != null) { const doors = doorsNear(w.px, w.pz, 14).filter(L => goesIn(L, hour) && L.id !== w.from && ![.25, .5, .75].some(f => M.onRoad(w.px + (L.door.x - w.px) * f, w.pz + (L.door.z - w.pz) * f, 0))); if (doors.length) { const L = doors[(Math.random() * doors.length) | 0]; w.enter = { x: L.door.x, z: L.door.z }; } else w.life = 15; } }
+      if (w.goal) { const G = w.goal, gx = G.x - w.px, gz = G.z - w.pz, gd = Math.hypot(gx, gz), sp2 = G.run ? 3.4 : 1.4; G.t -= dt;
+        if (gd > (G.r ?? 1.2)) { const st = Math.min(gd, sp2 * dt); w.px += gx / gd * st; w.pz += gz / gd * st; w.rot += wrapA(Math.atan2(gx, gz) - w.rot) * (1 - Math.exp(-dt * 8)); w.cur = sp2; w.pose = G.movePose || null; }
+        else { w.cur = 0; w.pose = G.pose || null; if (G.lx != null) w.rot += wrapA(Math.atan2(G.lx - w.px, G.lz - w.pz) - w.rot) * (1 - Math.exp(-dt * 6)); if (G.enter) { this.remove(i); continue; } }
+        w.g.position.set(w.px, .14, w.pz); w.g.rotation.y = w.rot; w.phase += gaitRate(w.cur) * dt; animateHuman(w.g, w.phase, w.cur, dt, w.pose);
+        if (G.t <= 0) { w.goal = null; w.pose = null; this.release(w); } continue; }
       if (w.enter) { const ex = w.enter.x - w.px, ez = w.enter.z - w.pz, ed = Math.hypot(ex, ez); if (ed < .5) { this.remove(i); continue; } const st = Math.min(ed, 1.35 * dt); w.px += ex / ed * st; w.pz += ez / ed * st; w.rot += wrapA(Math.atan2(ex, ez) - w.rot) * (1 - Math.exp(-dt * 8)); w.g.position.set(w.px, .14, w.pz); w.g.rotation.y = w.rot; w.cur = 1.35; w.phase += gaitRate(1.35) * dt; animateHuman(w.g, w.phase, 1.35, dt, w.pose); continue; }
       const sp = w.flee > 0 ? 4.5 : w.stop > 0 ? 0 : w.speed; w.flee -= dt; w.stop -= dt;
       // walk a continuous sidewalk line: each block runs from u0 to len+ext, where ext/u0 make the two sidewalk lines
@@ -425,7 +450,7 @@ export class Walkers {
       const want = w.face ? w.face.r : mv > dt * .25 ? Math.atan2(mvx, mvz) : w.rot; if (w.face) { w.face.t -= dt; if (w.face.t <= 0) w.face = null; }
       w.rot += wrapA(want - w.rot) * (1 - Math.exp(-dt * 9)); w.g.position.set(w.px, .14, w.pz); w.g.rotation.y = w.rot;
       const vNow = dt > 0 ? mv / dt : 0; w.cur = (w.cur ?? sp) + (Math.min(vNow, 6) - (w.cur ?? sp)) * (1 - Math.exp(-dt * 6)); w.phase += gaitRate(w.cur) * dt; animateHuman(w.g, w.phase, w.cur, dt, w.pose);
-      const d = Math.hypot(x - px, z - pz); if ((d > 220 && (!view || !view(x, z) || d > 300)) || !w.cit.alive) { this.remove(i); }
+      const d = Math.hypot(x - px, z - pz); if ((d > 220 && (!view || !view(x, z) || d > 300))) { this.remove(i); }
     }
   }
   at(w, S1, u) { const off = (hw + 2) * w.side; return { x: S1.ax + S1.dx * u - S1.dz * off, z: S1.az + S1.dz * u + S1.dx * off }; }
@@ -443,6 +468,9 @@ export class Walkers {
     const S1 = this.seg(a, b); const u = Math.max(0, Math.min(S1.len, (x - ax) * S1.dx + (z - az) * S1.dz)); const side = (-(x - ax) * S1.dz + (z - az) * S1.dx) >= 0 ? 1 : -1;
     if (cit.body) return null; const g = makeHuman(look || cit.look); this.scene.add(g); cit.body = g; const w = { cit, g, a, b, t: u / S1.len, side, speed: look && look.uniform ? 1.15 : 1.3, phase: 0, stop: 0, flee: 0, cop: !!(look && look.uniform) };
     const p = this.pathPos(w); w.off = { x: x - p.x, z: z - p.z }; w.px = x; w.pz = z; w.rot = Math.atan2(S1.dx, S1.dz); g.position.set(x, .14, z); this.list.push(w); return w; }
+  // a body that was unloaded (player went away, or a building was entered) comes back exactly where it lay
+  placeBody(cit) { const d = cit.down; if (!d || cit.body) return null; const w = this.addAt(cit, d.x, d.z, d.uniform ? { ...cit.look, ...COP_LOOK } : null); if (!w) return null; knock(w, 0, 0, 0, { stay: true, down: 1e9 }); const k = w.ko; k.dead = cit.alive === false;
+    k.phase = 'down'; k.downT = 99; k.vy = 0; k.vx = k.vz = 0; k.lie = d.lie ?? -Math.PI / 2; k.tilt = k.lie; k.side = d.side || 1; k.cx = d.x; k.cz = d.z; k.cy = k.base + .16 * w.g.scale.y; w.g.rotation.y = d.rot || 0; stepKO(w, 0); return w; }
   turnBack(w) { if (w.ctl || w.ko) return; const t = Math.max(0, Math.min(1, w.t)); [w.a, w.b] = [w.b, w.a]; w.t = 1 - t; w.side = -w.side; w.n = null; w.u = null; }
   release(w) { const x = w.px, z = w.pz; const a = M.nearestNode(x, z);
     const [ax, az] = M.parseNode(a); let b = null, best = -1e9; for (const k of M.nodes.get(a)) { const [bx, bz] = M.parseNode(k); const l = Math.hypot(bx - ax, bz - az) || 1; const t = ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l; if (t > best) { best = t; b = k; } }
@@ -464,6 +492,12 @@ export function carsOverlap(ax, az, ar, aw, al, bx, bz, br, bw, bl, m = 0) {
 function nextNode(a, b) { const nb = M.nodes.get(b).filter(k => k !== a); return nb.length ? nb[(Math.random() * nb.length) | 0] : a; }
 function lane(a, b) { const [ax, az] = M.parseNode(a), [bx, bz] = M.parseNode(b); const len = Math.hypot(bx - ax, bz - az) || 1, dx = (bx - ax) / len, dz = (bz - az) / len; return { x0: ax - dz * LANE, z0: az + dx * LANE, dx, dz, len }; }
 export const LANE = 2.4, PARK = 4.9;
+// Traffic asks the shared state who is driving (game.js wires these to life.js): a real citizen for every car, and patrol
+// cars are precinct units on patrol. release() hands the seat back when a car leaves the bubble.
+// Walkers ask the shared state whether a body may get up (held: unconscious, critical, dead and not yet collected) and
+// which bodies lie near the player but aren't drawn (bodies: streamed back in from their records).
+export const WH = { held: cit => false, bodies: (x, z, r) => [] };
+export const TH = { driver: (x, z) => null, adoptPolice: (x, z) => null, release: c => { for (const id of c.seats || []) if (id != null && citizens[id] && citizens[id].inCar === c.id) citizens[id].inCar = null; } };
 export class Traffic {
   constructor(scene) { this.scene = scene; this.list = []; this.ids = 0; this.primed = false; this.last = null; }
   update(dt, px, pz, density, obstacles, view = null) {
@@ -477,8 +511,10 @@ export class Traffic {
         const seen = !prime && view && view(sx, sz) && Math.hypot(sx - px, sz - pz) < 240;
         const clear = !seen && L0.len > 12 && this.list.every(o => Math.hypot((o.x ?? (o.sx ?? 1e9)) - sx, (o.z ?? (o.sz ?? 1e9)) - sz) > 14) && obstacles.every(o => Math.hypot(o.x - sx, o.z - sz) > 8); // never on top of anything, never in plain sight
         const police = this.list.filter(o => o.police).length < (density > .6 ? 2 : 1) && Math.random() < .2;
-        if (clear && police) { const ps = CARS.find(k => k.id === 'camryon') || CARS[0]; const g = policeLivery(makeCar(ps.type, 0x0d0f13)); this.scene.add(g); this.list.push({ g, a, b, t: t0, sx, sz, v: 8.5 + Math.random() * 2, spec: { ...ps, brand: 'SPD', model: 'patrol car' }, color: 0x0d0f13, police: true, id: ++this.ids }); }
-        else if (clear) { const col = CARCOL[(Math.random() * CARCOL.length) | 0]; const g = makeCar(spec.type, col); this.scene.add(g); this.list.push({ g, a, b, t: t0, sx, sz, v: 9 + Math.random() * 4, spec, color: col, id: ++this.ids, cur: prime ? 6 : 0 }); } }
+        // every car on the road has somebody in the driver's seat: a citizen from round here, or a precinct's patrol unit
+        const unit = clear && police ? TH.adoptPolice(sx, sz) : null;
+        if (unit) { const ps = CARS.find(k => k.id === 'camryon') || CARS[0]; const g = policeLivery(makeCar(ps.type, 0x0d0f13)); this.scene.add(g); const id = ++this.ids; this.list.push({ g, a, b, t: t0, sx, sz, v: 8.5 + Math.random() * 2, spec: { ...ps, brand: 'SPD', model: 'patrol car' }, color: 0x0d0f13, police: true, id, unit: unit.id, seats: [unit.crew[0] ?? null] }); if (unit.crew[0] != null) citizens[unit.crew[0]].inCar = id; }
+        else if (clear) { const drv = TH.driver(sx, sz); if (drv != null) { const col = CARCOL[(Math.random() * CARCOL.length) | 0]; const g = makeCar(spec.type, col); this.scene.add(g); const id = ++this.ids; this.list.push({ g, a, b, t: t0, sx, sz, v: 9 + Math.random() * 4, spec, color: col, id, cur: prime ? 6 : 0, seats: [drv], owner: drv }); citizens[drv].inCar = id; } } }
     }
     this.time = (this.time || 0) + dt;
     for (let i = this.list.length - 1; i >= 0; i--) { const c = this.list[i]; if (c.police) policeLights(c.g, c.lights, this.time);
@@ -502,7 +538,7 @@ export class Traffic {
       const turn = Math.abs(wrapA(Math.atan2(L2.dx, L2.dz) - Math.atan2(L1.dx, L1.dz))); const uturn = turn > 2.6; const corner = turn > .3 && rem < 24 ? (uturn ? 2.6 : Math.max(4.5, 11 - turn * 4)) : 99; // slow down for the corner (crawl round a U-turn)
       let sigV = 99; if (SG.SIG.has(c.b) && !(c.pass > 0)) { const st = SG.state(c.b, SG.axisOf(L1.dx, L1.dz)), dist = rem - L2h - SG.STOP; // signals: stop with the front bumper on the line
         if (st.c !== 'g' && dist > -.8 && (st.c === 'r' || dist > c.cur * c.cur / 9 || c.held)) sigV = Math.sqrt(2 * 3.2 * Math.max(0, dist)); }
-      c.held = sigV < 99; const vt = blocked || c.halt ? 0 : Math.min(c.v, corner, sigV), prev = c.cur; c.cur += (vt - c.cur) * (1 - Math.exp(-dt * (vt < c.cur ? (blocked || c.held ? 4.5 : 2.2) : 1.1)));
+      c.held = sigV < 99; const vt = blocked || c.halt || !c.seats || c.seats[0] == null ? 0 : Math.min(c.v, corner, sigV), prev = c.cur; c.cur += (vt - c.cur) * (1 - Math.exp(-dt * (vt < c.cur ? (blocked || c.held ? 4.5 : 2.2) : 1.1)));
       const want = wrapA(Math.atan2(tx - c.x, tz - c.z) - c.rot), maxYr = c.cur / (uturn && rem < 8 ? 2.3 : 5) + .05; c.yr += (Math.max(-maxYr, Math.min(maxYr, want * 3)) - c.yr) * (1 - Math.exp(-dt * 8)); c.rot += c.yr * dt;
       { const nx = c.x + Math.sin(c.rot) * c.cur * dt, nz = c.z + Math.cos(c.rot) * c.cur * dt; let ok = true;
         for (const o2 of this.list) if (o2 !== c && o2.x != null && Math.abs(o2.x - nx) + Math.abs(o2.z - nz) < 9 && carsOverlap(nx, nz, c.rot, W2, L2h, o2.x, o2.z, o2.rot, o2.g.userData.wid / 2, o2.g.userData.len / 2, .05) && !carsOverlap(c.x, c.z, c.rot, W2, L2h, o2.x, o2.z, o2.rot, o2.g.userData.wid / 2, o2.g.userData.len / 2, .05)) { ok = false; break; }
@@ -510,11 +546,14 @@ export class Traffic {
         if (ok) { c.x = nx; c.z = nz; } else c.cur = 0; }
       c.g.position.set(c.x, 0, c.z); c.g.rotation.y = c.rot; const W4 = c.g.userData.wheels; for (const w of W4) w.rotation.x += c.cur * dt / .36; W4[0].rotation.y = W4[1].rotation.y = Math.max(-.5, Math.min(.5, c.yr * c.g.userData.wb / Math.max(1, c.cur)));
       if (dt > 0) carSuspension(c.g, (c.cur - prev) / dt, c.cur * c.yr, dt);
-      { const d = Math.hypot(c.x - px, c.z - pz); if (d > (c.halt ? 600 : 320) && (c.halt || !view || !view(c.x, c.z) || d > 430)) { this.scene.remove(c.g); this.list.splice(i, 1); } }
+      { const d = Math.hypot(c.x - px, c.z - pz); if (d > (c.halt ? 600 : 320) && (c.halt || !view || !view(c.x, c.z) || d > 430)) { this.scene.remove(c.g); this.list.splice(i, 1); TH.release(c); } }
+      c.secured = !!c.halt && c.cur < .25; // halted and stopped: parked, brake set — safe to get out
     }
     for (let i = 0; i < this.list.length; i++) for (let j = i + 1; j < this.list.length; j++) { const a = this.list[i], b = this.list[j]; const dx = b.x - a.x, dz = b.z - a.z, d2 = dx * dx + dz * dz; if (d2 > 9 || d2 < 1e-6) continue; const d = Math.sqrt(d2), push = Math.min(.04, (3 - d) * .5); a.x -= dx / d * push; a.z -= dz / d * push; b.x += dx / d * push; b.z += dz / d * push; a.cur *= .9; b.cur *= .9; a.g.position.set(a.x, 0, a.z); b.g.position.set(b.x, 0, b.z); }
   }
-  clear() { for (const c of this.list) this.scene.remove(c.g); this.list = []; this.primed = false; }
+  clear() { for (const c of this.list) { this.scene.remove(c.g); TH.release(c); } this.list = []; this.primed = false; }
+  // take a car out of traffic (carjacked, adopted by a responder): its record stays with whoever takes it
+  detach(c) { const i = this.list.indexOf(c); if (i >= 0) this.list.splice(i, 1); }
 }
 
 // ---------- Parked cars (persistent, stealable) ----------
