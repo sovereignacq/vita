@@ -9,7 +9,8 @@ Each phase keeps every existing test green and adds its own.
 | Item | Status |
 |---|---|
 | **P0 startup crash (VITA-BUG-0044) + startup safeguards** | **Done**: published in 1796671549-df56; guard message fix (VITA-BUG-0061) in 1796673153-086e |
-| Master Development Log (Google Doc) + repo docs + GitHub sync | In progress |
+| Master Development Log (Google Doc) + repo docs + GitHub sync | Done |
+| **Hold:** no new major development phase until the user's real-device acceptance results for 1796673153-086e arrive | Waiting for the user |
 | **A2. Real-device check** on a phone (portrait and landscape) and on a desktop with a real GPU: frame time, loading time, minigame layout, save after closing the tab | Needs the user's device (VITA-BUG-0060) |
 
 ## Phase A — finish Phase 2 QA

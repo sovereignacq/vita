@@ -19,11 +19,94 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 |---|---|
 | Live artifact version | **1796673153-086e** (commit `cab8856`): crash fix VITA-BUG-0044 + guard fix VITA-BUG-0061 |
 | Previous versions | 1796671549-df56 (`b05318a`, crash fix); 1796620710-48f9 (`a88039f`, had the crash). Full list: `CHANGELOG.md` |
-| Current priority | Real-device check of the fix (VITA-BUG-0060), then Phase B hardening (`ROADMAP.md`) |
-| Rollback checkpoint | `b05318a` (local tag `checkpoint-v1796671549-df56`); before the crash fix: `a88039f` (`checkpoint-v1796620710-48f9`) |
+| Current priority | **Waiting for the user's real-device acceptance test results on 1796673153-086e.** No new major phase until they arrive. VITA-BUG-0060 stays Open until real devices confirm reliable startup and gameplay |
+| Rollback checkpoint | live build `cab8856` (local tag `checkpoint-v1796673153-086e`); previous `b05318a` (`checkpoint-v1796671549-df56`); before the crash fix `a88039f` (`checkpoint-v1796620710-48f9`) |
 | GitHub | `main` = production (the published build), `develop` = development; both pushed at the end of each session. Tags are local only (proxy 403) |
 | Open bugs | see `KNOWN_ISSUES.md` (Open section) |
-| Next steps | real-device check (A2) → B1 world invariants + event journal → B5 save v3 |
+| Next steps | resume from the user's test results (see the latest session entry, "Resume point") → triage and fix → republish. Phase B only after acceptance |
+
+---
+
+## Session — December 7, 2026 (evening): handover for real-device acceptance testing (no new development)
+
+**Status:** the user is running real-device manual acceptance tests on **1796673153-086e** (commit `cab8856`).
+- **No new major development phase starts until the user's gameplay test results arrive** (user instruction).
+- **VITA-BUG-0060 stays Open** until real-device testing confirms reliable startup and gameplay stability.
+  The automated passes recorded in `TEST_RESULTS.md` do **not** count as final player acceptance.
+
+**Resume point (next session):**
+1. Start from the user's real-device test results. Do not repeat the completed crash work or its test runs.
+2. Record each problem the user reports as a new bug from VITA-BUG-0062 on, with device, browser, orientation and steps.
+3. Triage the reports, fix them, then republish. Each publish needs a checkpoint first (current one: `cab8856` / tag `checkpoint-v1796673153-086e`).
+4. Close VITA-BUG-0060 only when the user confirms startup and gameplay are stable on their devices.
+
+**Checkpoint (unchanged since the publish):**
+- Live build 1796673153-086e = commit `cab8856`. Its 26 published files are byte-identical to the repo.
+- GitHub `main` = `develop` = the latest records commit (this entry's commit), with no game code changes after `cab8856`.
+- Rollback targets:
+
+| Tag (local only) | Commit | Build |
+|---|---|---|
+| `checkpoint-v1796673153-086e` | `cab8856` | live: crash fix + guard message fix |
+| `checkpoint-v1796671549-df56` | `b05318a` | crash fix |
+| `checkpoint-v1796620710-48f9` | `a88039f` | Phase 2 (has the loading crash) |
+| `checkpoint-v1796595803-6cfd` | `a2bd213` | Phase 1 |
+| `checkpoint-v1796586584-17c9` | `5f89d27` | first commit |
+
+### Remaining performance limitations (measured in this session; not real devices)
+- **Loading time on slow CPUs:**
+  - phone profile with the CPU 4× slower: title in about 19 s, and the longest single blocking step during loading is 4.5–5.0 s;
+  - CPU 6× slower with the JS heap capped at 512 MB: title in 23.1 s, longest step 6.1 s.
+  - The screen does not update during such a step. The startup guard tolerates it: the watchdog only warns after 90 s with no progress.
+- **Memory:** the whole browser uses about 1.2 GB at the title (peak 1.25 GB), with software rendering on a desktop container.
+  - Phone tab limits (iOS Safari especially) were not reproduced. A real phone may still run out of memory. This is the main thing the device test should show.
+- **Download size:**
+  - about 10.6 MB of game assets: `human.js` 5.3 MB, `props.js` 2.1 MB, `surfaces.js` 1.5 MB, `anims.js` 1.4 MB, `city.js` 0.2 MB;
+  - plus the game code and three.js from `cdn.jsdelivr.net`.
+  - The first load on a slow mobile connection may be long. If the CDN is blocked or offline, the game shows the error box with "Try again".
+- **Frame rate:** not measured on a real GPU. The test container renders at about 1–40 fps in software, so it says nothing about real devices.
+- **Far signs:** storefront signs beyond about 130 m show their trade word (VITA-BUG-0059, by design). Names stream in as you approach. On a slow device they may visibly appear a moment late.
+
+### Modified test assertions and test-script changes (separate from game fixes)
+- **No pre-existing test or assertion in the repository was changed, weakened or skipped.** The older suites (`population`, `life_core`,
+  `phase2_core`, `perf_life`, `scenarios`, `phase2`) ran unchanged.
+- **The new `tests/startup.cjs`** was adjusted while it was being written, each time after a failing run. The full list is in `TEST_RESULTS.md` §5:
+  1. **Movement threshold.** Before: at least 1 m in 6 s. After: the input is held for 9 s, and the player must move at least 0.25 m **and** at least 5× the idle drift measured first.
+     - Reason: software rendering runs at about 1 fps, and the game clamps each frame's step.
+     - This is a looser number than the first draft. Real input is still required.
+  2. **Save comparison.** Before: exact equality. After:
+     - the game clock may only move forward, by less than 2 game hours;
+     - continuously trained stats and skills may differ by less than 0.05;
+     - every other field (money, guns, ammo, items, relationships, cases) must still be identical.
+     - Reason: the game keeps running between the save and the check. This is also looser than the first draft.
+  3. **Stage detection** for the refresh-during-loading test. It now watches the loading message with a MutationObserver instead of polling. This is a method change, not a looser check.
+  4. **A missing file** now gets a 404 from the test server instead of crashing the test runner. This is test infrastructure only.
+  5. **The old-build save step** also calls the game's own `Sim.save()`, because builds before Phase 2 had no save on close.
+  6. **Added (stricter):** a missing game file while the engine loads must show "Could not load the game files" (VITA-BUG-0061).
+- **Legacy diagnostic scripts:** these live in the session scratchpad, not in the repository, and were not changed.
+  - `money3` stopped on its own known flaw: it clicks a sell button the game correctly hides for under-18s and hustlers.
+  - A separate scratch copy that skips people without the button was used to show the selling flow works. That copy is not a repository test.
+  - `ui` timed out under CPU contention and was re-run alone.
+
+### GitHub tag permission issue
+- Pushing the checkpoint tags was refused by this environment's git connection with **HTTP 403**. Branch pushes work.
+- The tags exist **only in this session's container**, which is temporary, so they will be lost when it is reclaimed.
+  - The durable record of each checkpoint is the commit hash in the table above and in `CHANGELOG.md`. Those commits are on GitHub.
+- To put the tags on GitHub, either:
+  - allow tag pushes for this environment's GitHub access; or
+  - from your own clone, run `git fetch origin`, create each tag with `git tag <tag> <commit>` using the table above, then `git push origin --tags`.
+- Blocked: tags on GitHub. Not blocked: rollback. Any commit above can be checked out or republished by hash.
+
+### Mixamo licensing concern
+- `assets/anims.js` holds animation data baked from Mixamo animations and retargeted onto the citizen rig (task record: "Mixamo animations: bake + retarget").
+- The repository `sovereignacq/vita` is **public**, so this baked data is publicly downloadable from GitHub, as well as being served with the game.
+- Whether Mixamo's terms allow redistributing animation data this way (as opposed to using it inside a game) has **not been verified**.
+- Nothing was changed. **This is the user's decision.** Options:
+  - confirm the terms allow it;
+  - make the repository private;
+  - keep `assets/anims.js` out of the public repository;
+  - replace the animations with self-made or CC0 ones before any wider release.
+- The concept document's rule "no proprietary code or extracted copyrighted assets" applies.
 
 ---
 

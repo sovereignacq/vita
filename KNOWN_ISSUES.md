@@ -22,7 +22,7 @@ Detailed root-cause write-ups: Phase 1 → `VITA_PROTOTYPE_AUDIT.md` §1, Phase 
 | VITA-BUG-0057 | P3 | Indoor perception: everyone in a room is an observer (walls not ray-tested) | Phase 1 §7 | ROADMAP C |
 | VITA-BUG-0058 | P2 | Implemented but **not verified in a browser**: sleepers waking during a night burglary, officer recognition re-opening a chase, interior bodies on re-entry, ME van collection on screen | Logic covered by `life_core.mjs` only | add browser scenarios |
 | VITA-BUG-0059 | P3 | A storefront sign far from the camera shows its trade ("COFFEE", "BAR") rather than its name. Names stream in within about 130 m. | Side effect of the VITA-BUG-0044 fix, by design | — |
-| VITA-BUG-0060 | P2 | Not verified on a real phone or a real GPU (all browser tests use emulation and software rendering) | Environment limit | test on a device |
+| VITA-BUG-0060 | P2 | Not verified on a real phone or a real GPU (all browser tests use emulation and software rendering) | Environment limit. **Stays Open until the user's real-device testing confirms reliable startup and gameplay stability**; automated passes are not player acceptance. User testing 1796673153-086e since December 7, 2026 | user's real-device acceptance test |
 
 ## Resolved
 

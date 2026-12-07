@@ -9,6 +9,8 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
 ## 1796673153-086e — Startup guard: correct "engine" vs "game files" message in the artifact viewer (VITA-BUG-0061)
 - **Date:** December 7, 2026, 19:52 UTC
 - **Commit:** `cab8856` on `develop`. **Rollback checkpoint:** `b05318a`, local tag `checkpoint-v1796671549-df56`.
+- **Checkpoint of this build:** commit `cab8856`, local tag `checkpoint-v1796673153-086e`.
+- **Acceptance:** awaiting the user's real-device test. VITA-BUG-0060 remains Open.
 - **Found by:** opening the published 1796671549-df56 files in the artifact viewer emulator (required test 10). The viewer's
   Content-Security-Policy `connect-src` does not list `cdn.jsdelivr.net` (its `script-src` does), so the guard's `fetch()` probe
   of the engine always failed there: any failed game file would have been reported as "Could not load the 3D engine".
