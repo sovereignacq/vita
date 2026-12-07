@@ -83,7 +83,7 @@ Scenario coverage against the brief:
 | `tests/scenarios.cjs` | **57/57 PASS**, run alone. Two earlier runs made while another browser suite ran at the same time on the 4-core container had timing failures: 54/57 (knockout scenario E: the punch landed late) and 56/57 (scenario E: memory on waking checked before the victim woke). The run alone passed with no change to the game or the test. |
 | `tests/phase2.cjs desktop` | **61/61 PASS** (956 s) |
 | `tests/phase2.cjs mobile` | **16/16 PASS** (210 s) |
-| Legacy diagnostic browser scripts (17) | LEGACY_RESULT |
+| Legacy diagnostic browser scripts (17) | **In progress** (one at a time, 10 min cap each). So far: signals, tut3, play3, mobile clean (exit 0, 0 page errors). ui: desktop, laptop and portrait clean; landscape cut off by the 10 min cap while two other browser suites shared the CPU (the one "error" line is the Node exception from that kill, not a game error) → re-run alone pending. The remaining 12 are NOT RUN yet. |
 
 ### 4. Published artifact (required test 10)
 

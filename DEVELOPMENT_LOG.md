@@ -11,7 +11,7 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 | Repository | https://github.com/sovereignacq/vita (branches `main` = production, `develop` = development) |
 | Playable build (artifact) | https://claude.ai/artifact/UXj5a2GkV56PL1ZbcgEGNB |
 | Concept / design doc | https://docs.google.com/document/d/138WlA4exV5QBU9jeNMBkkfdMeqSlYvrMeTi1xJgBK6Y/edit |
-| Master Development Log (Google Doc) | (filled in when created; see the latest session entry) |
+| Master Development Log (Google Doc) | https://docs.google.com/document/d/1kHUfR7MVavxfWo9Ju_SqkTz6LsJCCz2hXq17g8PvxQg/edit |
 
 ## Dashboard
 
@@ -71,6 +71,9 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
   have been blamed on the engine. Fixed with a module-script probe (`cab8856`), SG gained a missing-game-file check, SG and fresh
   re-run on the exact files (PASS), viewer re-checked (no CSP violation).
 - 1796673153-086e (19:52 UTC) from `cab8856` (only `index.html` changed). Rollback checkpoint `b05318a` / tag `checkpoint-v1796671549-df56`.
+- Created the Google Doc "VITA — Master Development Log, Patch History & Technical Progress" in My Drive, next to the concept
+  document (which is unchanged): https://docs.google.com/document/d/1kHUfR7MVavxfWo9Ju_SqkTz6LsJCCz2hXq17g8PvxQg/edit. Built from the repository's markdown records by a script, so both say the same thing;
+  read back and checked (all ten sections, versions 086e/df56, VITA-BUG-0001…0061).
 - The artifact's publish history gave every earlier version id and its publish time; recorded in `CHANGELOG.md` (feature content of
   the pre-git versions is still [missing]).
 

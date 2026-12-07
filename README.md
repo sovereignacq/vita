@@ -12,7 +12,7 @@ future project (see `ARCHITECTURE.md`, "Browser prototype vs UE5").
 | Repository (official) | https://github.com/sovereignacq/vita |
 | Playable build (claude.ai artifact, private to its owner) | https://claude.ai/artifact/UXj5a2GkV56PL1ZbcgEGNB |
 | Design document (concept doc, Google Docs) | https://docs.google.com/document/d/138WlA4exV5QBU9jeNMBkkfdMeqSlYvrMeTi1xJgBK6Y/edit |
-| Master Development Log (Google Docs) | see `DEVELOPMENT_LOG.md` → "Links" (the document's URL is recorded there once created) |
+| Master Development Log (Google Docs) | https://docs.google.com/document/d/1kHUfR7MVavxfWo9Ju_SqkTz6LsJCCz2hXq17g8PvxQg/edit |
 
 Branches: `main` is the stable production branch, and its tip is the build that is published (or about to be).
 `develop` is the working branch. Work lands on `develop`, is tested, and is then fast-forwarded or merged into `main`.

@@ -3,7 +3,7 @@
 Repository: https://github.com/sovereignacq/vita (the only official repository; never create another).
 Playable build: https://claude.ai/artifact/UXj5a2GkV56PL1ZbcgEGNB (artifact slug `def0fd27-eb23-4f2b-8a1c-bcf2101882c0`).
 Concept doc: https://docs.google.com/document/d/138WlA4exV5QBU9jeNMBkkfdMeqSlYvrMeTi1xJgBK6Y/edit.
-Master Development Log (Google Doc): link in `DEVELOPMENT_LOG.md` → "Links".
+Master Development Log (Google Doc): https://docs.google.com/document/d/1kHUfR7MVavxfWo9Ju_SqkTz6LsJCCz2hXq17g8PvxQg/edit (also in `DEVELOPMENT_LOG.md` → "Links").
 
 ## Context-recovery protocol
 
