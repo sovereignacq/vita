@@ -108,6 +108,15 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
   - replace the animations with self-made or CC0 ones before any wider release.
 - The concept document's rule "no proprietary code or extracted copyrighted assets" applies.
 
+### Master Development Log (Google Doc) repair
+- **Found while mirroring this entry:** the first build of the Doc had two formatting defects. The Doc's text was otherwise complete.
+  1. The dashboard table was missing. The builder cut the dashboard section at the first `---`, which was the table's separator row.
+  2. Twelve lists ran into the paragraph before them: seven in the afternoon session entry, three in the Testing and QA record and two in the maintenance protocol.
+     Python-Markdown needs a blank line before a list.
+- **Fixed in place:** same Doc and same link, with revision-guarded edits and no new file. Read back and checked afterwards.
+- **Builder fixed and kept in the repo:** `tools/build_devlog_html.py`. It ends the dashboard at a line holding only `---` and adds the missing blank line before lists.
+  - It is only for building a new copy. The live Doc is kept in step by editing it in place, so its link never changes.
+
 ---
 
 ## Session — December 7, 2026 (afternoon): P0 loading crash, startup safeguards, GitHub, documentation
@@ -128,7 +137,7 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 - Startup guard: real stages, errors with retry, watchdog, duplicate-init guard, dependency checks, memory and long-task monitoring.
 - Save validation, rolling backup, and non-destructive recovery.
 - A shared "NOW HIRING" texture.
-- See `CHANGELOG.md` → Unreleased.
+- See `CHANGELOG.md` → 1796671549-df56.
 
 **Verified:**
 - After the fix: browser RSS at the title 1,210 MB (peak 1,251 MB); desktop title in 9 s.
