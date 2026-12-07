@@ -33,7 +33,7 @@ async function wire(p, errs, root = ROOT, o = {}) {
   p.on('console', m => { if (m.type() === 'error' && !m.text().includes('GPU stall') && !(o.allow || []).some(r => r.test(m.text()))) errs.push('console: ' + m.text().slice(0, 300)); });
   p.on('crash', () => errs.push('RENDERER CRASHED'));
   await p.route('**/three@0.160.0/**', r => o.blockCdn ? r.abort('connectionrefused') : r.fulfill({ path: THREE_DIR + r.request().url().split('three@0.160.0/')[1], contentType: 'application/javascript' }));
-  await p.route('http://localhost:8765/**', r => { const u = new URL(r.request().url()); r.fulfill({ path: root + decodeURIComponent(u.pathname) }).catch(() => r.fulfill({ status: 404, body: 'not found' }).catch(() => {})); });
+  await p.route('http://localhost:8765/**', r => { const u = new URL(r.request().url()); if (o.missing && u.pathname.endsWith(o.missing)) return r.fulfill({ status: 404, body: 'not found' }).catch(() => {}); r.fulfill({ path: root + decodeURIComponent(u.pathname) }).catch(() => r.fulfill({ status: 404, body: 'not found' }).catch(() => {})); });
   await p.route('**fonts.googleapis.com**', r => r.fulfill({ body: '', contentType: 'text/css' }));
   if (o.throttle > 1) { const cdp = await p.context().newCDPSession(p); await cdp.send('Emulation.setCPUThrottlingRate', { rate: o.throttle }); }
 }
@@ -196,10 +196,15 @@ S.safeguards = async () => { const { b, ctx } = await launch(); const errs = [];
     const e3 = []; const c = await ctx.newPage(); await wire(c, e3, ROOT, { blockCdn: true, allow: [/ERR_CONNECTION_REFUSED|Failed to load resource/] }); await c.goto('http://localhost:8765/index.html');
     let shown = null; try { await c.waitForSelector('#bootErr:not(.hide)', { timeout: 20000 }); shown = await c.evaluate(() => document.getElementById('bootErr').innerText); } catch (e) {}
     const hasRetry = await c.evaluate(() => !!document.getElementById('bootRetry')); await c.close();
+    // engine reachable but one game module missing: the box must name the game files, not the engine
+    const e4 = []; const m = await ctx.newPage(); await wire(m, e4, ROOT, { missing: '/js/world.js', allow: [/404|Failed to load resource/] }); await m.goto('http://localhost:8765/index.html');
+    let shownM = null; try { await m.waitForSelector('#bootErr:not(.hide)', { timeout: 20000 }); shownM = await m.evaluate(() => document.getElementById('bootErr').innerText); } catch (e) {}
+    await m.close();
     record('SG', 'Startup safeguards (damaged save, backup save, engine unavailable)', [{ what: 'damaged save + backup: Continue loads the backup, state equals it', ok: !d.length, detail: d.join('; ') },
       { what: 'damaged save copied aside, not deleted', ok: kept === '{"S":{"name":"Lee Varga","t":' }, { what: 'player told the backup was used', ok: /save before it was loaded/i.test(note) },
       { what: 'game playable after recovery', ok: inp.ok, detail: inp.moved + ' m' }, { what: 'damaged save, no backup: clear message, stays on title', ok: !!msg && onTitle, detail: msg || '' },
       { what: '…and the damaged save is still there', ok: still[0] === 'garbage{' && still[1] === 'garbage{' }, { what: 'engine unreachable: error with retry, not a frozen bar', ok: !!shown && /3D engine/.test(shown) && hasRetry, detail: (shown || 'nothing shown').replace(/\n+/g, ' / ').slice(0, 160) },
+      { what: 'game file missing, engine fine: says game files, not the engine', ok: !!shownM && /game files/.test(shownM) && !/3D engine/.test(shownM), detail: (shownM || 'nothing shown').replace(/\n+/g, ' / ').slice(0, 160) },
       { what: 'no page errors', ok: !errs.length, detail: errs.slice(0, 2).join(' || ') }]);
   } finally { await b.close(); } };
 

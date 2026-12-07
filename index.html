@@ -250,8 +250,12 @@ html,body{overscroll-behavior:none}canvas#c{touch-action:none}
       var what = 'Failed to load ' + (src.split('/').slice(-2).join('/') || 'a script') + ' (or one of the modules it imports)', eng = null;
       try { eng = JSON.parse(document.querySelector('script[type=importmap]').textContent).imports.three; } catch (e2) {}
       var game = function () { B.fail('Could not load the game files', 'Part of VITA did not download. Check your connection and try again.', what); };
-      if (!eng || !window.fetch) { game(); return; }
-      fetch(eng, { mode: 'no-cors', cache: 'force-cache' }).then(game, function () { var f = friendly('', 'three'); B.fail(f[0], f[1], what + '; ' + eng.split('/')[2] + ' is unreachable'); }); return; }
+      if (t.getAttribute('data-probe')) return;
+      if (!eng) { game(); return; }
+      // probe with a module script, not fetch(): the artifact viewer's connect-src does not list the CDN, its script-src does
+      var pr = document.createElement('script'); pr.type = 'module'; pr.src = eng; pr.setAttribute('data-probe', '1');
+      pr.onload = game; pr.onerror = function () { var f = friendly('', 'three'); B.fail(f[0], f[1], what + '; ' + eng.split('/')[2] + ' is unreachable'); };
+      document.head.appendChild(pr); return; }
     if (B.ready) { B.errors.push({ stage: 'run', detail: String(e.message).slice(0, 300) }); return; } var g = friendly(e.message, e.filename); B.fail(g[0], g[1], e.message); }, true);
   addEventListener('unhandledrejection', function (e) { var r = e.reason, m = r && (r.message || r) || 'unknown'; if (B.ready) { B.errors.push({ stage: 'run', detail: String(m).slice(0, 300) }); return; } var g = friendly(m, r && r.stack); B.fail(g[0], g[1], String(m)); });
   try { new PerformanceObserver(function (l) { l.getEntries().forEach(function (en) { B.longTasks++; if (en.duration > B.longestTask) B.longestTask = en.duration; }); }).observe({ entryTypes: ['longtask'] }); } catch (e) {}
