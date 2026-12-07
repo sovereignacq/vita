@@ -44,6 +44,8 @@ Rollback checkpoint: commit `a2bd213` (= live version 1796595803-6cfd). Write-up
 | P2 | Duplicate map names and markers; facility distribution | done; 0 repeated names, markers stable across reloads |
 | — | Architecture review of the external blueprint | ARCHITECTURE_GAP_ANALYSIS.md (gap analysis and roadmap; no refactor started) |
 
+**Published: artifact version 1796620710-48f9** (commit 24a90ac). Final results: desktop 61/61, phone 16/16, scenarios 57/57, phase2_core 31/31, life_core 50/50, population 25/25, perf 4/4, legacy browser scripts 16 clean + money3 (a script assumption, explained in the audit).
+
 Tests: `node tests/phase2_core.mjs` (headless) and `node tests/phase2.cjs [desktop|mobile]` (browser, real input; `P2_FROM=assault` resumes at the police sections).
 
 ## Root causes found in the audit (Phase 1)

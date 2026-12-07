@@ -5,7 +5,7 @@ Status labels used throughout:
 
 Checkpoint before any change: local git commit `5f89d27`. All work since is in local commits after it (see `git log`).
 Working notes and phase status: `PROGRESS.md`.
-**Phase 2** (manual gameplay QA and system integration corrections) is the last part of this document, starting at "# Phase 2". Its rollback checkpoint is commit `a2bd213`. The architecture gap analysis and roadmap are in `ARCHITECTURE_GAP_ANALYSIS.md`.
+**Phase 2** (manual gameplay QA and system integration corrections) is the last part of this document, starting at "# Phase 2". Its rollback checkpoint is commit `a2bd213` (live version 1796595803-6cfd). The Phase 2 build is commit `24a90ac`, **published as artifact version 1796620710-48f9**. The architecture gap analysis and roadmap are in `ARCHITECTURE_GAP_ANALYSIS.md`.
 
 ---
 
