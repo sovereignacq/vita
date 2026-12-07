@@ -67,29 +67,55 @@ setupFx(); addEventListener('resize', resize); resize();
 const holdMini = () => { if (mgActive) mgActive.hold = .9; }; addEventListener('orientationchange', holdMini); addEventListener('resize', holdMini); if (screen.orientation) screen.orientation.addEventListener('change', holdMini);
 
 // ---------- Boot ----------
-let touchState = null, touchT = 0; // touch-control refresh (set up with the touch controls)
+let touchState = null, touchT = 0; let hiringTex = null; // one shared 'NOW HIRING' texture for every venue's job board // touch-control refresh (set up with the touch controls)
 const cv = document.getElementById('c'); let mode = 'load'; let speed = 1; const input = {}; let yaw = Math.PI, pitch = .32, dist = 6.5; let player = null; let interior = null; let carMesh = null, hotMesh = null; let driving = null;
 const walkers = new P.Walkers(scene), traffic = new P.Traffic(scene); const parkedMeshes = new Map();
 let mapCanvas = null, bigMapCanvas = null;
-setTimeout(async () => {
-  // real skinned citizens (MakeHuman CC0 kit); the old primitive figures remain as a fallback
-  const surfP = TX.loadSurfaces().catch(e => { console.warn('photo surfaces failed to load; keeping drawn ones', e); return null; }); // decode in parallel
-  try { $('lmsg').textContent = 'Loading people…'; await HB.load(); } catch (e) { console.warn('citizen body kit failed to load; using simple figures', e); }
+// Startup runs as named stages. Each reports to the loading bar (index.html's startup guard, window.__vitaBoot) and yields a frame so the
+// bar actually paints; a stage that fails says which one and offers a retry. Optional parts (body kit, photo surfaces, props) fall back.
+const BOOT = window.__vitaBoot || { mark() {}, fail(t, d, c) { $('lmsg').textContent = t + ': ' + (c || d); }, done() {}, warnings: [], stages: [] };
+const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+async function boot() {
+  if (BOOT.started) { console.warn('[VITA startup] boot called twice; ignoring the second call'); return; } BOOT.started = true;
+  // dependency check: the engine this code was written against, a working GL context, and storage for the save
+  if (THREE.REVISION !== '160') BOOT.warnings.push('three.js r' + THREE.REVISION + ' (expected r160)');
+  if (!renderer.getContext()) return BOOT.fail('3D graphics are unavailable', 'This browser could not start WebGL.');
+  try { localStorage.setItem('vita_probe', '1'); localStorage.removeItem('vita_probe'); BOOT.storage = true; } catch (e) { BOOT.storage = false; BOOT.warnings.push('storage unavailable: progress cannot be saved'); }
+  const stage = async (name, label, frac, fn) => { BOOT.mark(name, label, frac); await nextFrame(); try { return await fn(); } catch (e) { e.vitaStage = name; throw e; } };
+  const surfP = TX.loadSurfaces().catch(e => { console.warn('photo surfaces failed to load; keeping drawn ones', e); BOOT.warnings.push('photo surfaces unavailable'); return null; }); // decode in parallel
   try {
-    W.build(scene, p => { $('lbar').style.width = (p * 100) + '%'; });
-    { const S = await surfP; if (S) W.applySurfaces(S); } SG.build(scene);
-    PR.load(scene).then(n => console.info('props placed', JSON.stringify(n))).catch(e => console.warn('props failed to load', e));
-    P.genPopulation(2600); GG.init(); P.genParked(); mapCanvas = renderRegionMap(false); bigMapCanvas = renderRegionMap(true);
-  } catch (e) { $('lmsg').textContent = 'Error: ' + e.message; console.error(e); return; }
-  $('load').classList.add('hide'); showTitle();
-}, 60);
+    // real skinned citizens (MakeHuman CC0 kit); the old primitive figures remain as a fallback
+    await stage('people', 'Loading people…', .06, async () => { try { await HB.load(); } catch (e) { console.warn('citizen body kit failed to load; using simple figures', e); BOOT.warnings.push('body kit unavailable: simple figures'); } });
+    await stage('city', 'Pouring the streets…', .3, () => W.build(scene, p => { $('lbar').style.width = (30 + p * 30) + '%'; }));
+    await stage('surfaces', 'Laying the pavement…', .62, async () => { const S = await surfP; if (S) W.applySurfaces(S); });
+    await stage('streets', 'Naming the streets…', .7, () => SG.build(scene));
+    PR.load(scene).then(n => console.info('props placed', JSON.stringify(n))).catch(e => { console.warn('props failed to load', e); BOOT.warnings.push('street props unavailable'); });
+    await stage('population', 'Waking the city…', .76, () => P.genPopulation(2600));
+    await stage('gangs', 'Drawing the turf lines…', .86, () => { GG.init(); P.genParked(); });
+    await stage('maps', 'Printing the map…', .92, () => { mapCanvas = renderRegionMap(false); bigMapCanvas = renderRegionMap(true); });
+  } catch (e) { console.error(e); BOOT.fail('VITA could not finish loading', 'The "' + (e.vitaStage || 'startup') + '" stage failed.', e.message); return; }
+  $('load').classList.add('hide'); showTitle(); BOOT.done(); sampleMemory();
+  if (BOOT.storage === false) notify('This browser is blocking storage, so progress can\'t be saved this session.', 'warn');
+}
+// light memory/perf record while playing (one sample a minute, last 30 kept); a JS heap close to its limit is reported once
+function sampleMemory() { const m = performance.memory, i = renderer.info; (BOOT.samples ||= []).push({ min: Math.round(performance.now() / 60000), heapMB: m ? Math.round(m.usedJSHeapSize / 1048576) : null, tex: i.memory.textures, geo: i.memory.geometries, signs: W.world.signNames ? W.world.signNames.size : 0 });
+  if (BOOT.samples.length > 30) BOOT.samples.shift(); if (m && m.usedJSHeapSize > m.jsHeapSizeLimit * .85 && !BOOT.memWarned) { BOOT.memWarned = true; console.warn('[VITA] JS heap at ' + Math.round(m.usedJSHeapSize / 1048576) + ' MB of ' + Math.round(m.jsHeapSizeLimit / 1048576) + ' MB'); }
+  setTimeout(sampleMemory, 60000); }
+setTimeout(boot, 30);
 
 // ---------- Title ----------
 function showTitle() { mode = 'title'; $('title').classList.remove('hide'); $('hud').classList.add('hide'); $('bCont').disabled = !Sim.hasSave();
   { const ex = M.stationByName('The Exchange').pos, mo = M.stationByName('Morrow Riverfront').pos; camShow = { x: mo[0] + 30, z: mo[1] + 70, tx: ex[0], tz: ex[1], y: 22 }; } envHour = 15.3; }
 let camShow = null, envHour = null;
 $('bNew').onclick = () => { $('title').classList.add('hide'); startIntake(); };
-$('bCont').onclick = () => { const s = Sim.load(); if (!s) { notify('No save found.'); return; } $('title').classList.add('hide'); beginPlay(s); };
+$('bCont').onclick = () => { const s = Sim.load(), why = Sim.lastLoadError; if (why) (BOOT.warnings ||= []).push('save: ' + why);
+  // on the title screen the HUD (and its toasts) is hidden, so a problem with the save is shown in a panel the player has to answer
+  if (!s) { panel(why ? 'Your save couldn\'t be loaded' : 'No save found', why || 'There is no saved life in this browser yet.', [{ label: 'OK', fn: closePanel }]); $('panel').style.zIndex = 60; return; } // above the title screen
+  $('title').classList.add('hide'); try { beginPlay(s); } catch (e) { return startFailed(e); }
+  if (why) panel('Loaded your backup save', why, [{ label: 'Continue', fn: closePanel }]); };
+// entering the world failed part-way: say so, keep the save as it is (nothing is written), and offer a clean reload
+function startFailed(e) { console.error(e); mode = 'title'; try { (window.__vitaBoot || {}).errors?.push({ stage: 'enter-world', detail: String(e && e.message).slice(0, 300) }); } catch (er) {}
+  panel('Couldn\'t enter Port Sterling', 'Something failed while placing you in the city (' + String(e && e.message || e).slice(0, 120) + '). Your save has not been changed.', [{ label: 'Reload and try again', fn: () => location.reload() }]); }
 $('bHelp').onclick = () => showHelp();
 
 // ---------- Intake: your file, not a questionnaire ----------
@@ -153,7 +179,7 @@ function renderIntake() {
 }
 function resetPreviewNetwork() { const s = window.__preview; if (!s) return; for (const id of s.contacts) { const c = citizens[id]; c.met = c.num = false; c.aff = c.trust = 0; c.rel = null; if (id === s.partner) c.status = 'single'; } for (const j of s.jobs) {} window.__preview = null; }
 $('iNext').onclick = () => { if (iStep === 0 && !FILE.name.trim()) { $('fName').focus(); $('fName').placeholder = 'Your file needs a name'; return; } if (iStep === 2 && FILE.traits.length !== 3) { notify('Pick exactly three traits.'); return; }
-  if (iStep === 4) { const s = window.__preview; window.__preview = null; scene.remove(preview); preview = null; $('intake').classList.add('hide'); beginPlay(s, true); return; } iStep++; renderIntake(); };
+  if (iStep === 4) { const s = window.__preview; window.__preview = null; scene.remove(preview); preview = null; $('intake').classList.add('hide'); try { beginPlay(s, true); } catch (e) { startFailed(e); } return; } iStep++; renderIntake(); };
 $('iBack').onclick = () => { if (iStep > 0) { if (iStep === 4) resetPreviewNetwork(); iStep--; renderIntake(); } };
 
 // ---------- Play ----------
@@ -281,7 +307,7 @@ Sim.hooks.event = (kind, d) => {
 };
 function panel(title, sub, opts, html = '') { const p = $('panel'); p.innerHTML = `<h3>${esc(title)}</h3>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}${html}<div class="opts">${opts.map((o, i) => `<button data-i="${i}" ${o.disabled ? 'disabled' : ''}>${esc(o.label)}${o.right ? `<span>${esc(o.right)}</span>` : ''}</button>`).join('')}</div>`;
   p.classList.remove('hide'); p.querySelectorAll('.opts button').forEach(b => b.onclick = () => opts[+b.dataset.i].fn()); }
-function closePanel() { $('panel').classList.add('hide'); }
+function closePanel() { $('panel').classList.add('hide'); $('panel').style.zIndex = ''; }
 function closeAll() { closePanel(); $('phone').classList.add('hide'); $('sheet').classList.add('hide'); $('bigmap').classList.add('hide'); }
 // ---------- Guide: tips for every system, plus the controls ----------
 const GUIDE = {
@@ -633,7 +659,7 @@ function populateInterior(I, L, host, burglar) {
       for (const a of I.acts) if (a.act === 'work') { const ex = a.p.x - I.entry.x, ez = a.p.z - I.entry.z, el = Math.hypot(ex, ez) || 1; const pos = new THREE.Vector3(a.p.x + ex / el * 1.5, 0, a.p.z + ez / el * 1.5);
         let boss = P.workersAt(L.id, h, d).find(avail); for (let k = 0; k < 40 && !boss; k++) { const c = citizens[(L.id * 13 + 5 + k * 97) % citizens.length]; if (avail(c)) boss = c; } if (!boss) continue; add(boss, pos); const mp = I.people[I.people.length - 1]; mp.role = 'manager';
         a.label = S.jobs.some(j => j.venue === L.id) ? 'Manager: clock in / your job' : 'Talk to the manager about work';
-        if (!S.jobs.some(j => j.venue === L.id) && Sim.JOBS.some(j => j.venues.includes(L.type))) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: TX.signTex('NOW HIRING', { bg: '#1d6f42', fg: '#ffffff', glow: true }), depthTest: !!I.seamless })); sp.scale.set(1.6, .4, 1); sp.position.set(pos.x, 2.35, pos.z); I.scene.add(sp); mp.sign = sp; } }
+        if (!S.jobs.some(j => j.venue === L.id) && Sim.JOBS.some(j => j.venues.includes(L.type))) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: hiringTex || (hiringTex = TX.signTex('NOW HIRING', { bg: '#1d6f42', fg: '#ffffff', glow: true })), depthTest: !!I.seamless })); sp.scale.set(1.6, .4, 1); sp.position.set(pos.x, 2.35, pos.z); I.scene.add(sp); mp.sign = sp; } }
       const pats = P.patronsAt(L, h, d, Math.min(I.seats.length, L.type === 'club' ? 8 : 4)); pats.filter(c => !c.body).forEach((c, i) => add(c, I.seats[i % I.seats.length], L.type === 'club' ? null : 'sit')); }
     else { if (S.partner >= 0 && L.id === S.home && P.citizenState(citizens[S.partner], h, d) !== 'work' && !citizens[S.partner].body) add(citizens[S.partner], I.staffSpots[0]); if (host) add(host, I.staffSpots[1] || I.staffSpots[0] || new THREE.Vector3(0, 0, 0)); } }
 }

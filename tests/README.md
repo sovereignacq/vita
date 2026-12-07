@@ -40,3 +40,9 @@ Timing notes (software rendering, about 1 fps):
 - Unrelated life events a player would read and dismiss (an eviction notice, for example) are dismissed and logged. Police prompts are never dismissed by the test.
 
 Each phase has a time limit, and progress lines are timestamped.
+
+## Startup suite (Playwright, real startup, ~40 min)
+- `node tests/startup.cjs [fresh existing oldsave portrait landscape constrained safeguards]` (default: all). Covers the 12 required startup cases: existing save, new character, no save, refresh during loading (fired at the start of three stages, including mid-city-build), close and reopen, five repeated launches, phone portrait and landscape by touch, desktop, inventory/weapons/relationships/world state, CPU 4× and 6× with a 512 MB heap cap, plus the save and engine safeguards.
+- `VITA_OLD_ROOT=/path/to/an/older/checkout` sets the build that makes the old save (default: the dev worktree of `a2bd213`). `VITA_TAG=name` names the results file `tests/startup-results-<name>.json`.
+- Movement is checked against idle drift, because software GL runs at about 1 fps and each frame's step is clamped. The live state is compared with the save while the clock runs, so the clock may only move forward and trained stats may drift by < 0.05; every other field must match exactly.
+- Don't run two browser suites at once on a small machine: the gameplay scenarios have timing windows that a shared CPU can miss.

@@ -1,0 +1,458 @@
+{
+ "root": "/home/user/vita/",
+ "when": "2026-12-07T18:53:53.592Z",
+ "results": [
+  {
+   "id": "T3/T2/T9",
+   "name": "No save → new character (desktop)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "title reached",
+     "ok": true,
+     "detail": "9.3 s; stages engine@21 people@815 city@1233 surfaces@2465 streets@2511 population@2639 gangs@2750 maps@2775 ready@2855"
+    },
+    {
+     "what": "Continue disabled with no save",
+     "ok": true
+    },
+    {
+     "what": "entered the world",
+     "ok": true
+    },
+    {
+     "what": "keyboard input moves the player",
+     "ok": true,
+     "detail": "1.09 (idle 0.00) m"
+    },
+    {
+     "what": "stable",
+     "ok": true,
+     "detail": "11 frames/12 s, heap 322 MB, new errors 0"
+    },
+    {
+     "what": "new game saved",
+     "ok": true
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ],
+   "titleSec": 9.3,
+   "readyMs": 2855,
+   "longestTaskMs": 3059
+  },
+  {
+   "id": "T1/T5/T11",
+   "name": "Existing save: close → reopen → Continue (inventory, weapons, relationships, world state)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "save untouched by opening the game",
+     "ok": true
+    },
+    {
+     "what": "entered the world from the save",
+     "ok": true
+    },
+    {
+     "what": "loaded state equals the save",
+     "ok": true,
+     "detail": "money 4321.5, guns g19:12 m500:3, items it_test_watch, rels 0:42/31/friend,1016:67/63/friend,18:50/40/friend,25:64/54/friend, cases 1"
+    },
+    {
+     "what": "keyboard input moves the player",
+     "ok": true,
+     "detail": "1.09 (idle 0.00) m"
+    },
+    {
+     "what": "stable",
+     "ok": true,
+     "detail": "11 frames/12 s, heap 347 MB"
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ]
+  },
+  {
+   "id": "T4",
+   "name": "Refresh during loading (3 stages), then Continue",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "refreshed during \"people\" → loads to title again, save unchanged",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "what": "refreshed during \"city\" → loads to title again, save unchanged",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "what": "refreshed during \"population\" → loads to title again, save unchanged",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "what": "Continue after the interrupted loads: state equals the save",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "what": "input + stable",
+     "ok": true,
+     "detail": "1.08 (idle 0.00) m, 8 frames"
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ]
+  },
+  {
+   "id": "T6",
+   "name": "Repeated launches (5× title → Continue → world → close)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "launch 1",
+     "ok": true,
+     "detail": "title 9.3 s, ready 3200 ms, heap 343 MB, moved 1.09 (idle 0.00) m, 6 frames, save unchanged at title: true, guns 2, money 4321.5"
+    },
+    {
+     "what": "launch 2",
+     "ok": true,
+     "detail": "title 9.9 s, ready 3114 ms, heap 317 MB, moved 1.09 (idle 0.00) m, 6 frames, save unchanged at title: true, guns 2, money 4321.5"
+    },
+    {
+     "what": "launch 3",
+     "ok": true,
+     "detail": "title 9.9 s, ready 3210 ms, heap 318 MB, moved 1.09 (idle 0.00) m, 6 frames, save unchanged at title: true, guns 2, money 4321.5"
+    },
+    {
+     "what": "launch 4",
+     "ok": true,
+     "detail": "title 9.7 s, ready 3010 ms, heap 330 MB, moved 0.96 (idle 0.00) m, 6 frames, save unchanged at title: true, guns 2, money 4321.5"
+    },
+    {
+     "what": "launch 5",
+     "ok": true,
+     "detail": "title 10.1 s, ready 3524 ms, heap 318 MB, moved 1.27 (idle 0.00) m, 7 frames, save unchanged at title: true, guns 2, money 4321.5"
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ],
+   "runs": [
+    {
+     "k": 0,
+     "titleSec": 9.3,
+     "readyMs": 3200,
+     "heapMB": 343,
+     "moved": "1.09 (idle 0.00)",
+     "frames": 6,
+     "saveSame": true,
+     "name": "Rae Okafor",
+     "money": 4321.5,
+     "guns": 2,
+     "ok": true
+    },
+    {
+     "k": 1,
+     "titleSec": 9.9,
+     "readyMs": 3114,
+     "heapMB": 317,
+     "moved": "1.09 (idle 0.00)",
+     "frames": 6,
+     "saveSame": true,
+     "name": "Rae Okafor",
+     "money": 4321.5,
+     "guns": 2,
+     "ok": true
+    },
+    {
+     "k": 2,
+     "titleSec": 9.9,
+     "readyMs": 3210,
+     "heapMB": 318,
+     "moved": "1.09 (idle 0.00)",
+     "frames": 6,
+     "saveSame": true,
+     "name": "Rae Okafor",
+     "money": 4321.5,
+     "guns": 2,
+     "ok": true
+    },
+    {
+     "k": 3,
+     "titleSec": 9.7,
+     "readyMs": 3010,
+     "heapMB": 330,
+     "moved": "0.96 (idle 0.00)",
+     "frames": 6,
+     "saveSame": true,
+     "name": "Rae Okafor",
+     "money": 4321.5,
+     "guns": 2,
+     "ok": true
+    },
+    {
+     "k": 4,
+     "titleSec": 10.1,
+     "readyMs": 3524,
+     "heapMB": 318,
+     "moved": "1.27 (idle 0.00)",
+     "frames": 7,
+     "saveSame": true,
+     "name": "Rae Okafor",
+     "money": 4321.5,
+     "guns": 2,
+     "ok": true
+    }
+   ]
+  },
+  {
+   "id": "T1b/T11b",
+   "name": "Save from the previous published build (a2bd213) → this build",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "Continue enters the world",
+     "ok": true
+    },
+    {
+     "what": "state equals the old save",
+     "ok": true,
+     "detail": "guns g19:12 m500:3, ammo {\"9mm\":37,\"12 ga\":9}, items it_test_watch"
+    },
+    {
+     "what": "relationship kept",
+     "ok": true,
+     "detail": "{\"met\":true,\"aff\":42,\"trust\":31,\"rel\":\"friend\",\"num\":true}"
+    },
+    {
+     "what": "keyboard input moves the player",
+     "ok": true,
+     "detail": "1.09 (idle 0.00) m"
+    },
+    {
+     "what": "stable",
+     "ok": true,
+     "detail": "10 frames/12 s, heap 332 MB"
+    },
+    {
+     "what": "no page errors (this build)",
+     "ok": true,
+     "detail": ""
+    }
+   ]
+  },
+  {
+   "id": "T7",
+   "name": "Mobile portrait: new character, then reopen → Continue (touch stick)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "title reached",
+     "ok": true,
+     "detail": "7.4 s"
+    },
+    {
+     "what": "new character: touch input moves the player",
+     "ok": true,
+     "detail": "22.26 (idle 0.00) m"
+    },
+    {
+     "what": "new character: stable",
+     "ok": true,
+     "detail": "37 frames, heap 347 MB"
+    },
+    {
+     "what": "Continue: state equals the save",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "what": "Continue: touch input moves the player",
+     "ok": true,
+     "detail": "2.49 (idle 0.00) m"
+    },
+    {
+     "what": "Continue: stable",
+     "ok": true,
+     "detail": "39 frames"
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ],
+   "titleSec": 7.4
+  },
+  {
+   "id": "T8",
+   "name": "Mobile landscape: new character, then reopen → Continue (touch stick)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "title reached",
+     "ok": true,
+     "detail": "8.8 s"
+    },
+    {
+     "what": "new character: touch input moves the player",
+     "ok": true,
+     "detail": "20.27 (idle 0.00) m"
+    },
+    {
+     "what": "new character: stable",
+     "ok": true,
+     "detail": "28 frames, heap 323 MB"
+    },
+    {
+     "what": "Continue: state equals the save",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "what": "Continue: touch input moves the player",
+     "ok": true,
+     "detail": "4.48 (idle 0.00) m"
+    },
+    {
+     "what": "Continue: stable",
+     "ok": true,
+     "detail": "29 frames"
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ],
+   "titleSec": 8.8
+  },
+  {
+   "id": "T12-4x",
+   "name": "Constrained: CPU 4× slower, JS heap capped at 512 MB (phone landscape)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "title reached",
+     "ok": true,
+     "detail": "19.1 s (ready 10985 ms, longest task 5018 ms)"
+    },
+    {
+     "what": "entered the world",
+     "ok": true
+    },
+    {
+     "what": "touch input moves the player",
+     "ok": true,
+     "detail": "3.89 (idle 0.00) m"
+    },
+    {
+     "what": "stable",
+     "ok": true,
+     "detail": "31 frames/15 s, heap 354 MB"
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ],
+   "titleSec": 19.1,
+   "readyMs": 10985,
+   "longestTaskMs": 5018
+  },
+  {
+   "id": "T12-6x",
+   "name": "Constrained: CPU 6× slower, JS heap capped at 512 MB (phone landscape)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "title reached",
+     "ok": true,
+     "detail": "23.1 s (ready 15157 ms, longest task 6104 ms)"
+    },
+    {
+     "what": "entered the world",
+     "ok": true
+    },
+    {
+     "what": "touch input moves the player",
+     "ok": true,
+     "detail": "14.98 (idle 0.00) m"
+    },
+    {
+     "what": "stable",
+     "ok": true,
+     "detail": "23 frames/15 s, heap 341 MB"
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ],
+   "titleSec": 23.1,
+   "readyMs": 15157,
+   "longestTaskMs": 6104
+  },
+  {
+   "id": "SG",
+   "name": "Startup safeguards (damaged save, backup save, engine unavailable)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "damaged save + backup: Continue loads the backup, state equals it",
+     "ok": true,
+     "detail": ""
+    },
+    {
+     "what": "damaged save copied aside, not deleted",
+     "ok": true
+    },
+    {
+     "what": "player told the backup was used",
+     "ok": true
+    },
+    {
+     "what": "game playable after recovery",
+     "ok": true,
+     "detail": "1.09 (idle 0.00) m"
+    },
+    {
+     "what": "damaged save, no backup: clear message, stays on title",
+     "ok": true,
+     "detail": "couldn't be read (the save file is damaged (not readable JSON)). It has been kept, untouched, in case it can be recovered."
+    },
+    {
+     "what": "…and the damaged save is still there",
+     "ok": true
+    },
+    {
+     "what": "engine unreachable: error with retry, not a frozen bar",
+     "ok": true,
+     "detail": "Could not load the 3D engine / VITA loads three.js from cdn.jsdelivr.net. Check your connection (or any content blocker) and try again. Your saved game has not "
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ]
+  }
+ ]
+}

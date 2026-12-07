@@ -21,6 +21,7 @@ button:hover{background:var(--gold2)} button:focus-visible{outline:2px solid var
 button.ghost{background:transparent;color:var(--cream);border:1px solid rgba(212,175,55,.5)} button.ghost:hover{background:rgba(212,175,55,.12)}
 button:disabled{opacity:.4;cursor:not-allowed}
 .hide{display:none!important}
+#bootErr{max-width:min(440px,86vw);margin:16px auto 0;text-align:center;color:var(--cream)}#bootErr b{display:block;font:700 17px Archivo,sans-serif;margin-bottom:6px}#bootErr p{color:var(--mute);font-size:13px;line-height:1.45;margin:4px 0 12px}#bootErr code{font-size:11px;color:#c9b98f;word-break:break-word}
 .card{background:var(--glass);backdrop-filter:blur(8px);border:1px solid rgba(212,175,55,.28);border-radius:10px}
 /* Loading + title */
 #load,#title{position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 30%,#1b1710,#000 70%);z-index:50}
@@ -182,7 +183,7 @@ html,body{overscroll-behavior:none}canvas#c{touch-action:none}
 </head>
 <body>
 <canvas id="c"></canvas>
-<div id="load"><div><div class="word">VITA</div><div class="tag">Building Port Sterling…</div><div class="bar"><i id="lbar"></i></div><p id="lmsg" style="text-align:center;color:var(--mute);font-size:13px;margin-top:10px">Pouring the streets</p></div></div>
+<div id="load"><div><div class="word">VITA</div><div class="tag">Building Port Sterling…</div><div class="bar"><i id="lbar"></i></div><p id="lmsg" style="text-align:center;color:var(--mute);font-size:13px;margin-top:10px">Starting the engine…</p><div id="bootErr" class="hide" role="alert"></div></div></div>
 <div id="title" class="hide"><div><div class="word">VITA</div><div class="tag">A life in Port Sterling. The city writes the story.</div>
   <div class="menu"><button id="bNew">Start a new life</button><button id="bCont" class="ghost">Continue</button><button id="bHelp" class="ghost">Controls</button></div></div>
   <div class="foot">Browser prototype of the VITA concept — systems proof ahead of the Unreal Engine 5 build. Port Sterling at 1:13 scale: 2.4 km region, 2,400+ enterable buildings, 1,400 named citizens.</div></div>
@@ -216,6 +217,51 @@ html,body{overscroll-behavior:none}canvas#c{touch-action:none}
 <div id="sheet" class="card hide"></div>
 <div id="bigmap" class="card hide"><canvas id="bmc"></canvas><div class="legend"><span>Click to set a GPS waypoint</span><span style="color:#c0306a">■ El</span><span style="color:#d4af37">● You</span><span style="color:#57c785">● Home</span><span style="color:#5aa9e6">● Work</span><span>Esc to close</span></div></div>
 <div id="fade"></div>
+<script>
+// Startup guard. A plain script, so it runs even when the game's modules (or three.js from the CDN) fail to load.
+// It tracks the real init stages for the loading bar, catches failures while loading and shows them with a retry, notices a
+// stalled load, records timings, memory and long tasks (window.__vitaBoot.report()), and never touches the saved game.
+(function () {
+  if (window.__vitaBoot) return; // a second copy of this page script: the first one is in charge
+  var t0 = performance.now(), el = function (id) { return document.getElementById(id); };
+  var B = window.__vitaBoot = { stage: 'engine', stages: [], errors: [], warnings: [], longTasks: 0, longestTask: 0, ready: false, failed: false, started: false };
+  var heap = function () { var m = performance.memory; return m ? Math.round(m.usedJSHeapSize / 1048576) : null; };
+  var saveNote = function () { try { return localStorage.getItem('vita_save_v2') ? ' Your saved game has not been changed.' : ''; } catch (e) { return ''; } };
+  var esc = function (t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+  B.mark = function (stage, label, frac) { B.stage = stage; B.lastMark = performance.now(); B.stages.push({ stage: stage, ms: Math.round(B.lastMark), heapMB: heap() }); // ms since navigation start
+    if (label && el('lmsg')) el('lmsg').textContent = label; if (frac != null && el('lbar')) el('lbar').style.width = Math.round(frac * 100) + '%'; };
+  B.show = function (title, detail, opts) { var box = el('bootErr'); if (!box || B.ready) return; opts = opts || {};
+    box.innerHTML = '<b>' + esc(title) + '</b><p>' + esc(detail) + esc(opts.keepSave === false ? '' : saveNote()) + '</p>' + (opts.code ? '<p><code>' + esc(opts.code) + '</code></p>' : '') +
+      '<button type="button" id="bootRetry">Try again</button>' + (opts.wait ? ' <button type="button" id="bootWait" style="background:#2a2620;color:#eee">Keep waiting</button>' : '');
+    box.classList.remove('hide'); el('bootRetry').onclick = function () { location.reload(); }; if (el('bootWait')) el('bootWait').onclick = function () { box.classList.add('hide'); B.lastMark = performance.now(); }; };
+  B.fail = function (title, detail, code) { if (B.ready) return; B.failed = true; B.errors.push({ stage: B.stage, title: title, detail: String(code || detail).slice(0, 300), ms: Math.round(performance.now() - t0) }); console.error('[VITA startup]', B.stage, title, code || detail); B.show(title, detail, { code: code }); };
+  B.done = function () { B.ready = true; B.failed = false; B.mark('ready', null, 1); var box = el('bootErr'); if (box) box.classList.add('hide'); B.readyMs = Math.round(performance.now()); B.readyHeapMB = heap();
+    console.info('[VITA startup] ready in ' + B.readyMs + ' ms; stages ' + B.stages.map(function (s) { return s.stage + '@' + s.ms; }).join(' ') + (B.readyHeapMB ? '; JS heap ' + B.readyHeapMB + ' MB' : '') + '; long tasks ' + B.longTasks + ' (longest ' + Math.round(B.longestTask) + ' ms)'); };
+  B.report = function () { return JSON.parse(JSON.stringify({ stage: B.stage, ready: B.ready, readyMs: B.readyMs, stages: B.stages, errors: B.errors, warnings: B.warnings, longTasks: B.longTasks, longestTask: Math.round(B.longestTask), heapMB: heap(), samples: B.samples || [] })); };
+  var friendly = function (msg, src) { msg = String(msg || ''); src = String(src || '');
+    if (/WebGL/i.test(msg)) return ['3D graphics are unavailable', 'This browser or device could not start WebGL. Turn on hardware acceleration, close other heavy tabs, or try another browser.'];
+    if (/jsdelivr|three/i.test(src) || /three/i.test(msg)) return ['Could not load the 3D engine', 'VITA loads three.js from cdn.jsdelivr.net. Check your connection (or any content blocker) and try again.'];
+    if (/memory|allocation/i.test(msg)) return ['The device ran out of memory while loading', 'Close other tabs or apps and try again.'];
+    return ['VITA hit an error while loading', 'Something went wrong before the city finished building.']; };
+  addEventListener('error', function (e) { var t = e.target;
+    if (t && t !== window && (t.tagName === 'SCRIPT' || t.tagName === 'LINK')) { var src = t.src || t.href || ''; if (B.ready) { B.errors.push({ stage: 'run', detail: 'failed to load ' + src }); return; }
+      // a module script reports its own name even when one of its imports failed: check whether the engine itself is reachable
+      var what = 'Failed to load ' + (src.split('/').slice(-2).join('/') || 'a script') + ' (or one of the modules it imports)', eng = null;
+      try { eng = JSON.parse(document.querySelector('script[type=importmap]').textContent).imports.three; } catch (e2) {}
+      var game = function () { B.fail('Could not load the game files', 'Part of VITA did not download. Check your connection and try again.', what); };
+      if (!eng || !window.fetch) { game(); return; }
+      fetch(eng, { mode: 'no-cors', cache: 'force-cache' }).then(game, function () { var f = friendly('', 'three'); B.fail(f[0], f[1], what + '; ' + eng.split('/')[2] + ' is unreachable'); }); return; }
+    if (B.ready) { B.errors.push({ stage: 'run', detail: String(e.message).slice(0, 300) }); return; } var g = friendly(e.message, e.filename); B.fail(g[0], g[1], e.message); }, true);
+  addEventListener('unhandledrejection', function (e) { var r = e.reason, m = r && (r.message || r) || 'unknown'; if (B.ready) { B.errors.push({ stage: 'run', detail: String(m).slice(0, 300) }); return; } var g = friendly(m, r && r.stack); B.fail(g[0], g[1], String(m)); });
+  try { new PerformanceObserver(function (l) { l.getEntries().forEach(function (en) { B.longTasks++; if (en.duration > B.longestTask) B.longestTask = en.duration; }); }).observe({ entryTypes: ['longtask'] }); } catch (e) {}
+  // watchdog: no stage finished for a long time. The load keeps going (a slow phone may just be slow); the player can retry or wait.
+  B.lastMark = t0; var dog = setInterval(function () { if (B.ready) { clearInterval(dog); return; } if (B.failed || (el('bootErr') && !el('bootErr').classList.contains('hide'))) return;
+    var idle = performance.now() - B.lastMark;
+    if (B.stage === 'engine' && idle > 30000) B.show('Still waiting for the 3D engine', 'VITA loads three.js from cdn.jsdelivr.net and it has not arrived after 30 seconds. The connection may be slow or blocked.', { wait: true });
+    else if (B.stage !== 'engine' && idle > 90000) B.show('Loading is taking much longer than usual', 'Stage "' + B.stage + '" has run for over 90 seconds. A slow or busy device can take a while.', { wait: true }); }, 2000);
+  B.mark('engine', 'Starting the engine…', .02);
+})();
+</script>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <script type="module" src="js/game.js"></script>
 </body>

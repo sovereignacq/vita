@@ -303,9 +303,30 @@ function storyProgression(day) {
 
 // ---------- Save ----------
 export function save() { try { const cit = citizens.filter(c => c.met || c.status !== 'single' || !c.alive || c.grudge || c.touched).map(c => ({ id: c.id, touched: c.touched, health: c.health, inv: c.inv, down: c.down, duty: c.duty, deadDay: c.deadDay, hurt: c.hurt, hurtT: c.hurtT, hurtN: c.hurtN, injured: c.injured, shot: c.shot, aff: c.aff, trust: c.trust, met: c.met, num: c.num, mem: c.mem, status: c.status, partner: c.partner, alive: c.alive, grudge: c.grudge, home: c.home, work: c.work, job: c.job, spark: c.spark, datingYou: c.datingYou, owed: c.owed, owesYou: c.owesYou, owesDue: c.owesDue, helpDay: c.helpDay, rel: c.rel, knowTraits: c.knowTraits, knowsFame: c.knowsFame, age: c.age, jailed: c.jailed, role: c.role }));
-  localStorage.setItem('vita_save_v2', JSON.stringify({ S, cit, stolen: parked.filter(p => p.stolen).map(p => p.id) })); saveWarned = false; return true; } catch (e) {
+  const out = JSON.stringify({ S, cit, stolen: parked.filter(p => p.stolen).map(p => p.id) }); keepPrev(); try { localStorage.setItem(SAVE_KEY, out); } catch (e) { localStorage.removeItem(PREV_KEY); localStorage.setItem(SAVE_KEY, out); } saveWarned = false; return true; } catch (e) {
   // a failed write (storage full, private mode, blocked) used to be silent, so progress could stop being kept with no sign of it
   if (!saveWarned) { saveWarned = true; try { hooks.notify && hooks.notify("Couldn't save: this browser's storage is full or blocked. Progress since the last save won't be kept until it can save again.", 'warn'); } catch (e2) {} } return false; } }
 let saveWarned = false;
-export function load() { try { const raw = localStorage.getItem('vita_save_v2'); if (!raw) return null; const d = JSON.parse(raw); for (const c of d.cit) Object.assign(citizens[c.id], c); for (const id of d.stolen || []) if (parked[id]) parked[id].stolen = true; return d.S; } catch (e) { return null; } }
-export function hasSave() { try { return !!localStorage.getItem('vita_save_v2'); } catch (e) { return false; } }
+// Loading a save never deletes or rewrites it. A save that can't be read is copied aside (vita_save_v2_unreadable) and the previous
+// good save (vita_save_v2_prev, kept on every write) is offered instead; lastLoadError says what went wrong, in words for the player.
+export let lastLoadError = null;
+const SAVE_KEY = 'vita_save_v2', PREV_KEY = 'vita_save_v2_prev';
+export function checkSave(raw) { // -> { ok, d, why }
+  if (!raw) return { ok: false, why: 'empty' }; let d; try { d = JSON.parse(raw); } catch (e) { return { ok: false, why: 'the save file is damaged (not readable JSON)' }; }
+  const S = d && d.S; if (!S || typeof S !== 'object') return { ok: false, why: 'the save has no character in it' };
+  if (typeof S.name !== 'string' || !S.look || typeof S.t !== 'number' || !isFinite(S.t)) return { ok: false, why: 'the character record is incomplete' };
+  if (d.cit != null && !Array.isArray(d.cit)) return { ok: false, why: 'the people record is damaged' };
+  return { ok: true, d };
+}
+function applySave(d) { let skipped = 0; for (const c of d.cit || []) { if (!c || !citizens[c.id]) { skipped++; continue; } Object.assign(citizens[c.id], c); }
+  for (const id of d.stolen || []) if (parked[id]) parked[id].stolen = true; if (skipped) console.warn('[VITA save] ' + skipped + ' saved people no longer exist in this city build; kept the rest'); return d.S; }
+export function load() { lastLoadError = null; let raw = null; try { raw = localStorage.getItem(SAVE_KEY); } catch (e) { lastLoadError = 'This browser is blocking storage, so the save can\'t be read.'; return null; }
+  const r = checkSave(raw); if (r.ok) return applySave(r.d);
+  if (raw) try { if (!localStorage.getItem(SAVE_KEY + '_unreadable')) localStorage.setItem(SAVE_KEY + '_unreadable', raw); } catch (e) {}
+  let prev = null; try { prev = localStorage.getItem(PREV_KEY); } catch (e) {} const p = checkSave(prev);
+  if (p.ok) { if (raw) lastLoadError = 'Your latest save couldn\'t be read (' + r.why + '), so the save before it was loaded. The unreadable copy was kept.'; return applySave(p.d); }
+  if (!raw) return null; lastLoadError = 'Your save couldn\'t be read (' + r.why + '). It has been kept, untouched, in case it can be recovered.'; return null; }
+export function hasSave() { try { return !!(localStorage.getItem(SAVE_KEY) || localStorage.getItem(PREV_KEY)); } catch (e) { return false; } }
+// the save being replaced becomes the backup, at most once every 10 minutes and only if it reads cleanly (a backup that won't fit is skipped)
+let prevAt = 0; function keepPrev() { const now = Date.now(); if (now - prevAt < 600000) return; prevAt = now;
+  try { const cur = localStorage.getItem(SAVE_KEY); if (cur && checkSave(cur).ok) localStorage.setItem(PREV_KEY, cur); else if (cur && !localStorage.getItem(SAVE_KEY + '_unreadable')) localStorage.setItem(SAVE_KEY + '_unreadable', cur); } catch (e) { try { localStorage.removeItem(PREV_KEY); } catch (e2) {} } }

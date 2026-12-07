@@ -1,4 +1,4 @@
-// The trade past the corner (design doc §42, built out on Christian's direction, Dec 6 2026: "you shouldn't be limited,
+// The trade past the corner (design doc §42, built out on the designer's direction, Dec 6 2026: "you shouldn't be limited,
 // you just have to know how to do it"). There is no ceiling — a corner, a crew, a block, a distributor, a city — and
 // nothing new underneath: product is a physical count in physical places (on you, in a stash), crew are citizens with
 // files and loyalty, the connect is a person you meet at the port, money is money, and the police answer is one slow
@@ -6,7 +6,7 @@
 // insulation (stop touching product), loyalty (pay your people), clean money (run it through a business you own),
 // respect for other people's ground (sit down with the set), and spreading product so one raid can't take it all.
 // Products: cannabis everywhere; the harder register (powder, rock, pills) is the mature setting, which the prototype
-// ships ON by default so the whole game can be tested (Christian, Dec 6 2026). Settings can turn it off.
+// ships ON by default so the whole game can be tested (design ruling, Dec 6 2026). Settings can turn it off.
 // One hard line, unchanged: no selling to minors. Crew are adults; the simulation never generates a sale to a minor.
 import { S, hooks, dayIndex, hourOf, earn, pay, addXp, bizForecast, fmtMoney } from './sim.js';
 import { citizens } from './people.js';

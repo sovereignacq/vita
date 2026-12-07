@@ -241,12 +241,18 @@ export function build(scene, onProgress = () => {}) {
   const doorM = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: .6 }), M.lots.length);
   M.lots.forEach((L, i) => { const d = L.door; dummy.position.set(d.x - d.nx * .55, 1.15, d.z - d.nz * .55); dummy.rotation.set(0, 0, 0); dummy.scale.set(d.nx ? .2 : 1.6, 2.3, d.nx ? 1.6 : .2); dummy.updateMatrix(); doorM.setMatrixAt(i, dummy.matrix); });
   doorM.userData.near = true; doorM.userData.lotIds = M.lots.map(L => L.id); doorM.userData.lotRole = 'door'; root.add(doorM);
+  // Storefront signs. Every business has a unique name (7,979 of them), and one 512x96 glow-blurred canvas per name cost ~1.5 GB of
+  // canvas memory plus a 20+ s synchronous draw during loading, which crashed phones and weaker desktops. Each sign now starts on a
+  // shared plate for its trade (a few dozen textures); signStream() below gives the signs near the camera their real name, a few per
+  // tick, keeps at most SIGN_CAP name textures alive and frees the rest.
   const signCache = new Map();
-  const signMat = (name, colors) => { const k = name; if (signCache.has(k)) return signCache.get(k); const t = T.signTex(name.toUpperCase(), { bg: colors[0], fg: colors[1], glow: true });
+  const signMat = (name, colors) => { const k = name + '|' + colors[0] + colors[1]; if (signCache.has(k)) return signCache.get(k); const t = T.signTex(name.toUpperCase(), { bg: colors[0], fg: colors[1], glow: true });
     const m = new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: .15, roughness: .5 }); world.nightMats.push(m); m.userData.sign = true; signCache.set(k, m); return m; };
+  world.signs = []; world.signGrid = new Map(); world.signNames = new Map(); world.signNightMats = new Set();
   const signGeo = new THREE.PlaneGeometry(6, 1.1), awnGeo = new THREE.BoxGeometry(1, .2, 1), awnCache = new Map();
   for (const L of M.lots) { if (L.kind !== 'biz' && L.kind !== 'civic') continue; const def = L.kind === 'biz' ? M.BIZ[L.type] : M.CIVIC[L.type]; const d = L.door;
-    const sm = new THREE.Mesh(signGeo, signMat(L.name, def.sign)); sm.position.set(d.x - d.nx * .5, 3.6, d.z - d.nz * .5); sm.lookAt(d.x + d.nx * 10, 3.6, d.z + d.nz * 10); sm.userData.near = true; root.add(sm); (world.lotDeco.get(L.id) || world.lotDeco.set(L.id, []).get(L.id)).push(sm);
+    const plate = signMat(TRADE[L.type] || L.type, def.sign); const sm = new THREE.Mesh(signGeo, plate); sm.position.set(d.x - d.nx * .5, 3.6, d.z - d.nz * .5); sm.lookAt(d.x + d.nx * 10, 3.6, d.z + d.nz * 10); sm.userData.near = true; root.add(sm);
+    { const e = { mesh: sm, name: L.name, colors: def.sign, plate, x: sm.position.x, z: sm.position.z, named: null }; world.signs.push(e); const gk = Math.floor(e.x / SIGN_CELL) + ',' + Math.floor(e.z / SIGN_CELL); (world.signGrid.get(gk) || world.signGrid.set(gk, []).get(gk)).push(e); } (world.lotDeco.get(L.id) || world.lotDeco.set(L.id, []).get(L.id)).push(sm);
     const awc = def.sign[0] === '#ffffff' || def.sign[0] === '#f8f8f8' ? def.sign[1] : def.sign[0]; if (!awnCache.has(awc)) awnCache.set(awc, new THREE.MeshStandardMaterial({ color: awc, roughness: .8 })); const aw = new THREE.Mesh(awnGeo, awnCache.get(awc)); aw.userData.near = true; aw.position.set(d.x + d.nx * .3, 2.85, d.z + d.nz * .3); aw.scale.set(d.nx ? 1.6 : 4.5, 1, d.nx ? 4.5 : 1.6); aw.rotation.set(d.nz * .25, 0, -d.nx * .25); root.add(aw); world.lotDeco.get(L.id).push(aw); }
   onProgress(.6);
 
@@ -368,8 +374,34 @@ export function makePlane() { const g = new THREE.Group(); const w = new THREE.M
 export function makeBoat(seed) { const g = new THREE.Group(); const hull = new THREE.Mesh(new THREE.BoxGeometry(3, 1.4, 8), new THREE.MeshStandardMaterial({ color: seed % 3 ? 0xf4f4f2 : 0x1d3557, roughness: .4 })); hull.position.y = .5; g.add(hull);
   const cab = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.2, 3), new THREE.MeshStandardMaterial({ color: 0xdfe6ea, roughness: .3 })); cab.position.set(0, 1.7, -.5); g.add(cab); if (seed % 2) { const mast = new THREE.Mesh(new THREE.CylinderGeometry(.08, .08, 10), new THREE.MeshStandardMaterial({ color: 0xcccccc })); mast.position.y = 6; g.add(mast); } return g; }
 
+// Trade word shown on a sign until its real name streams in (also what a far sign reads as).
+const TRADE = { fastfood: 'BURGERS', diner: 'DINER', bodega: 'DELI · GROCERY', grocery: 'MARKET', cafe: 'COFFEE', bar: 'BAR', club: 'CLUB', gym: 'GYM', barber: 'BARBER · SALON',
+  clothing: 'CLOTHING', pawn: 'PAWN · LOANS', liquor: 'LIQUOR', dispensary: 'DISPENSARY', gas: 'GAS', dealer: 'AUTO SALES', gunstore: 'GUNS', office: 'OFFICES',
+  hospital: 'HOSPITAL', clinic: 'CLINIC', precinct: 'POLICE', courthouse: 'COURTHOUSE', shelter: 'SHELTER', college: 'COLLEGE', range: 'SHOOTING RANGE', port: 'PORT', jail: 'JAIL', stadium: 'STADIUM' };
+const SIGN_CELL = 50, SIGN_NEAR = 130, SIGN_FAR = 160, SIGN_CAP = 240, SIGN_TICK = .25;
+let signT = -1, signNight = 0;
+function freeSignMat(m) { const t = m.map; world.signNightMats.delete(m); m.dispose(); if (t) { const c = t.image; t.dispose(); if (c && 'width' in c) { c.width = 0; c.height = 0; } } }
+// Name textures for the signs around (x, z): nearest first, drawing canvases (~3 ms each on a desktop) only while under `ms`
+// milliseconds this call (always at least one), LRU-capped at SIGN_CAP. Returns how many it drew.
+export function signStream(x, z, ms = 6) { const t0 = performance.now(); signT = t0 / 1000;
+  if (!world.signs) return 0; const R = Math.ceil(SIGN_FAR / SIGN_CELL), gx = Math.floor(x / SIGN_CELL), gz = Math.floor(z / SIGN_CELL), want = [];
+  for (let i = -R; i <= R; i++) for (let j = -R; j <= R; j++) { const a = world.signGrid.get((gx + i) + ',' + (gz + j)); if (!a) continue;
+    for (const e of a) { const d2 = (e.x - x) ** 2 + (e.z - z) ** 2; if (d2 < SIGN_NEAR * SIGN_NEAR) { if (e.named) e.named.userData.used = signT; else want.push([d2, e]); } } }
+  // signs that have drifted out of range go back to their trade plate (their name texture stays cached until evicted)
+  for (const [, m] of world.signNames) for (const e of m.userData.users) if ((e.x - x) ** 2 + (e.z - z) ** 2 > SIGN_FAR * SIGN_FAR) { e.mesh.material = e.plate; e.named = null; m.userData.users.delete(e); }
+  want.sort((a, b) => a[0] - b[0]); let made = 0;
+  for (const [, e] of want) { let m = world.signNames.get(e.name);
+    if (!m) { if (made && performance.now() - t0 > ms) continue; made++; const t = T.signTex(e.name.toUpperCase(), { bg: e.colors[0], fg: e.colors[1], glow: true });
+      m = new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: .15 + signNight * 1.6, roughness: .5 }); m.userData.sign = true; m.userData.users = new Set(); world.signNames.set(e.name, m); world.signNightMats.add(m); }
+    m.userData.used = signT; m.userData.users.add(e); e.named = m; e.mesh.material = m; }
+  if (world.signNames.size > SIGN_CAP) { const idle = [...world.signNames].filter(([, m]) => !m.userData.users.size).sort((a, b) => a[1].userData.used - b[1].userData.used);
+    for (const [k, m] of idle) { if (world.signNames.size <= SIGN_CAP) break; world.signNames.delete(k); freeSignMat(m); } }
+  return made;
+}
 export function updateWorld(dt, t, env, camPos) {
   for (const m of world.nightMats) { if (m.userData.u) m.userData.u.uNight.value = env.night; else if (m.userData.sign) m.emissiveIntensity = .15 + env.night * 1.6; else if (m.userData.train) m.emissiveIntensity = env.night * 1.2; }
+  signNight = env.night; for (const m of world.signNightMats) m.emissiveIntensity = .15 + env.night * 1.6;
+  if (camPos && performance.now() / 1000 - signT > SIGN_TICK) { signStream(camPos.x, camPos.z, world.signPrimed ? 6 : 40); world.signPrimed = true; }
   world.lampMat.emissiveIntensity = env.night * 3; for (const m of world.lampMats || []) m.emissiveIntensity = env.night * 5;
   for (const tb of world.turbines) tb.rotation.z += dt * .8;
   if (world.wheel) world.wheel.rotation.z += dt * .05;

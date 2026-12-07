@@ -1,0 +1,42 @@
+{
+ "root": "/home/user/vita/",
+ "when": "2026-12-07T18:57:27.929Z",
+ "results": [
+  {
+   "id": "T1b/T11b",
+   "name": "Save from an earlier build (old48f9) → this build",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "Continue enters the world",
+     "ok": true
+    },
+    {
+     "what": "state equals the old save",
+     "ok": true,
+     "detail": "guns g19:12 m500:3, ammo {\"9mm\":37,\"12 ga\":9}, items it_test_watch"
+    },
+    {
+     "what": "relationship kept",
+     "ok": true,
+     "detail": "{\"met\":true,\"aff\":42,\"trust\":31,\"rel\":\"friend\",\"num\":true}"
+    },
+    {
+     "what": "keyboard input moves the player",
+     "ok": true,
+     "detail": "1.09 (idle 0.00) m"
+    },
+    {
+     "what": "stable",
+     "ok": true,
+     "detail": "9 frames/12 s, heap 345 MB"
+    },
+    {
+     "what": "no page errors (this build)",
+     "ok": true,
+     "detail": ""
+    }
+   ]
+  }
+ ]
+}
