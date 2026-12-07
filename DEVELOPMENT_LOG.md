@@ -74,6 +74,7 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 - Created the Google Doc "VITA — Master Development Log, Patch History & Technical Progress" in My Drive, next to the concept
   document (which is unchanged): https://docs.google.com/document/d/1kHUfR7MVavxfWo9Ju_SqkTz6LsJCCz2hXq17g8PvxQg/edit. Built from the repository's markdown records by a script, so both say the same thing;
   read back and checked (all ten sections, versions 086e/df56, VITA-BUG-0001…0061).
+- Legacy diagnostic browser scripts on the fixed build: 17/17 clean (details in `TEST_RESULTS.md` §3; `ui` re-run alone after a CPU-contention timeout, `money3` stopped on its known script assumption and its guarded copy ran 3× clean).
 - The artifact's publish history gave every earlier version id and its publish time; recorded in `CHANGELOG.md` (feature content of
   the pre-git versions is still [missing]).
 

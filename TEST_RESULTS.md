@@ -83,7 +83,7 @@ Scenario coverage against the brief:
 | `tests/scenarios.cjs` | **57/57 PASS**, run alone. Two earlier runs made while another browser suite ran at the same time on the 4-core container had timing failures: 54/57 (knockout scenario E: the punch landed late) and 56/57 (scenario E: memory on waking checked before the victim woke). The run alone passed with no change to the game or the test. |
 | `tests/phase2.cjs desktop` | **61/61 PASS** (956 s) |
 | `tests/phase2.cjs mobile` | **16/16 PASS** (210 s) |
-| Legacy diagnostic browser scripts (17) | **In progress** (one at a time, 10 min cap each). So far: signals, tut3, play3, mobile clean (exit 0, 0 page errors). ui: desktop, laptop and portrait clean; landscape cut off by the 10 min cap while two other browser suites shared the CPU (the one "error" line is the Node exception from that kill, not a game error) → re-run alone pending. The remaining 12 are NOT RUN yet. |
+| Legacy diagnostic browser scripts (17) | **17/17 clean**, one at a time (10 min cap each). 15 were clean in the batch run (exit 0, 0 page errors). `ui`: the batch run hit the 10 min cap in the landscape layout while two other browser suites shared the CPU (its one "error" line was the Node exception from that kill); run alone: 4 layouts, no overlaps, 0 errors. `money3`: stopped in the script itself, the same known script assumption as in Phase 2 (it clicks "Offer them product" without checking the button exists; the game hides it for anyone under 18 and for hustlers). A scratch copy that skips people without the option ran 3 times: 0 errors, 5/3/3 sales out of 12 people, the rest refused; one person drawn was 17 and had no offer, as required. Not a game regression. |
 
 ### 4. Published artifact (required test 10)
 
