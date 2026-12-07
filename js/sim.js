@@ -267,7 +267,12 @@ export function crime(kind, severity, ctx) { // ctx: {district wealth, witnesses
   for (const w of ctx.witnesses) { const eager = N.eagerWitness(w) || ctx.perceived; const p = eager ? 1 : (ctx.night ? .35 : .65) * sly * caut * street * (masked ? 1.25 : 1); /* a masked figure is the most describable person there — but only by clothes and build */ if (Math.random() < p) { const knows = N.recognises(w); if (knows) named = true; ev += knows ? 1 : .5; seen.push(w); if (knows) { w.trust -= 15; w.aff -= 8; }
       if (w.profile === 'Protector' || w.profile === 'Hothead') { w.grudge = (w.grudge || 0) + 1; if (w.grudge >= 2 || severity >= 3) makeNemesis(w, `what they saw you do (${kind.toLowerCase()})`, 1, { named: knows, say: false, face: false }); } } }
   const camP = ctx.wealth * .8; if (Math.random() < camP) ev += 1.5; if (ctx.cop) ev += 4; // a police officer saw it themselves
-  const c = { id: S.cases.length + 1, kind, sev: severity, day: dayIndex(), ev, where: ctx.where, district: ctx.district, closed: false, named, desc: desc.key, descText: desc.text, t: S.t, x: ctx.x, z: ctx.z };
+  // the same incident against the same person (a second punch, the knockout that follows) is the same case, made worse — not a
+  // new file. A different victim in the same scene (an officer stepping in, a bystander) is a separate charge with its own case.
+  const prior0 = ctx.inc != null && hooks.caseOf ? hooks.caseOf(ctx.inc) : null; const prior = prior0 && (prior0.victim === undefined || (prior0.victim ?? null) === (ctx.victim ?? null)) ? prior0 : null;
+  if (prior && !prior.closed) { prior.ev += ev; prior.named = prior.named || named; if (severity > prior.sev) { prior.sev = severity; prior.kind = kind; } prior.counts = (prior.counts || 1) + 1; prior.t = S.t;
+    if (ctx.cop) hooks.copSaw(prior, ctx.cop); return { inc: ctx.inc, ev, seen: seen.length + (ctx.cop ? 1 : 0), id: prior.id, cop: !!ctx.cop, named, merged: true }; }
+  const c = { id: S.cases.length + 1, kind, sev: severity, victim: ctx.victim ?? null, day: dayIndex(), ev, where: ctx.where, district: ctx.district, closed: false, named, desc: desc.key, descText: desc.text, t: S.t, x: ctx.x, z: ctx.z };
   S.cases.push(c); S.notoriety = Math.min(100, S.notoriety + severity * (ev > 0 ? 2 : .5)); addXp('Street Smarts', 3 + severity);
   if (ev >= 1) hooks.feed({ who: 'The Wire', text: `${kind} reported at ${ctx.where}, ${ctx.district}. ${!named ? `Police are looking for ${desc.text}. ` : ''}${ctx.cop ? 'An officer on patrol witnessed it.' : seen.length ? seen.length + ' witness' + (seen.length > 1 ? 'es' : '') + ' gave statements.' : 'Police are reviewing footage.'}`, news: true });
   if (ctx.inc != null && hooks.linkCase) hooks.linkCase(ctx.inc, c.id);
@@ -298,6 +303,9 @@ function storyProgression(day) {
 
 // ---------- Save ----------
 export function save() { try { const cit = citizens.filter(c => c.met || c.status !== 'single' || !c.alive || c.grudge || c.touched).map(c => ({ id: c.id, touched: c.touched, health: c.health, inv: c.inv, down: c.down, duty: c.duty, deadDay: c.deadDay, hurt: c.hurt, hurtT: c.hurtT, hurtN: c.hurtN, injured: c.injured, shot: c.shot, aff: c.aff, trust: c.trust, met: c.met, num: c.num, mem: c.mem, status: c.status, partner: c.partner, alive: c.alive, grudge: c.grudge, home: c.home, work: c.work, job: c.job, spark: c.spark, datingYou: c.datingYou, owed: c.owed, owesYou: c.owesYou, owesDue: c.owesDue, helpDay: c.helpDay, rel: c.rel, knowTraits: c.knowTraits, knowsFame: c.knowsFame, age: c.age, jailed: c.jailed, role: c.role }));
-  localStorage.setItem('vita_save_v2', JSON.stringify({ S, cit, stolen: parked.filter(p => p.stolen).map(p => p.id) })); return true; } catch (e) { return false; } }
+  localStorage.setItem('vita_save_v2', JSON.stringify({ S, cit, stolen: parked.filter(p => p.stolen).map(p => p.id) })); saveWarned = false; return true; } catch (e) {
+  // a failed write (storage full, private mode, blocked) used to be silent, so progress could stop being kept with no sign of it
+  if (!saveWarned) { saveWarned = true; try { hooks.notify && hooks.notify("Couldn't save: this browser's storage is full or blocked. Progress since the last save won't be kept until it can save again.", 'warn'); } catch (e2) {} } return false; } }
+let saveWarned = false;
 export function load() { try { const raw = localStorage.getItem('vita_save_v2'); if (!raw) return null; const d = JSON.parse(raw); for (const c of d.cit) Object.assign(citizens[c.id], c); for (const id of d.stolen || []) if (parked[id]) parked[id].stolen = true; return d.S; } catch (e) { return null; } }
 export function hasSave() { try { return !!localStorage.getItem('vita_save_v2'); } catch (e) { return false; } }

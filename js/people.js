@@ -378,24 +378,26 @@ export class Walkers {
   // o: { min, max, view (fn x,z → visible), any (ignore view: used when filling the street before you see it) }
   spawnNear(px, pz, hour, day, cop = false, o = {}) {
     const min = o.min ?? 140, max = o.max ?? 200; const near = M.nodesNear(px, pz, min, max); if (!near.length) return;
-    let a, b, t = Math.random(), ok = false;
-    for (let k = 0; k < 6 && !ok; k++) { a = near[(Math.random() * near.length) | 0]; const nb = M.nodes.get(a); b = nb[(Math.random() * nb.length) | 0]; t = Math.random();
-      const [ax, az] = M.parseNode(a), [bx, bz] = M.parseNode(b); const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
-      ok = o.any || !o.view || !o.view(x, z) || Math.hypot(x - px, z - pz) > 185; }
+    let a, b, t = Math.random(), side = 1, ok = false;
+    for (let k = 0; k < 10 && !ok; k++) { a = near[(Math.random() * near.length) | 0]; const nb = M.nodes.get(a); b = nb[(Math.random() * nb.length) | 0]; t = .08 + Math.random() * .84; side = Math.random() < .5 ? -1 : 1;
+      const q = this.pathPos({ a, b, t, side }), x = q.x, z = q.z; // where they'd actually stand: on that sidewalk
+      ok = (o.any || !o.view || !o.view(x, z) || Math.hypot(x - px, z - pz) > 185) && this.roomAt(x, z, o.gap ?? 3); }
     if (!ok) return;
     const [ax, az] = M.parseNode(a); const [r, c] = M.toCell(ax, az); const z = M.zoneAt(r, c);
     // pick a citizen who lives within reach and is out right now
     const loc = localCitizens(r, c); let cit = cop ? this.pickOfficer() : null; if (!cop) for (let k = 0; k < 40; k++) { const pool = k < 30 && loc.length ? loc : citizens; const cc = pool[(Math.random() * pool.length) | 0]; const hl = M.lots[cc.home]; if (cc.body || !cc.alive) continue; if (Math.abs(hl.r - r) + Math.abs(hl.c - c) > 7 && k < 30) continue; if (cc.inCar || (cc.health && cc.health.state !== 'ok' && cc.health.state !== 'hurt' && cc.health.state !== 'recovering')) continue; const s = citizenState(cc, hour, day); if (s === 'out' || s === 'leisure' || (k > 30 && s !== 'home')) { cit = cc; break; } }
     if (!cit) return; const g = makeHuman(cop ? { ...cit.look, ...COP_LOOK } : cit.look); this.scene.add(g); cit.body = g;
-    this.list.push(this.fresh({ cit, g, a, b, t, side: Math.random() < .5 ? -1 : 1, speed: cop ? 1.15 : 1.2 + Math.random() * .5, phase: Math.random() * 6, stop: 0, flee: 0, cop }));
+    this.list.push(this.fresh({ cit, g, a, b, t, side, speed: cop ? 1.15 : 1.2 + Math.random() * .5, phase: Math.random() * 6, stop: 0, flee: 0, cop }));
   }
+  // occupancy: is anyone already standing within r metres of this point (both sidewalks count — a spawn is never on top of someone)
+  roomAt(x, z, r) { for (const w of this.list) { let X = w.px, Z = w.pz; if (X == null) { const q = this.pathPos(w); X = q.x + (w.off?.x || 0); Z = q.z + (w.off?.z || 0); } if (Math.abs(X - x) < r && Math.abs(Z - z) < r && Math.hypot(X - x, Z - z) < r) return false; } return true; }
   fresh(w) { w.life = 40 + Math.random() * 160; if (!w.cop && Math.random() < .14) w.pose = 'phone'; return w; }
   // somebody steps out of a door a little way off: a shop letting out, a neighbour heading out
   spawnFromDoor(px, pz, hour, day, view) { const lots = doorsNear(px, pz, 95).filter(L => { const d = Math.hypot(L.door.x - px, L.door.z - pz); return d > 22 && goesIn(L, hour) && (!view || !view(L.door.x, L.door.z) || d > 90); }); if (!lots.length) return false;
-    const L = lots[(Math.random() * lots.length) | 0]; const loc = localCitizens(L.r, L.c); let cit = null;
+    const L = lots[(Math.random() * lots.length) | 0]; if (!this.roomAt(L.door.x, L.door.z, 3)) return false; const loc = localCitizens(L.r, L.c); let cit = null;
     for (let k = 0; k < 30; k++) { const pool = k < 22 && loc.length ? loc : citizens; const cc = pool[(Math.random() * pool.length) | 0]; if (cc.body || cc.inCar || !cc.alive || cc.jailed || (cc.health && !['ok', 'hurt', 'recovering'].includes(cc.health.state))) continue; const s = citizenState(cc, hour, day); if (s === 'out' || s === 'leisure') { cit = cc; break; } }
     if (!cit) return false; const w = this.addAt(cit, L.door.x, L.door.z); if (w) { this.fresh(w); w.from = L.id; } return !!w; }
-  prime(px, pz, hour, day, target) { let n = 0; for (let k = 0; k < target * 3 && this.list.filter(w => !w.cop).length < target; k++) { this.spawnNear(px, pz, hour, day, false, { min: 12, max: 195, any: true }); n++; } for (const w of this.list) w.life = Math.random() * 200; }
+  prime(px, pz, hour, day, target) { let n = 0; for (let k = 0; k < target * 3 && this.list.filter(w => !w.cop).length < target; k++) { this.spawnNear(px, pz, hour, day, false, { min: 12, max: 195, any: true, gap: 5 }); n++; } for (const w of this.list) w.life = Math.random() * 200; }
   // officers come from the precincts' rosters; a beat cop is a real citizen with a name and a memory
   pickOfficer() { const pool = citizens.filter(c => c.job === 'officer' && !c.body && c.alive && !c.jailed && (!c.health || c.health.state === 'ok') && !(c.duty && c.duty.busy)); return pool.length ? pool[(Math.random() * pool.length) | 0] : null; } // the precincts' rosters only (staffed at generation)
   update(dt, px, pz, hour, day, density, cars = [], copWant = 0, view = null) {

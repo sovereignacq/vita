@@ -309,7 +309,7 @@ for (const [at, type, name] of FIXED) { if ([...isCiv].some(L => L.name === name
   if (type === 'stadium') { const [r, c] = toCell(x, z); take(fixedLot(r, c, 56, 50, 22, 'stadium', ['stadium', name]), 'stadium', name); lots.forEach((L, i) => L.id = i); continue; }
   let best = null, bd = 1e18; for (const L of lots) { if (isCiv.has(L) || L.type === 'projects') continue; const d = (L.x - x) ** 2 + (L.z - z) ** 2 - L.w * L.d * 6; if (d < bd) { bd = d; best = L; } }
   if (best) take(best, type, name); }
-const nameUse = {};
+const nameUse = {}; const STORE = [], WARE = [];
 // Morrow's commercial corridor: storefronts line the street under the El
 const EL_SEGS = EL_LINES.flatMap(l => l.pts.slice(1).map((p, i) => [l.pts[i], p]));
 const nearEl = (x, z, d) => EL_SEGS.some(([[ax, az], [bx, bz]]) => (ax === bx ? Math.abs(x - ax - 9) < d && z > Math.min(az, bz) - d && z < Math.max(az, bz) + d : Math.abs(z - az - 9) < d && x > Math.min(ax, bx) - d && x < Math.max(ax, bx) + d));
@@ -318,12 +318,38 @@ for (const L of lots) {
   let p = { D: .55, C: .3, N: .3, Q: .35, S: .45, O: .3, M: .35, A: .25, R: .3, K: .3, Y: .7, E: .45, W: .08, T: .5, U: .06, X: .05, I: 0, H: 0 }[L.zone] ?? 0;
   if (L.zone === 'M' && nearEl(L.door.x, L.door.z, 22)) p = .8;
   if (L.type === 'projects') continue;
-  if (L.style === 'ware' && L.zone !== 'R') { L.kind = 'work'; L.type = 'warehouse'; L.name = (L.zone === 'I' ? 'Iron Reach ' : L.district + ' ') + 'Warehouse'; continue; }
-  if (opts.length && R() < p) { let t = opts[(R() * opts.length) | 0]; if (L.zone === 'C' && t === 'fastfood') t = 'cafe'; L.kind = 'biz'; L.type = t; const ns = BIZ[t].names; nameUse[t] = (nameUse[t] || 0) + 1; L.name = ns[(R() * ns.length) | 0]; continue; }
+  if (L.style === 'ware' && L.zone !== 'R') { L.kind = 'work'; L.type = 'warehouse'; L.name = (L.zone === 'I' ? 'Iron Reach' : L.district) + ' Warehouse'; WARE.push(L); continue; }
+  if (opts.length && R() < p) { L.kind = 'biz'; L.type = null; L.legacy = (() => { let t = opts[(R() * opts.length) | 0]; if (L.zone === 'C' && t === 'fastfood') t = 'cafe'; return t; })(); L.legacyName = BIZ[L.legacy].names[(R() * BIZ[L.legacy].names.length) | 0]; STORE.push(L); continue; }
   L.kind = 'res';
   L.type = { house: 'house', villa: 'mansion', ranch: 'ranch', barn: 'barn', rust: 'projects' }[L.style] || (L.zone === 'Q' || L.zone === 'C' || (L.zone === 'D' && L.h > 40) ? 'condo' : 'apartment');
   if (L.type === 'barn') { L.kind = 'work'; L.name = 'Barn'; }
 }
+// Storefronts get their trade by demand, not by a dice roll per lot (§ world design: a district's shops reflect who lives
+// there). Each trade needs its own catchment: a café every couple of blocks, a grocery per neighbourhood, a gun store per
+// district; downtown and the nightlife strips support the same trade closer together. A storefront whose neighbourhood
+// already has every trade its zone supports becomes a small office (an insurance agent, a dentist, a tax preparer).
+// Every place has its own name: independents carry their owner's or street's name, chains carry the branch's street.
+const CATCH = { cafe: 150, bar: 150, club: 450, diner: 260, fastfood: 210, bodega: 140, grocery: 380, liquor: 340, dispensary: 450, clothing: 170, barber: 240, gym: 400, pawn: 520, gunstore: 950, gas: 560, dealer: 380, office: 0 };
+const DENSE = { D: .62, C: .75, S: .7, Q: .8 };
+const NOUN = { cafe: ['Coffee', 'Espresso', 'Café', 'Roasters', 'Coffee House'], bar: ['Tavern', 'Tap', 'Lounge', 'Pub', 'Bar'], club: ['Club', 'Room', 'Hall'], diner: ['Diner', 'Grill', 'Kitchen', 'Luncheonette'], fastfood: ['Burgers', 'Chicken', 'Tacos', 'Pizza', 'Wings'], bodega: ['Deli & Grocery', 'Mini Mart', 'Food Market', 'Corner Store'], grocery: ['Market', 'Foods', 'Grocers'], liquor: ['Liquors', 'Wine & Spirits', 'Package Store'], dispensary: ['Cannabis Co.', 'Dispensary', 'Green Room'], clothing: ['Outfitters', 'Boutique', 'Apparel', 'Thrift'], barber: ['Barbershop', 'Cuts', 'Salon', 'Hair Studio'], gym: ['Fitness', 'Boxing Club', 'Athletic Club', 'Strength'], pawn: ['Pawn & Loan', 'Pawnbrokers'], gunstore: ['Firearms', 'Arms & Ammo', 'Sporting Goods'], gas: ['Gas & Go', 'Fuel', 'Service Station'], dealer: ['Motors', 'Auto Sales', 'Autos'], office: ['Insurance', 'Dental', 'Tax & Notary', 'Law Office', 'Realty', 'Accounting', 'Family Practice', 'Travel'] };
+const CHAIN_P = { cafe: .3, bar: .15, club: .2, diner: .2, fastfood: .6, bodega: .3, grocery: .55, liquor: .35, dispensary: .35, clothing: .3, barber: .15, gym: .4, pawn: .5, gunstore: .4, gas: .75, dealer: .5, office: .25 };
+{ const placed = {}, B = 300, used = new Set(lots.filter(L => L.name).map(L => L.name)); const key = (x, z) => Math.floor(x / B) + ',' + Math.floor(z / B);
+  const clear = (t, x, z, r) => { if (!r) return true; const g = placed[t]; if (!g) return true; const n = Math.ceil(r / B); const cx = Math.floor(x / B), cz = Math.floor(z / B);
+    for (let i = cx - n; i <= cx + n; i++) for (let j = cz - n; j <= cz + n; j++) for (const q of g.get(i + ',' + j) || []) if ((q[0] - x) ** 2 + (q[1] - z) ** 2 < r * r) return false; return true; };
+  const put = (t, x, z) => { const g = placed[t] ||= new Map(); const k = key(x, z); if (!g.has(k)) g.set(k, []); g.get(k).push([x, z]); };
+  const unique = (L, t, R) => { const chains = (BIZ[t] || BIZ.office).names; const nouns = NOUN[t];
+    if (R() < CHAIN_P[t]) { const base = chains[(R() * chains.length) | 0]; for (const tag of [streetName(L), L.district, streetName(L) + ' & ' + L.district]) { const n = `${base} – ${tag}`; if (!used.has(n)) { used.add(n); L.chain = base; return n; } } }
+    const ln = () => LAST[(R() * LAST.length) | 0], fn = () => FIRST[(R() * FIRST.length) | 0], nn = () => nouns[(R() * nouns.length) | 0];
+    for (let k = 0; k < 60; k++) { const n = k < 14 ? `${ln()}${R() < .5 ? "'s" : ''} ${nn()}` : k < 22 ? `${streetName(L)} ${nn()}` : k < 36 ? `${fn()}'s ${nn()}` : `${ln()} & ${ln()} ${nn()}`; if (!used.has(n)) { used.add(n); return n; } }
+    const n = `${nouns[0]} No. ${L.id}`; used.add(n); return n; };
+  STORE.sort((a, b) => (hash2(a.id, 7) >>> 0) - (hash2(b.id, 7) >>> 0));
+  for (const L of STORE) { const R = rng(hash2(L.id, 4242)); const opts = [...new Set(ZONE_BIZ[L.zone] || [])].filter(t => !(L.zone === 'C' && t === 'fastfood'));
+    for (let i = opts.length - 1; i > 0; i--) { const j = (R() * (i + 1)) | 0; [opts[i], opts[j]] = [opts[j], opts[i]]; }
+    const m = DENSE[L.zone] || 1; let t = opts.find(o => o !== 'office' && clear(o, L.door.x, L.door.z, CATCH[o] * m)) || 'office';
+    L.type = t; put(t, L.door.x, L.door.z); L.name = unique(L, t, R); nameUse[t] = (nameUse[t] || 0) + 1; }
+  const wn = {}; for (const L of WARE) { const base = L.name; wn[base] = (wn[base] || 0) + 1; L.name = `${base} ${wn[base]}`; } }
+// the type a storefront had before demand placement (kept so a save made then can keep its owned business and jobs)
+export const legacyBizType = id => lots[id] && lots[id].legacy;
 // Housing ladder: monthly rent by district wealth and type (doc: today's prices).
 for (const L of lots) if (L.kind === 'res') {
   const w = ZONES[L.zone].wealth; const base = { projects: 650, apartment: 900 + w * 2200, condo: 2600 + w * 4200, house: 1700 + w * 1600, mansion: 9000, ranch: 1400 }[L.type];

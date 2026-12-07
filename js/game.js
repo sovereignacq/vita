@@ -63,8 +63,11 @@ let slowT = 0; function watchFps(raw) { if (!fx) { slowT = 0; return; } slowT = 
 function render(sc) { if (fx) { fx.rp.scene = sc; fx.ao.scene = sc; fx.comp.render(); } else renderer.render(sc, camera); }
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); if (fx) fx.comp.setSize(w, h); }
 setupFx(); addEventListener('resize', resize); resize();
+// turning the phone mid-minigame: the layout reflows (CSS), the game state stays; the clock holds for a moment so the turn costs nothing
+const holdMini = () => { if (mgActive) mgActive.hold = .9; }; addEventListener('orientationchange', holdMini); addEventListener('resize', holdMini); if (screen.orientation) screen.orientation.addEventListener('change', holdMini);
 
 // ---------- Boot ----------
+let touchState = null, touchT = 0; // touch-control refresh (set up with the touch controls)
 const cv = document.getElementById('c'); let mode = 'load'; let speed = 1; const input = {}; let yaw = Math.PI, pitch = .32, dist = 6.5; let player = null; let interior = null; let carMesh = null, hotMesh = null; let driving = null;
 const walkers = new P.Walkers(scene), traffic = new P.Traffic(scene); const parkedMeshes = new Map();
 let mapCanvas = null, bigMapCanvas = null;
@@ -154,13 +157,18 @@ $('iNext').onclick = () => { if (iStep === 0 && !FILE.name.trim()) { $('fName').
 $('iBack').onclick = () => { if (iStep > 0) { if (iStep === 4) resetPreviewNetwork(); iStep--; renderIntake(); } };
 
 // ---------- Play ----------
+// Storefront trades and names moved to demand placement (map.js). A save made before that keeps the business it owns and
+// the places it works exactly as they were (pinned), so nothing it holds points at a shop that changed under it.
+function migrateLots(fresh) { if (fresh) S.mapv = 2; if (!S.mapv) { S.lotPins = S.lotPins || {}; const pin = id => { const L = M.lots[id]; if (L && L.legacy && L.type !== L.legacy) S.lotPins[id] = { type: L.legacy, name: L.legacyName }; };
+    for (const b of S.biz || []) pin(b.lot); for (const j of S.jobs || []) if (j.venue >= 0) pin(j.venue); S.mapv = 2; }
+  for (const [id, p] of Object.entries(S.lotPins || {})) if (M.lots[id]) Object.assign(M.lots[id], p); PLACES = null; }
 function beginPlay(s, fresh) {
-  S = s; Sim.setState(s); mode = 'play'; camShow = null; envHour = null; $('hud').classList.remove('hide');
+  S = s; Sim.setState(s); migrateLots(!!fresh); mode = 'play'; camShow = null; envHour = null; $('hud').classList.remove('hide');
   player = { g: P.makeHuman(S.look), x: 0, z: 0, y: 0, vy: 0, rot: 0, spd: 0, phase: 0 }; scene.add(player.g);
   const spawnLot = S.home >= 0 ? M.lots[S.home] : S.couch >= 0 ? M.lots[S.couch] : M.lots.find(L => L.type === 'shelter');
   if (S.pos) { player.x = S.pos.x; player.z = S.pos.z; } else { player.x = spawnLot.door.x + spawnLot.door.nx * 2; player.z = spawnLot.door.z + spawnLot.door.nz * 2; yaw = Math.atan2(-spawnLot.door.nx, -spawnLot.door.nz); player.rot = Math.atan2(spawnLot.door.nx, spawnLot.door.nz); }
   for (const u of (S.life && S.life.units) || []) { u.drawn = false; u.arrived = false; } // vehicles were on screen when saved: the far simulation resumes them
-  N.migrate(); GN.bind(S); S.gunSel = -1; setMaskVisual(); if (S.car) spawnOwnCar(); lastHourAbs = Math.floor(S.t / 60); lastDistrict = '';
+  N.migrate(); GN.bind(S); S.gunSel = -1; refreshGunHand(); invSig = invSignature(); setMaskVisual(); if (S.car) spawnOwnCar(); lastHourAbs = Math.floor(S.t / 60); lastDistrict = '';
   if (fresh) { S.born = S.t; Sim.save(); }
   $('meName').textContent = S.name; ST.begin(S, !!fresh); A.start();
   if (S.inside != null) { const L = M.lots[S.inside]; S.inside = null; enterLot(L, true); }
@@ -195,8 +203,11 @@ function setupTouch() {
     b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (mode !== 'play' || mgActive) return; if (k === 'jump' && driving) { stick.brake = true; return; } acts[k] && acts[k](); });
     const up = () => { if (k === 'jump') stick.brake = false; if (k === 'q') fireHeld = false; }; b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); });
   $('needs').addEventListener('click', () => $('needs').classList.toggle('open'));
-  setInterval(() => { $('tClose').style.visibility = mgActive ? 'hidden' : ''; const busy = mode !== 'play' || !!mgActive || !$('panel').classList.contains('hide') || !$('phone').classList.contains('hide') || !$('sheet').classList.contains('hide') || !$('bigmap').classList.contains('hide');
-    T.classList.toggle('busy', busy); T.classList.toggle('off', mode !== 'play'); $('tJump').textContent = driving ? 'Brake' : 'Jump'; if (busy && sid == null) { stick.x = stick.y = 0; } }, 150);
+  // which touch controls show: refreshed from the frame loop as well as a timer, because a timer can be starved for
+  // many seconds on a slow phone under load, which left Fight/Use hidden after play had started
+  touchState = () => { $('tClose').style.visibility = mgActive ? 'hidden' : ''; const busy = mode !== 'play' || !!mgActive || !$('panel').classList.contains('hide') || !$('phone').classList.contains('hide') || !$('sheet').classList.contains('hide') || !$('bigmap').classList.contains('hide');
+    T.classList.toggle('busy', busy); T.classList.toggle('off', mode !== 'play'); $('tJump').textContent = driving ? 'Brake' : 'Jump'; if (busy && sid == null) { stick.x = stick.y = 0; } };
+  setInterval(touchState, 150);
   // pinch to zoom
   const pts = new Map(); let pd = 0;
   cv.addEventListener('pointerdown', e => { pts.set(e.pointerId, e); if (pts.size === 2) { const [a, b] = [...pts.values()]; pd = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); } });
@@ -510,7 +521,7 @@ function hitPedestrian(w, d, lx) { const sp = Math.abs(d.v), dir = Math.sign(d.v
 let shake = 0;
 // ---------- Interaction ----------
 function crimeCtx(where, o = {}) { const wp = worldPos(); const [r, c] = M.toCell(wp.x, wp.z); const z = M.zoneAt(r, c); const wit = []; // who saw is decided by perception (life.js), in Sim.hooks.perceive
-  return { ...o, x: wp.x, z: wp.z, cop: chase ? null : undefined, wealth: interior ? M.ZONES[interior.lot.zone].wealth * .9 : M.ZONES[z]?.wealth || .3, witnesses: wit, night: Sim.sunInfo().night > .5, where: interior ? interior.lot.name : where, district: interior ? interior.lot.district : M.districtName(r, c) }; }
+  return { ...o, x: wp.x, z: wp.z, wealth: interior ? M.ZONES[interior.lot.zone].wealth * .9 : M.ZONES[z]?.wealth || .3, witnesses: wit, night: Sim.sunInfo().night > .5, where: interior ? interior.lot.name : where, district: interior ? interior.lot.district : M.districtName(r, c) }; }
 function computePrompt() {
   if (mgActive || !$('panel').classList.contains('hide')) return null;
   if (driving) return { k: 'E', label: 'Get out', fn: exitCar };
@@ -603,23 +614,28 @@ function enterLot(L, silent, host, burglar) {
 function populateInterior(I, L, host, burglar) {
   // people: workers on shift, patrons, household
   for (const p of I.people || []) { I.scene.remove(p.g); if (p.sign) I.scene.remove(p.sign); } I.people = [];
-  const h = Sim.hourOf(), d = Sim.dayIndex(); const add = (cit, pos, pose) => { const g = P.makeHuman(cit.look); g.position.set(pos.x, 0, pos.z); g.rotation.y = Math.atan2(player.x - pos.x, player.z - pos.z); g.userData.pose = pose; I.scene.add(g); P.animateHuman(g, 0, 0, 0, pose); I.people.push({ cit, g, pose }); };
+  // one body per person, one person per spot: someone already on the street (or already in here) isn't also here, and two
+  // people never share a standing spot — the next one steps to the nearest free space instead
+  const free = (x, z) => I.people.every(q => Math.hypot(q.g.position.x - x, q.g.position.z - z) > .8);
+  const spot = pos => { if (free(pos.x, pos.z)) return pos; for (let k = 0; k < 16; k++) { const a = k * 2.4, r = .9 + (k >> 3) * .7; const x = Math.max(-I.W / 2 + .5, Math.min(I.W / 2 - .5, pos.x + Math.sin(a) * r)), z = Math.max(-I.D / 2 + .5, Math.min(I.D / 2 - .5, pos.z + Math.cos(a) * r)); if (free(x, z)) return new THREE.Vector3(x, 0, z); } return pos; };
+  const avail = c => c && !c.body && !c.inCar && c.alive !== false && LF.canAct(c) && !I.people.some(q => q.cit === c);
+  const h = Sim.hourOf(), d = Sim.dayIndex(); const add = (cit, pos, pose) => { if (!cit || I.people.some(q => q.cit === cit)) return; if (pose !== 'sit') pos = spot(pos); const g = P.makeHuman(cit.look); g.position.set(pos.x, 0, pos.z); g.rotation.y = Math.atan2(player.x - pos.x, player.z - pos.z); g.userData.pose = pose; I.scene.add(g); P.animateHuman(g, 0, 0, 0, pose); I.people.push({ cit, g, pose }); };
   I.addPerson = add; I.sleepers = [];
   // anyone who was left on the floor in here is still on the floor (life.js holds where; nothing respawns them upright)
   for (const id of LF.L().active) { const c = citizens[id]; if (!c || !c.down || c.down.lot !== L.id || !LF.isDown(c)) continue; add(c, new THREE.Vector3(c.down.lx ?? 0, 0, c.down.lz ?? 0)); const ip = I.people[I.people.length - 1];
     P.knock(ip, 0, 0, 0, { stay: true, down: 1e9 }); const k = ip.ko; k.phase = 'down'; k.downT = 99; k.lie = -Math.PI / 2; k.tilt = k.lie; k.cy = k.base + .16 * ip.g.scale.y; P.stepKO(ip, 0); reacting.add(ip); }
   if (burglar && L.kind === 'res') { const home = citizens.filter(c => c.home === L.id && c.alive !== false && LF.canAct(c) && !c.body && P.citizenState(c, h, d) === 'home'); const night = h < 6 || h >= 23;
-    for (const c of home.slice(0, 2)) { if (night) I.sleepers.push(c); else add(c, I.staffSpots[0] || new THREE.Vector3(0, 0, 0)); } }
-  if (!burglar) { if (L.kind !== 'res') { const workers = P.workersAt(L.id, h, d); workers.slice(0, I.staffSpots.length).forEach((c, i) => add(c, I.staffSpots[i]));
-      if (!workers.length && I.staffSpots.length && L.type !== 'stadium') { const fill = citizens[(L.id * 7) % citizens.length]; add(fill, I.staffSpots[0]); }
+    home.slice(0, 2).forEach((c, i) => { if (night) I.sleepers.push(c); else add(c, I.staffSpots[i] || I.staffSpots[0] || new THREE.Vector3(0, 0, 0)); }); }
+  if (!burglar) { if (L.kind !== 'res') { const workers = P.workersAt(L.id, h, d).filter(c => !c.body); workers.slice(0, I.staffSpots.length).forEach((c, i) => add(c, I.staffSpots[i]));
+      if (!workers.length && I.staffSpots.length && L.type !== 'stadium') { let fill = null; for (let k = 0; k < 40 && !fill; k++) { const c = citizens[(L.id * 7 + k * 131) % citizens.length]; if (avail(c)) fill = c; } if (fill) add(fill, I.staffSpots[0]); }
       I.staff = I.people.map(p => p.cit);
       // a manager stands at every "work" counter, so there is always a person to ask about jobs
       for (const a of I.acts) if (a.act === 'work') { const ex = a.p.x - I.entry.x, ez = a.p.z - I.entry.z, el = Math.hypot(ex, ez) || 1; const pos = new THREE.Vector3(a.p.x + ex / el * 1.5, 0, a.p.z + ez / el * 1.5);
-        const boss = P.workersAt(L.id, h, d).find(c => !I.people.some(q => q.cit === c)) || citizens[(L.id * 13 + 5) % citizens.length]; add(boss, pos); const mp = I.people[I.people.length - 1]; mp.role = 'manager';
+        let boss = P.workersAt(L.id, h, d).find(avail); for (let k = 0; k < 40 && !boss; k++) { const c = citizens[(L.id * 13 + 5 + k * 97) % citizens.length]; if (avail(c)) boss = c; } if (!boss) continue; add(boss, pos); const mp = I.people[I.people.length - 1]; mp.role = 'manager';
         a.label = S.jobs.some(j => j.venue === L.id) ? 'Manager: clock in / your job' : 'Talk to the manager about work';
         if (!S.jobs.some(j => j.venue === L.id) && Sim.JOBS.some(j => j.venues.includes(L.type))) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: TX.signTex('NOW HIRING', { bg: '#1d6f42', fg: '#ffffff', glow: true }), depthTest: !!I.seamless })); sp.scale.set(1.6, .4, 1); sp.position.set(pos.x, 2.35, pos.z); I.scene.add(sp); mp.sign = sp; } }
-      const pats = P.patronsAt(L, h, d, Math.min(I.seats.length, L.type === 'club' ? 8 : 4)); pats.forEach((c, i) => add(c, I.seats[i % I.seats.length], L.type === 'club' ? null : 'sit')); }
-    else { if (S.partner >= 0 && L.id === S.home && P.citizenState(citizens[S.partner], h, d) !== 'work') add(citizens[S.partner], I.staffSpots[0]); if (host) add(host, I.staffSpots[0] || new THREE.Vector3(0, 0, 0)); } }
+      const pats = P.patronsAt(L, h, d, Math.min(I.seats.length, L.type === 'club' ? 8 : 4)); pats.filter(c => !c.body).forEach((c, i) => add(c, I.seats[i % I.seats.length], L.type === 'club' ? null : 'sit')); }
+    else { if (S.partner >= 0 && L.id === S.home && P.citizenState(citizens[S.partner], h, d) !== 'work' && !citizens[S.partner].body) add(citizens[S.partner], I.staffSpots[0]); if (host) add(host, I.staffSpots[1] || I.staffSpots[0] || new THREE.Vector3(0, 0, 0)); } }
 }
 function exitLot() { if (interior && interior.seamless && seam) { player.x = 0; player.z = interior.D / 2 + .9; return exitSeam(); } const L = interior.lot; interior.scene.remove(player.g); scene.add(player.g); interior = null; S.inside = null; player.x = L.door.x + L.door.nx * 1.4; player.z = L.door.z + L.door.nz * 1.4; player.rot = Math.atan2(L.door.nx, L.door.nz); yaw = player.rot + Math.PI; pitch = .32; dist = 6.5; fadeQuick(); Sim.save(); }
 function fadeQuick() { $('fade').textContent = ''; $('fade').classList.add('on'); setTimeout(() => $('fade').classList.remove('on'), 250); }
@@ -695,14 +711,14 @@ async function robRegister(L) { if (!interior) return; const clerk = interior.pe
   if (sc == null) return;
   const r = Sim.crime(sc >= .5 ? 'Robbery' : 'Attempted robbery', sc >= .5 ? 3 : 2, crimeCtx(L.name)); const cs = S.cases.find(x => x.id === r.id);
   if (c) Sim.makeNemesis(c, `you robbed ${L.name}`, sc >= .5 ? 3 : 2, { named: N.recognises(c), injured: false });
-  S.misc.alarm = { lot: L.id, t: S.t, caseId: r.id, x: L.door.x, z: L.door.z }; // the hand under the counter: a silent alarm
+  { const I = LF.incById(r.inc); if (I) { I.alarm = true; LF.report(I.id, 'alarm', { what: 'silent alarm' }); } } // the hand under the counter: a silent alarm is a call — a real unit drives here
   if (sc < .5) { if (tough && clerk) { P.playAct(clerk.g, 'punch'); setTimeout(() => { A.sfx('bad'); shake = .5; S.injury += .6; P.knock(player, 0, 0, .8, { spin: -2, down: 1.2 }); }, 170); } if (!S.masked || cs?.named) S.banned.push(L.id); notify(tough ? `${c.name.split(' ')[0]} comes over the counter at you. You get out.` : 'They don\'t move. Somebody\'s already on the phone. You get out.', 'bad'); return exitLot(); }
   const take = Math.round(120 + Math.random() * 380 * (.6 + M.ZONES[L.zone].wealth)); Sim.earn(take, `Register — ${L.name}`); Sim.addXp('Street Smarts', 4); S.notoriety = Math.min(100, S.notoriety + 3); if (!S.masked || cs?.named) S.banned.push(L.id);
   notify(`${take ? Sim.fmtMoney(take) : 'The drawer'}, stuffed in your pockets. ${S.masked && !cs?.named ? 'Nobody in there could tell you who you are.' : 'They know exactly who you are.'} Go — now.`, 'warn'); exitLot(); }
 // the silent alarm: a few minutes later a patrol unit rolls up to the door; be gone, or be the person standing there
-function checkAlarm() { const a = S.misc.alarm; if (!a) return; if (S.t - a.t < 3) return; S.misc.alarm = null; if (interior || chase) return;
-  const d = Math.hypot(player.x - a.x, player.z - a.z); const lookMatch = S.masked || (S.cases.find(x => x.id === a.caseId)?.named !== false); if (d > 70 || !lookMatch && d > 25) return;
-  const o = walkers.pickOfficer(); if (!o) return; const w = walkers.addAt(o, a.x + 2, a.z + 2, { ...o.look, ...P.COP_LOOK }); if (!w) return; const cs = S.cases.find(x => x.id === a.caseId); if (cs) { cs.ev += 2; if (S.masked) cs.named = cs.named || false; Sim.hooks.copSaw(cs, { w }); } }
+// (the old silent alarm put an officer on the pavement out of nowhere three minutes later; now the alarm is a report and
+// the unit that answers it drives over — sceneOfficer decides what they do when they get there)
+function checkAlarm() { if (S.misc.alarm) S.misc.alarm = null; }
 async function shoplift(L) { const staff = interior.people.filter(p => !p.pose).length; const sc = await runMini('timing', 'Palm it', { skill: S.skills['Street Smarts'] + (S.traits.includes('Sly') ? 3 : 0) - staff, reps: 2 });
   if (sc == null) return; const r = Sim.crime('Shoplifting', 1, crimeCtx(L.name)); if (sc < .5 || r.seen && Math.random() < .5) { S.banned.push(L.id); notify(`The clerk saw. You're banned from ${L.name}. They took a photo.`, 'bad'); exitLot(); return; }
   const what = { bodega: 'snacks', grocery: 'groceries', liquor: 'a bottle', clothing: 'a winter coat', pawn: 'a watch', dispensary: 'a pre-roll', gunstore: 'a box of ammo', gas: 'snacks' }[L.type] || 'something';
@@ -814,13 +830,26 @@ function talkTo(c, body) { if (body && body.flee !== undefined) body.stop = 30; 
   panel(known ? c.name : 'A stranger', sub, opts, meters + (c.mem.length ? `<p class="sub">They remember: ${c.mem.slice(-3).map(m => m.what).join(', ')}.</p>` : '')); }
 const reacting = new Set(); // interior people mid-reaction (walkers animate themselves)
 function tickFx(dt) { for (const o of reacting) { if (o.ko && o.ko.phase !== 'up') o.ko.stay = !!(o.cit && LF.isDown(o.cit)); if (o.ko) P.stepKO(o, dt); P.animateHuman(o.g, 0, 0, dt, o.pose); if (!o.ko && !o.g.userData.act && o.pose !== 'fight') reacting.delete(o); } }
+async function punchOfficer(w) { const c = w.cit, ang = Math.atan2(w.g.position.x - player.x, w.g.position.z - player.z); player.rot = ang; player.lock = .5; P.playAct(player.g, 'punch'); await wait(170);
+  if (w.ko || !walkers.list.includes(w)) return; A.sfx('bad'); shake = .35;
+  const now = S.t; c.hurt = Math.max(0, (c.hurt || 0) - Math.max(0, now - (c.hurtT || now)) / 120) + 1.4 * (1 + S.stats.Strength * .08); c.hurtT = now; c.hurtN = (c.hurtN || 0) + 1;
+  if (c.hurt >= 6.5) { c.hurt = 0; return koOfficer(w); }
+  P.playAct(w.g, 'flinch'); w.g.rotation.y = ang + Math.PI; w.rot = ang + Math.PI; if (!w.ctl) { w.off = { x: (w.off?.x || 0) + Math.sin(ang) * .6, z: (w.off?.z || 0) + Math.cos(ang) * .6 }; }
+  const r = Sim.crime('Assaulting a police officer', 3, crimeCtx('the street', { victim: c.id, cop: { w, stun: .7, why: 'assault' } }));
+  LF.injure(c, { kind: 'blunt', ko: false, by: 'player', inc: r.inc, x: w.g.position.x, z: w.g.position.z }); LF.victimDecides(c, r.inc, { saw: true, kind: 'assault-ko' });
+  if (chase && chase.w === w) chase.stun = Math.max(chase.stun, .7); Sim.makeNemesis(c, 'you assaulted them on duty', 3, { injured: false });
+  notify(`Officer ${surname(c)} staggers back. “You just assaulted a police officer!”`, 'bad'); }
 async function punch() { const np = nearestPerson(); if (!np || np.ko || player.ko || P.busy(player.g)) return; const c = np.cit, vg = np.g, isW = walkers.list.includes(np);
+  if (isW && np.cop) return punchOfficer(np);
   const ang = Math.atan2(vg.position.x - player.x, vg.position.z - player.z), bx = Math.sin(ang), bz = Math.cos(ang); player.rot = ang; player.lock = .5;
   const face = () => { const r = ang + Math.PI; vg.rotation.y = r; if (isW) np.face = { r, t: 2.5 }; }; if (!isW) reacting.add(np);
   const pushBack = m => { if (isW) np.off = { x: (np.off?.x || 0) + bx * m, z: (np.off?.z || 0) + bz * m }; else { vg.position.x += bx * m * .5; vg.position.z += bz * m * .5; } };
   const land = async (down, opts) => { await wait(170); face(); A.sfx('bad'); shake = .35; if (down) P.knock(np, bx * (isW ? 2.4 : 1.2), bz * (isW ? 2.4 : 1.2), 1.4, opts); else { P.playAct(vg, 'flinch'); pushBack(.7); if (isW) np.stop = .7; } };
   const fights = ['Hothead', 'Bruiser', 'Protector', 'Wildcard', 'Stoic'].includes(c.profile); const r = Sim.crime(c.hurtN >= 2 ? 'Aggravated assault' : 'Assault', c.hurtN >= 2 ? 3 : 2, crimeCtx('the street', { victim: c.id }));
-  const hurtLF = ko => { const wp = worldPos(); LF.injure(c, { kind: 'blunt', ko, by: 'player', inc: r.inc, x: wp.x, z: wp.z }); if (interior && c.down) { c.down.lot = interior.lot.id; c.down.lx = vg.position.x; c.down.lz = vg.position.z; } };
+  const hurtLF = ko => { const wp = worldPos(); LF.injure(c, { kind: 'blunt', ko, by: 'player', inc: r.inc, x: wp.x, z: wp.z }); if (interior && c.down) { c.down.lot = interior.lot.id; c.down.lx = vg.position.x; c.down.lz = vg.position.z; }
+    if (ko) { const cs = S.cases.find(x => x.id === r.id); if (cs && !cs.closed && cs.sev < 3) { cs.sev = 3; cs.kind = 'Aggravated assault'; } } // a knockout is a serious injury: the charge goes up with it
+    if (ko) LF.perceive({ kind: 'assault-ko', x: interior ? player.x : wp.x, z: interior ? player.z : wp.z, inc: r.inc, actor: 'player', victim: c.id, sight: 34, loud: 16, again: true, escalate: true, what: 'someone knocked out', indoor: !!interior });
+    else if (!c.vDecided || c.vDecided !== r.inc) { c.vDecided = r.inc; LF.victimDecides(c, r.inc, { saw: true, knows: !!c.met, repeat: c.hurtN > 1, kind: 'assault' }); } };
   // damage adds up: every landed punch counts, and enough of it puts a person out cold (it fades over a few hours)
   const tough = 5 + (['Bruiser', 'Stoic'].includes(c.profile) ? 2 : 0) + (c.age >= 60 ? -1.5 : 0);
   const hit = n => { const now = S.t; c.hurt = Math.max(0, (c.hurt || 0) - Math.max(0, now - (c.hurtT || now)) / 120) + n * (1 + S.stats.Strength * .08); c.hurtT = now; c.hurtN = (c.hurtN || 0) + 1; return c.hurt >= tough; };
@@ -830,7 +859,11 @@ async function punch() { const np = nearestPerson(); if (!np || np.ko || player.
     if (isW) setTimeout(() => { if (walkers.list.includes(np) && !np.ko) np.flee = 8; }, down ? 4200 : 650); c.aff -= 30; c.trust -= 35; Sim.makeNemesis(c, 'you hit them', 2, { injured: true });
     return notify(`${c.name} ${down ? 'hits the pavement' : 'stumbles back'} and runs.${r.seen ? ' People saw.' : ''}`, 'warn'); }
   // they square up: both take a stance while the brawl plays out
-  P.playAct(player.g, 'punch'); await land(false); const oldPose = np.pose; await wait(350); face(); np.pose = 'fight'; player.pose = 'fight'; if (isW) np.stop = 999;
+  P.playAct(player.g, 'punch'); await land(false); const oldPose = np.pose; await wait(350);
+  // the square-up only happens if the moment still holds: same person, still close and standing, nothing else on screen
+  const still = () => mode === 'play' && !mgActive && !player.ko && !np.ko && (!isW || walkers.list.includes(np)) && $('panel').classList.contains('hide') && Math.hypot(vg.position.x - player.x, vg.position.z - player.z) < 3;
+  if (!still()) { if (isW && np.stop > 0) np.stop = 0; return; }
+  face(); np.pose = 'fight'; player.pose = 'fight'; if (isW) np.stop = 999;
   const sc = await runMini('timing', `${c.name} squares up`, { skill: S.skills['Hand-to-Hand'] + S.stats.Strength / 2 - 1, reps: 3, straight: 'Brawl it out' }); const won = (sc ?? .4) > .5 + (c.profile === 'Bruiser' ? .15 : 0);
   np.pose = oldPose; player.pose = null; if (isW) np.stop = 0; Sim.addXp('Hand-to-Hand', 4);
   if (won) { P.playAct(player.g, 'punch'); if (hit(2 + (sc ?? .5) * 3)) { await outCold(); return; } hurtLF(false); await land(true, { spin: -3.6, down: 4.5 }); notify(`${c.name} goes down. This won't be forgotten.`, 'warn'); }
@@ -926,7 +959,7 @@ function gunFrame(dt) { if (driving && S.gunSel >= 0) { S.gunSel = -1; refreshGu
   // a drawn gun in public: people back away; an officer who sees it acts
   brandishT -= dt; if (GN.drawn() && !interior && brandishT <= 0) { brandishT = 1.5;
     for (const w of walkers.list) if (!w.cop && !w.ko && !w.ctl && !shooters.some(s => s.w === w) && Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z) < 14) { w.flee = 6; w.stop = 0; }
-    const cop = !chase && nearestCop(player.x, player.z, 30); if (cop && losClear(cop.w.g.position.x, cop.w.g.position.z, player.x, player.z)) { const bad = GN.unlicensed(GN.drawn(), Sim.dayIndex()); Sim.crime(bad ? 'Unlicensed firearm' : 'Brandishing a firearm', 2, crimeCtx('the street')); if (chase) chase.armed = true; } } }
+    const cop = !chase && nearestCop(player.x, player.z, 30); const cpx = cop && (cop.w ? cop.w.g.position.x : cop.car.x), cpz = cop && (cop.w ? cop.w.g.position.z : cop.car.z); /* an officer on foot or a patrol car */ if (cop && losClear(cpx, cpz, player.x, player.z)) { const bad = GN.unlicensed(GN.drawn(), Sim.dayIndex()); Sim.crime(bad ? 'Unlicensed firearm' : 'Brandishing a firearm', 2, crimeCtx('the street')); if (chase) chase.armed = true; } } }
 // counters: a gun store sells the legal tiers on the licences you hold; a pawn shop sells used, on the same check
 function gunCounter(L, used) { const day = Sim.dayIndex(), o = [];
   if (!used) { if (!S.lic.sport) o.push({ label: 'Sporting licence (shotguns, hunting rifles)', right: '$45', disabled: S.money < 45, fn: () => { Sim.pay(45, 'Sporting licence'); S.lic.sport = true; notify('Licensed for sporting shotguns and rifles.'); gunCounter(L, used); } });
@@ -1021,9 +1054,23 @@ function driftTo(x, z, label) { const d = Math.hypot(x - player.x, z - player.z)
 
 // ---------- Arrest ----------
 let arrestCooldown = 0;
+// ---------- Saving: what you own is written the moment it changes, and whenever the page goes away ----------
+// (the old rule — a save every two game hours — lost anything bought or taken in the last 12 real minutes on a crash,
+// a closed tab or a dropped connection)
+let invSig = '', saveT = 0, invT = 0;
+function invSignature() { if (!S) return ''; return JSON.stringify([Math.round(S.money * 100), S.guns, S.ammo, (S.items || []).map(i => i.id), S.car && [S.car.spec, S.car.color], S.hot && S.hot.spec, S.lic, S.groceries, S.coat, S.home, S.couch, S.jobs && S.jobs.length]); }
+// Saving guards against real-world exits (crash, closed tab, dropped connection), so it runs on the wall clock, not on simulation time: the
+// sim clock is capped per frame and skips while panels or minigames hold the world, which on a slow phone could leave a purchase unsaved for minutes.
+function autosave() { if (mode !== 'play' || !S) return; const now = performance.now(); if (now - invT < 1000) return; invT = now; const sg = invSignature(); if (sg !== invSig) { invSig = sg; notePos(); Sim.save(); saveT = now; return; } if (now - saveT > 30000) { saveT = now; notePos(); Sim.save(); } }
+// where you are is part of the save too (it never was: every load put you back at your front door). In a car: the car's
+// spot is written into its own record and you are put beside it; inside a building, S.inside brings you back in.
+function notePos() { if (!player || !S || mode !== 'play') return; if (driving) { const m = driving.mesh; if (driving.data) { driving.data.x = m.position.x; driving.data.z = m.position.z; driving.data.rot = driving.rot; }
+    S.pos = { x: m.position.x + Math.cos(driving.rot) * 2.2, z: m.position.z - Math.sin(driving.rot) * 2.2 }; } else if (!interior && !player.ko) S.pos = { x: player.x, z: player.z }; }
+const saveNow = () => { try { if (mode === 'play' && S) { notePos(); Sim.save(); } } catch (e) {} };
+addEventListener('pagehide', saveNow); addEventListener('beforeunload', saveNow); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 async function arrest(c, voluntary) {
   closeAll(); if (driving) exitCar(); if (S.guns && S.guns.length) { const bad = S.guns.some(o => GN.unlicensed(o, Sim.dayIndex())); const n = GN.confiscate(); refreshGunHand(); if (bad) { c.sev = Math.min(5, c.sev + 1); S.record.push({ what: 'Unlicensed firearm', day: Sim.dayIndex() }); } notify(`Police take ${n === 1 ? 'your gun' : 'your guns'}${bad ? ' — and one was never yours to carry' : ''}.`, 'warn'); }
-  const s = Sim.sentence(c); c.closed = true; S.waitingArrest = false; S.record.push({ what: c.kind, day: Sim.dayIndex() });
+  const s = Sim.sentence(c); c.closed = true; S.waitingArrest = false; S.warrant = null; for (const I of LF.L().inc) if (I.open && I.warrant) { I.open = false; I.status = 'closed'; I.served = 'arrested'; } S.record.push({ what: c.kind, day: Sim.dayIndex() });
   if (interior) exitLot(); if (s.days > 0) { await skip(60 * 6, `Booked · Sterling County Courthouse · ${c.kind}`); const lost = s.days > 3 ? S.jobs.splice(0) : []; await skip(s.days * 1440, `Iron Reach Jail · ${s.days} days`, { sleeping: false });
     S.needs.hunger = 60; S.needs.energy = 70; S.needs.social = 20; player.x = M.cellX(24) + 2; player.z = M.cellZ(12) + 8; notify(`Released after ${s.days} days.${lost.length ? ' Your job didn\'t wait for you.' : ''} The record is written.`, 'bad'); }
   else { await skip(180, 'Booked and released'); const fine = Math.round(s.fine * (voluntary ? .6 : 1)); if (S.money >= fine) Sim.pay(fine, 'Fine — ' + c.kind); else S.misc.fines = (S.misc.fines || 0) + fine; notify(`Fined ${Sim.fmtMoney(fine)} for ${c.kind.toLowerCase()}.`, 'warn'); }
@@ -1038,11 +1085,19 @@ function copWant() { if (interior) return 0; const [r, c] = M.toCell(player.x, p
 function nearestCop(x, z, r = 40) { let best = null, bd = r; for (const w of walkers.list) if (w.cop && !w.ko && !w.ctl) { const d = Math.hypot(w.g.position.x - x, w.g.position.z - z); if (d < bd) { bd = d; best = { w }; } }
   for (const c of traffic.list) if (c.police && c.x != null && !c.halt) { const d = Math.hypot(c.x - x, c.z - z); if (d < bd) { bd = d; best = { car: c }; } } return best; }
 const surname = c => c.name.split(' ').slice(-1)[0];
-Sim.hooks.copSaw = (cs, cop) => { if (chase) { chase.cs.push(cs); return; } let w = cop.w;
-  if (!w && cop.car) { const c = cop.car; c.halt = true; c.lights = true; chase = { w: null, cs: [cs], t: 0, car: c, lost: 0, stun: .6, cool: 0, waitCar: true }; A.sfx('bad'); notify('A patrol car brakes hard. The lights come on.', 'bad'); return; }
-  if (!w) return; w.ctl = true; w.cur = 0; chase = { w, cs: [cs], t: 0, car: cop.car || null, lost: 0, stun: .6, cool: 0 }; A.sfx('bad');
-  notify(`Officer ${surname(w.cit)} saw that. “Police! Stop right there!”`, 'bad'); };
-function endChase(why) { if (!chase) return; const { w, car } = chase; chase = null;
+const copFit = w => w && w.cop && !w.ko && walkers.list.includes(w) && LF.canAct(w.cit) && !(w.cit.duty && w.cit.duty.state === 'injured');
+function joinChase(w) { if (!chase || !copFit(w) || w === chase.w || chase.backup.includes(w)) return false; w.ctl = true; w.cur = 0; w.goal = null; chase.backup.push(w); return true; }
+Sim.hooks.copSaw = (cs, cop) => { const more = cop.more || [];
+  if (chase) { if (!chase.cs.includes(cs)) chase.cs.push(cs); let n = 0; for (const w of [cop.w, ...more]) if (joinChase(w)) n++; if (n && chase.w) notify(n > 1 ? 'More officers are coming.' : `Officer ${surname((chase.backup.at(-1)).cit)} joins in.`, 'bad'); return; }
+  let w = cop.w;
+  if (!w && cop.car) { const c = cop.car; c.halt = true; c.lights = true; chase = { w: null, backup: [], cs: [cs], t: 0, car: c, lost: 0, stun: .6, cool: 0, waitCar: true, why: cop.why }; A.sfx('bad'); notify('A patrol car brakes hard. The lights come on.', 'bad'); return; }
+  if (!copFit(w)) { w = more.find(copFit); if (!w) return; }
+  w.ctl = true; w.cur = 0; w.goal = null; chase = { w, backup: [], cs: [cs], t: 0, car: cop.car || null, lost: 0, stun: cop.stun ?? .6, cool: 0, why: cop.why }; for (const m of more) joinChase(m); A.sfx('bad');
+  if (!cop.quiet) notify(cop.why === 'warrant' ? `Officer ${surname(w.cit)} has seen you. “${S.name}! Police — stay where you are.”` : `Officer ${surname(w.cit)} saw that. “Police! Stop right there!”`, 'bad'); };
+// one officer out of the chase (knocked down, hurt, gone): the next one takes the lead
+function dropFromChase(w) { if (!chase) return; const i = chase.backup.indexOf(w); if (i >= 0) { chase.backup.splice(i, 1); if (walkers.list.includes(w) && !w.ko) { walkers.release(w); w.ctl = false; } return; }
+  if (chase.w !== w) return; const next = chase.backup.find(copFit); if (next) { chase.backup.splice(chase.backup.indexOf(next), 1); chase.w = next; chase.cool = Math.max(chase.cool, .8); if (w.ko) w.ctl = false; return; } endChase('down'); }
+function endChase(why) { if (!chase) return; const { w, car } = chase; for (const b of chase.backup || []) if (walkers.list.includes(b)) { if (b.ko) b.ctl = false; else { walkers.release(b); b.ctl = false; } b.cur = 0; } chase = null;
   if (w && walkers.list.includes(w)) { if (w.ko) w.ctl = false; else { walkers.release(w); w.ctl = false; } w.cur = 0;
     // the officer walks back and gets in; the car stays stopped and secured until someone is behind the wheel
     if (car && !w.ko && traffic.list.includes(car)) { const fx = Math.sin(car.rot), fz = Math.cos(car.rot); w.goal = { x: car.x + fz * 1.8, z: car.z - fx * 1.8, r: .8, enter: true, t: 120 }; boarding.push({ car, w }); } }
@@ -1055,26 +1110,42 @@ function updatePolice(dt) {
     const fx = Math.sin(car.rot), fz = Math.cos(car.rot), id = car.seats && car.seats[0]; const o = id != null ? citizens[id] : walkers.pickOfficer(); if (!o) { chase.car = null; return endChase('lost'); }
     if (car.seats) car.seats[0] = null; o.inCar = null; const w = walkers.addAt(o, car.x + fz * 1.8, car.z - fx * 1.8, { ...o.look, ...P.COP_LOOK }); if (!w) { chase.car = null; return endChase('lost'); }
     w.ctl = true; w.cur = 0; chase.w = w; chase.waitCar = false; chase.t = 0; notify(`Officer ${surname(o)} gets out. “Police! Stop right there!”`, 'bad'); return; }
-  const w = chase.w; if (!walkers.list.includes(w) || w.ko) return endChase('down');
+  for (const b of [...chase.backup]) if (!copFit(b)) dropFromChase(b);
+  if (!copFit(chase.w)) { dropFromChase(chase.w); if (!chase) return; }
   chase.t += dt; chase.cool -= dt; chase.stun -= dt; if (interior) chase.lost += dt;
-  const tx = driving ? driving.mesh.position.x : player.x, tz = driving ? driving.mesh.position.z : player.z; const dx = tx - w.px, dz = tz - w.pz, d = Math.hypot(dx, dz);
-  const hold = chase.armed && (GN.drawn() || performance.now() - lastFireMs < 5000); const v = chase.stun > 0 || interior || mgActive ? 0 : hold ? (d > 14 ? 5.6 : 0) : d > 1.25 ? 5.6 : 0; if (d > .01 && v > 0) { const q = { x: w.px + dx / d * v * dt, z: w.pz + dz / d * v * dt }; W.collide(q, .35); w.px = q.x; w.pz = q.z; }
-  w.rot += Math.atan2(Math.sin(Math.atan2(dx, dz) - w.rot), Math.cos(Math.atan2(dx, dz) - w.rot)) * (1 - Math.exp(-dt * 10)); w.cur += (v - (w.cur || 0)) * (1 - Math.exp(-dt * 6));
-  if (!hold && !driving && !interior && d < 1.6 && !player.ko && !mgActive && chase.cool <= 0 && $('panel').classList.contains('hide')) return copStop();
-  if (d > 65 || (driving && d > 22 && chase.t > 2) || chase.t > 75 || chase.lost > 8) { for (const c of chase.cs) c.ev += 1.5; endChase('lost'); } }
+  const tx = driving ? driving.mesh.position.x : player.x, tz = driving ? driving.mesh.position.z : player.z; const hold = chase.armed && (GN.drawn() || performance.now() - lastFireMs < 5000);
+  let reach = null, dLead = 1e9;
+  for (const w of [chase.w, ...chase.backup]) { const dx = tx - w.px, dz = tz - w.pz, d = Math.hypot(dx, dz); const lead = w === chase.w; if (lead) dLead = d;
+    const v = chase.stun > 0 || interior || mgActive ? 0 : hold ? (d > 14 ? 5.6 : 0) : d > (lead ? 1.25 : 2.2) ? (lead ? 5.6 : 5.2) : 0; if (d > .01 && v > 0) { const q = { x: w.px + dx / d * v * dt, z: w.pz + dz / d * v * dt }; W.collide(q, .35); w.px = q.x; w.pz = q.z; }
+    w.rot += Math.atan2(Math.sin(Math.atan2(dx, dz) - w.rot), Math.cos(Math.atan2(dx, dz) - w.rot)) * (1 - Math.exp(-dt * 10)); w.cur += (v - (w.cur || 0)) * (1 - Math.exp(-dt * 6));
+    if (d < 1.6 && !reach) reach = w; }
+  if (reach && reach !== chase.w) { chase.backup.splice(chase.backup.indexOf(reach), 1, chase.w); chase.w = reach; }
+  if (reach && !hold && !driving && !interior && !player.ko && !mgActive && chase.cool <= 0 && $('panel').classList.contains('hide')) return copStop();
+  const dMin = Math.min(dLead, ...chase.backup.map(w => Math.hypot(tx - w.px, tz - w.pz)));
+  if (dMin > 65 || (driving && dMin > 22 && chase.t > 2) || chase.t > 75 || chase.lost > 8) { for (const c of chase.cs) c.ev += 1.5; endChase('lost'); } }
 // the player puts an officer on the ground: a crime with a victim who saw your face, lying next to a car that stays put
-function koOfficer(w) { const bx = w.px - player.x, bz = w.pz - player.z, bl = Math.hypot(bx, bz) || 1; P.playAct(player.g, 'punch'); endChase('down'); w.ctl = false; w.goal = null; P.knock(w, bx / bl * 2, bz / bl * 2, 1.4, { spin: -3, down: 3 }); shake = .5; A.sfx('bad');
-  const r = Sim.crime('Assaulting a police officer', 4, { ...crimeCtx('the street', { victim: w.cit.id }), cop: null }); LF.note(w.cit, 'saw who hit them', { kind: 'victim', perp: S.masked ? 'desc:' + N.description().key : 'player', inc: r.inc });
+function koOfficer(w) { const bx = w.px - player.x, bz = w.pz - player.z, bl = Math.hypot(bx, bz) || 1; P.playAct(player.g, 'punch'); w.goal = null; P.knock(w, bx / bl * 2, bz / bl * 2, 1.4, { spin: -3, down: 3 }); dropFromChase(w); w.ctl = false; shake = .5; A.sfx('bad');
+  const r = Sim.crime('Assaulting a police officer', 4, crimeCtx('the street', { victim: w.cit.id })); LF.note(w.cit, 'saw who hit them', { kind: 'victim', perp: S.masked ? 'desc:' + N.description().key : 'player', inc: r.inc });
   LF.injure(w.cit, { kind: 'blunt', ko: true, by: 'player', inc: r.inc, x: w.px, z: w.pz }); const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; Sim.makeNemesis(w.cit, 'you assaulted them on duty', 4, { injured: true }); notify('The officer goes down. That will follow you.', 'bad'); return r; }
-function copStop() { const w = chase.w, cs = chase.cs, main = cs.reduce((a, b) => b.sev > a.sev ? b : a); chase.cool = 2.5; player.spd = 0;
-  panel(`Officer ${surname(w.cit)}`, `“Hands where I can see them. You're under arrest for ${main.kind.toLowerCase()}.”`, [
-    { label: 'Go quietly', right: 'cooperating counts', fn: () => { closePanel(); endChase('caught'); for (const c of cs) if (c !== main) c.ev += 3; arrest(main, true); } },
-    { label: 'Twist free and run', right: 'Speed · Movement', fn: async () => { closePanel(); const sc = await runMini('timing', 'Break free!', { skill: S.stats.Speed + S.skills.Movement - 1, reps: 2, straight: 'Give up' });
+// The open stop panel belongs to the officer who made the stop. If that officer leaves the world (streamed out, downed, called
+// away) or the chase ends, the panel closes on its own: no stale prompt, and no arrest without an officer present.
+let stopTok = null;
+function staleStop() { if (!stopTok) return; const stopTok0 = stopTok, { ch, w } = stopTok; if (chase === ch && copFit(w) && walkers.list.includes(w) && Math.hypot(w.px - player.x, w.pz - player.z) < 4) return; stopTok = null; const p = $('panel'); if (!p.classList.contains('hide') && p.querySelector('h3')?.textContent === stopTok0.title) closePanel(); }
+function copStop() { const w = chase.w, cs = chase.cs.filter(c => !c.closed); if (!copFit(w) || !cs.length || Math.hypot(w.px - player.x, w.pz - player.z) > 2.2) { if (!cs.length) endChase('done'); return; }
+  // the charge the officer names: the most serious case; on a tie, the one this officer was the victim of or saw, then the latest
+  const mine = c => LF.L().inc.some(I => I.caseId === c.id && (I.victims.includes(w.cit.id) || I.witnesses.some(q => q.id === w.cit.id && q.saw)));
+  const rank = c => c.sev * 4 + (mine(c) ? 2 : 0) + (c === chase.cs.at(-1) ? 1 : 0); const main = cs.reduce((a, b) => rank(b) > rank(a) ? b : a); chase.cool = 2.5; player.spd = 0; chase.stopped = (chase.stopped || 0) + 1; const tok = stopTok = { ch: chase, w };
+  // every answer re-checks that this officer is still here and still able: a stop whose officer is gone is not an arrest
+  const live = () => { if (stopTok === tok && chase === tok.ch && copFit(w) && walkers.list.includes(w) && Math.hypot(w.px - player.x, w.pz - player.z) < 4) return true; closePanel(); stopTok = null; notify('The officer is no longer there.', 'warn'); return false; };
+  const more = chase.backup.filter(b => Math.hypot(b.px - player.x, b.pz - player.z) < 12).length;
+  panel(`Officer ${surname(w.cit)}${more ? ` and ${more} more` : ''}`, chase.why === 'warrant' ? `“${S.name}? There's a warrant out for you — ${main.kind.toLowerCase()} at ${main.where}. Turn around, hands behind your back.”` : `“Hands where I can see them. You're under arrest for ${main.kind.toLowerCase()}.”`, [
+    { label: 'Go quietly', right: 'cooperating counts', fn: () => { if (!live()) return; closePanel(); stopTok = null; endChase('caught'); for (const c of cs) if (c !== main) c.ev += 3; arrest(main, true); } },
+    { label: 'Twist free and run', right: 'Speed · Movement', fn: async () => { if (!live()) return; closePanel(); stopTok = null; const sc = await runMini('timing', 'Break free!', { skill: S.stats.Speed + S.skills.Movement - 1, reps: 2, straight: 'Give up' });
       if (sc == null) { endChase('caught'); return arrest(main, true); } if (sc >= .5) { if (chase) { chase.stun = 2.2; chase.cool = 4; } P.playAct(w.g, 'flinch'); main.ev += 1; S.notoriety = Math.min(100, S.notoriety + 3); notify('You twist out of the grip. Run!', 'warn'); }
       else { endChase('caught'); main.sev = Math.min(4, main.sev + 1); arrest(main); } } },
-    { label: 'Fight the officer', right: 'Hand-to-Hand · a serious crime', fn: async () => { closePanel(); const sc = await runMini('timing', 'Fight', { skill: S.skills['Hand-to-Hand'] + S.stats.Strength / 2 - 3, reps: 3, straight: 'Give up' });
+    { label: 'Fight the officer', right: 'Hand-to-Hand · a serious crime', fn: async () => { if (!live()) return; closePanel(); stopTok = null; const sc = await runMini('timing', 'Fight', { skill: S.skills['Hand-to-Hand'] + S.stats.Strength / 2 - 3, reps: 3, straight: 'Give up' });
       if ((sc ?? 0) >= .67) koOfficer(w); 
-      else { endChase('caught'); main.sev = Math.min(4, main.sev + 1); arrest(main); } } }]); }
+      else { endChase('caught'); main.sev = Math.min(4, main.sev + 1); arrest(main); } } }]); tok.title = $('panel').querySelector('h3')?.textContent; }
 // running a red light: a patrol officer who sees it pulls you over; in richer districts a camera might catch it
 function checkRedLight(dt) { rl.cool -= dt; if (!driving || interior) { rl.pf = null; return; } const m = driving.mesh, x = m.position.x, z = m.position.z, fx = Math.sin(driving.rot), fz = Math.cos(driving.rot);
   const gx = Math.round((x + fx * 8 + M.HALF) / M.CELL) * M.CELL - M.HALF, gz = Math.round((z + fz * 8 + M.HALF) / M.CELL) * M.CELL - M.HALF, k = `${gx},${gz}`; const s = SG.SIG.get(k); if (!s) { rl.pf = null; rl.k = null; return; }
@@ -1126,11 +1197,23 @@ function toggleMask(after) { if (!player || driving || player.ko || player.lock 
   setTimeout(() => { S.masked = on; setMaskVisual(); if (!on) { const watchers = interior ? interior.people.length : walkers.list.filter(w => !w.ko && Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z) < 25).length; const [r, c] = M.toCell(player.x, player.z);
       const hit = N.unmasked(player.x, player.z, watchers, (M.ZONES[M.zoneAt(r, c)]?.wealth ?? .3) * .5); if (hit && watchers) notify('Someone across the street watched you pull it off.', 'warn'); }
     else notify('Face covered. Witnesses will describe your clothes and build, not your face — and people who know you might still recognise you.'); if (after) after(); }, 2000); }
-function checkArrest(dt) { if (!S.waitingArrest || interior || mgActive || !$('panel').classList.contains('hide')) return; arrestCooldown -= dt; if (arrestCooldown > 0) return; arrestCooldown = 60;
-  const c = S.cases.find(x => x.id === S.waitingArrest); if (!c) { S.waitingArrest = false; return; }
-  panel('Two detectives', `“${S.name}? We need to talk about ${c.kind.toLowerCase()} at ${c.where}.”`, [{ label: 'Go quietly', fn: () => { closePanel(); arrest(c); } },
-    { label: 'Run', right: 'Speed · Movement', fn: async () => { closePanel(); const sc = await runMini('timing', 'Run!', { skill: S.stats.Speed + S.skills.Movement - 2, reps: 4 }); if ((sc ?? 0) > .6) { c.ev += 2; S.waitingArrest = false; S.notoriety += 5; notify('You lost them. Running is evidence too.', 'warn'); } else { c.sev = Math.min(4, c.sev + 1); arrest(c); } } }],
-    `<p>The case was built the long way: ${c.ev >= 4 ? 'witness statements, footage' : 'one witness and a camera'}. There was never an automatic cop — just evidence piling up.</p>`); }
+// A case thick enough for an arrest becomes a warrant. Officers drive to the address on file (home, or the couch you
+// sleep on); they only stop you if they actually find you there — or if an officer on the street later recognises you.
+function warrantCase() { if (!S.waitingArrest) return null; const c = S.cases.find(x => x.id === S.waitingArrest); if (!c || c.closed) { S.waitingArrest = false; S.warrant = null; return null; } return c; }
+function checkArrest(dt) { arrestCooldown -= dt; if (arrestCooldown > 0) return; arrestCooldown = 2; const c = warrantCase(); if (!c) return;
+  if (!S.warrant || S.warrant.cs !== c.id) S.warrant = { cs: c.id, day: Sim.dayIndex(), tries: 0, next: S.t };
+  const open = LF.L().inc.find(i => i.open && i.warrant && i.caseId === c.id);
+  // the knock: you're inside the address they came to, and they're at the door
+  if (open && interior && open.lotId === interior.lot.id && !open.knocked && mode === 'play' && !mgActive && $('panel').classList.contains('hide')) { const u = LF.units().find(q => q.inc === open.id && q.state === 'onscene');
+    if (u) { open.knocked = true; const o = citizens[u.crew.find(id => citizens[id] && LF.canAct(citizens[id]))]; A.sfx('bad');
+      return panel('Knocking at the door', `“${S.name}? ${o ? 'Officer ' + surname(o) + ', ' : ''}Port Sterling police. We have a warrant — open the door.”`, [
+        { label: 'Open the door', right: 'cooperating counts', fn: () => { closePanel(); arrest(c, true); } },
+        { label: 'Keep quiet and wait', right: 'they may leave', fn: () => { closePanel(); c.ev += .5; notify('You hold your breath. Footsteps on the landing.', 'warn'); } }]); } }
+  // a closed warrant visit: a neighbour mentions it soon after the officers leave (that's how you'd know)
+  if (!open) for (const I of LF.L().inc) if (I.warrant && !I.open && I.served === 'nobody home' && !I.told && I.caseId === c.id) { I.told = true; if (Math.hypot(I.x - player.x, I.z - player.z) > 30) notify(`A neighbour messages you: police came to ${M.lots[I.lotId]?.name || 'your door'} asking for you.`, 'warn'); }
+  if (open || S.t < S.warrant.next) return;
+  const lot = S.home >= 0 ? S.home : S.couch >= 0 ? S.couch : null; S.warrant.next = S.t + (lot == null ? 1440 : 600 + S.warrant.tries * 240); if (lot == null) return;
+  const I = LF.serveWarrant(c.id, lot, c.kind); if (I) { I.lotId = lot; S.warrant.tries++; } }
 
 // ---------- Minigames (always optional: Skip = take it straight) ----------
 let mgActive = null;
@@ -1164,10 +1247,10 @@ function runMini(kind, title, o = {}) { return new Promise(res => {
     const press = d => { if (!seq.length || pos >= len) return; if (d === seq[pos]) { pos++; bad = -1; A.sfx('notify'); if (pos >= len) { draw(); return endRound(true); } } else { bad = pos; tl -= .6; } draw(); };
     const KM = { arrowup: 'up', w: 'up', arrowright: 'right', d: 'right', arrowdown: 'down', s: 'down', arrowleft: 'left', a: 'left' };
     mgActive.seq = true; mgActive.key = k => { if (KM[k]) press(KM[k]); }; mgActive.dir = press;
-    let last = performance.now(); const loop = now => { if (!mgActive) return; const dt = Math.min(.05, (now - last) / 1000); last = now; if (pos < len) { tl -= dt; const mt = $('mt'); if (mt) mt.style.width = Math.max(0, tl / T0 * 100) + '%'; if (tl <= 0) { tl = 1e9; endRound(false); } } requestAnimationFrame(loop); };
+    let last = performance.now(); const loop = now => { if (!mgActive) return; const dt = Math.min(.05, (now - last) / 1000); last = now; if (pos < len) { if (mgActive.hold > 0) mgActive.hold -= dt; else tl -= dt; const mt = $('mt'); if (mt) mt.style.width = Math.max(0, tl / T0 * 100) + '%'; if (tl <= 0) { tl = 1e9; endRound(false); } } requestAnimationFrame(loop); };
     newRound(); requestAnimationFrame(loop); return; }
   if (kind === 'order') { const ITEMS = ['Stack', 'Fries', 'Drink', 'Shake', 'Salad']; let round = 0, good = 0; const R = 5; let tick; let cur = [], made = [];
-    const next = () => { if (round >= R) { clearInterval(tick); return finish(good / R); } cur = Array.from({ length: 2 + (Math.random() * 3 | 0) }, () => ITEMS[(Math.random() * 5) | 0]); made = []; round++; let tl = 13; draw(tl); clearInterval(tick); tick = setInterval(() => { tl -= .1; if (tl <= 0) { next(); } else $('mt') && ($('mt').style.width = tl / 13 * 100 + '%'); }, 100); };
+    const next = () => { if (round >= R) { clearInterval(tick); return finish(good / R); } cur = Array.from({ length: 2 + (Math.random() * 3 | 0) }, () => ITEMS[(Math.random() * 5) | 0]); made = []; round++; let tl = 13; draw(tl); clearInterval(tick); tick = setInterval(() => { if (mgActive && mgActive.hold > 0) { mgActive.hold -= .1; return; } tl -= .1; if (tl <= 0) { next(); } else $('mt') && ($('mt').style.width = tl / 13 * 100 + '%'); }, 100); };
     const draw = () => { box.innerHTML = `<h3>${esc(title)}</h3><p class="sub">Ticket ${round}/${R}. Build the order with keys <span class="k">1</span>–<span class="k">5</span>, <span class="k">Enter</span> to serve, <span class="k">Backspace</span> to remake.</p><div class="ticket">${cur.join(' · ')}</div><div class="track" style="height:8px"><div class="zone" id="mt" style="left:0;width:100%;background:var(--gold)"></div></div><p>On the tray: <b>${made.join(' · ') || '—'}</b></p><div class="row">${ITEMS.map((t, i) => `<button class="ghost" data-it="${i}">${i + 1} ${t}</button>`).join('')}</div><div class="row"><button id="mgServe">Serve</button><button class="ghost" id="mgRemake">Remake</button></div><p class="sub">Served right: ${good}</p>${skipBtn}`; $('mgServe').onclick = () => mgActive.key('enter'); $('mgRemake').onclick = () => mgActive.key('backspace');
       box.querySelectorAll('[data-it]').forEach(b => b.onclick = () => mgActive.key(String(+b.dataset.it + 1))); $('mgSkip').onclick = () => { clearInterval(tick); finish(null); }; };
     mgActive.key = k => { if (k >= '1' && k <= '5') { made.push(ITEMS[+k - 1]); draw(); } if (k === 'backspace') { made = []; draw(); } if (k === 'enter') { const a = [...cur].sort().join(), b = [...made].sort().join(); if (a === b) good++; next(); } }; next(); return; }
@@ -1175,7 +1258,7 @@ function runMini(kind, title, o = {}) { return new Promise(res => {
     const draw = () => { box.innerHTML = `<h3>${esc(title)}</h3><p class="sub">${isTouch || padUsedRecently() ? 'Tap the matching word.' : 'Type the word, <span class="k">Enter</span> to submit.'} <span id="mgTl">${Math.ceil(tl)}</span>s left.</p><div class="ticket" style="font-size:28px">${w}</div>${isTouch || padUsedRecently() ? `<div class="row">${choices.map(c => `<button class="ghost" data-w="${c}">${c}</button>`).join('')}</div>` : `<div class="big">${esc(typed) || '&nbsp;'}</div>`}<p class="sub">Clean: ${ok}</p>${skipBtn}`; $('mgSkip').onclick = () => { clearInterval(tm); finish(null); };
       box.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { if (b.dataset.w === w) ok++; tot++; w = words[(Math.random() * words.length) | 0]; pickChoices(); draw(); }); };
     let choices = []; const pickChoices = () => { const near = words.filter(x => x !== w && (x[0] === w[0] || x.length === w.length)); const rest = words.filter(x => x !== w).sort(() => Math.random() - .5); const set = new Set([w, ...near.sort(() => Math.random() - .5).slice(0, 2)]); for (const x of rest) { if (set.size >= 4) break; set.add(x); } choices = [...set].sort(() => Math.random() - .5); }; pickChoices();
-    const tm = setInterval(() => { tl -= 1; if (tl <= 0) { clearInterval(tm); finish(Math.min(1, ok / 7)); } else if ($('mgTl')) $('mgTl').textContent = Math.ceil(tl); }, 1000);
+    const tm = setInterval(() => { if (mgActive && mgActive.hold > 0) { mgActive.hold -= 1; return; } tl -= 1; if (tl <= 0) { clearInterval(tm); finish(Math.min(1, ok / 7)); } else if ($('mgTl')) $('mgTl').textContent = Math.ceil(tl); }, 1000);
     mgActive.key = k => { if (k === 'enter') { tot++; if (typed === w) ok++; typed = ''; w = words[(Math.random() * words.length) | 0]; } else if (k === 'backspace') typed = typed.slice(0, -1); else if (k.length === 1) typed += k; draw(); }; draw(); return; }
   if (kind === 'judgment') { const pool = JUDG[o.pool] || JUDG[{ patrol: 'patrol', clerk: 'clerk', sales: 'sales', security: 'security' }[o.pool]] || JUDG.interview; let i = 0, good = 0;
     const draw = () => { if (i >= pool.length) return finish(good / pool.length); const [q, a] = pool[i]; box.innerHTML = `<h3>${esc(title)}</h3><p class="sub">${i + 1} of ${pool.length}</p><div class="ticket">${esc(q)}</div><div class="opts" style="display:grid;gap:8px">${a.map((t, k) => `<button class="ghost" data-a="${k}">${k + 1}. ${esc(t)}</button>`).join('')}</div>${skipBtn}`;
@@ -1366,7 +1449,9 @@ const PLACE_CATS = {
 };
 const PLACE_OF = {}; for (const [k, c] of Object.entries(PLACE_CATS)) for (const [t, gl] of Object.entries(c.types)) PLACE_OF[t] = { cat: k, col: c.col, gl };
 let PLACES = null; const placeFilter = { food: true, night: true, shop: true, fit: true, civic: true };
-function places() { if (!PLACES) PLACES = M.lots.filter(L => PLACE_OF[L.type]); return PLACES; }
+// one marker per real place; small offices and warehouses are workplaces, not destinations (thousands of identical
+// "Offices" pins buried the map) — the big named employers stay
+function places() { if (!PLACES) PLACES = M.lots.filter(L => PLACE_OF[L.type] && (L.type !== 'office' || L.chain) && L.type !== 'warehouse'); return PLACES; }
 const TYPE_NAME = { diner: 'Diner', fastfood: 'Fast food', cafe: 'Café', bodega: 'Corner store', grocery: 'Grocery', bar: 'Bar', club: 'Club', liquor: 'Liquor store', dispensary: 'Dispensary', clothing: 'Clothing', barber: 'Barber', pawn: 'Pawn shop', gunstore: 'Gun store', dealer: 'Car dealer', gas: 'Gas station', gym: 'Gym', range: 'Gun range', stadium: 'Stadium', clinic: 'Clinic', hospital: 'Hospital', precinct: 'Police', courthouse: 'Courthouse', college: 'College', shelter: 'Shelter', jail: 'Jail', port: 'Port', office: 'Offices', warehouse: 'Warehouse' };
 function placeIcon(g, x, y, L, r, withName, dpr = 1) { const P = PLACE_OF[L.type]; g.fillStyle = P.col; g.strokeStyle = 'rgba(0,0,0,.85)'; g.lineWidth = 1.5 * dpr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.stroke();
   g.fillStyle = '#111'; g.font = `800 ${Math.round(r * 1.25)}px Archivo Narrow, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(P.gl, x, y + .5 * dpr);
@@ -1501,7 +1586,7 @@ const seenErr = new Set(); function reportErr(e) { const m = String(e && (e.mess
 addEventListener('error', e => reportErr(e.error || e.message)); addEventListener('unhandledrejection', e => reportErr(e.reason));
 let glLost = false; renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); glLost = true; try { if (S && mode === 'play') Sim.save(); } catch (er) {} $('fade').textContent = 'The graphics driver reset. Your game is saved — hold on…'; $('fade').classList.add('on'); });
 renderer.domElement.addEventListener('webglcontextrestored', () => { glLost = false; $('fade').classList.remove('on'); if (GFX === 'high') { disposeFx(); setGfx('low'); notify('Graphics dropped to Fast after a driver reset.', 'warn'); } });
-function frame() { requestAnimationFrame(frame); if (glLost) return; try { frameInner(); } catch (e) { reportErr(e); } }
+function frame() { requestAnimationFrame(frame); try { autosave(); const now = performance.now(); if (touchState && now - touchT > 150) { touchT = now; touchState(); } } catch (e) { reportErr(e); } if (glLost) return; try { frameInner(); } catch (e) { reportErr(e); } }
 function frameInner() { if (mode !== 'intake' && camera.view && camera.view.enabled) camera.clearViewOffset(); camera.updateMatrixWorld(); _pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm); const raw0 = clock.getDelta(); watchFps(raw0); const raw = Math.min(raw0, .066); sdt = Math.abs(raw - sdt) < sdt * .25 ? sdt + (raw - sdt) * .2 : raw; const dt = sdt; t += dt; try { updateCastings(dt); } catch (e) { console.warn(e); } try { padPoll(dt); } catch (e) {}
   if (mode === 'load') return;
   if (mode === 'title' || mode === 'intake') { updateEnv(t);
@@ -1557,7 +1642,7 @@ function frameInner() { if (mode !== 'intake' && camera.view && camera.view.enab
       for (const w of walkers.list) obs.push({ x: w.g.position.x, z: w.g.position.z, r: w.ko ? .9 : .45 }); for (const m of parkedMeshes.values()) if (Math.abs(m.position.x - focus.x) + Math.abs(m.position.z - focus.z) < 260) obs.push(ob(m));
       traffic.update(dt, focus.x, focus.z, dens * (Sim.hourOf() > 6 && Sim.hourOf() < 22 ? 1 : .4), obs, inView); }
     parkedT -= dt; if (parkedT <= 0) { parkedT = .7; for (const pc of P.parked) { const d = Math.hypot(pc.x - focus.x, pc.z - focus.z); const has = parkedMeshes.has(pc.id); if (d < 160 && !has && !pc.stolen) { const g = P.makeCar(P.carById(pc.spec).type, pc.color); g.position.set(pc.x, 0, pc.z); g.rotation.y = pc.rot; scene.add(g); parkedMeshes.set(pc.id, g); } else if (d > 190 && has) { scene.remove(parkedMeshes.get(pc.id)); parkedMeshes.delete(pc.id); } } }
-    checkArrest(dt); checkAlarm(); updatePolice(dt); updateGrudges(dt); checkRedLight(dt); updateGig();
+    checkArrest(dt); staleStop(); checkAlarm(); updatePolice(dt); updateGrudges(dt); checkRedLight(dt); updateGig();
     if ($('bigmap').classList.contains('hide')) render(scene);
   }
   ST.update(dt); A.update({ inside: !!interior, night: env.night > .5, snow: env.snow, driving: !!driving, speed: driving ? driving.v : 0, top: driving ? driving.spec.top : 1 });
@@ -1600,6 +1685,9 @@ LF.host.react = (c, act, ev, p) => { const ip = p && p.o && p.o.ref && p.o.ref.p
       if (best) { w.goal = { x: best.door.x + best.door.nx * .6, z: best.door.z + best.door.nz * .6, run: true, enter: true, r: .9, t: 25 }; w.flee = 0; w.stop = 0; w.pose = null; } else { w.flee = 10; w.stop = 0; } break; }
     case 'help': w.goal = { x: ev.x + (Math.random() - .5) * 1.6, z: ev.z + (Math.random() - .5) * 1.6, r: 1, run: true, pose: 'kneel', lx: ev.x, lz: ev.z, t: 80 }; w.flee = 0; w.stop = 0; break;
     case 'confront': if (ev.actor === 'player' && !interior) { w.goal = { x: player.x, z: player.z, r: 2.4, pose: 'fight', lx: player.x, lz: player.z, t: 7 }; w.flee = 0; LF.host.say(c, ['Hey! What the hell is wrong with you?', 'Back off! I saw that!', 'You think nobody\'s watching?'][c.id % 3]); } break;
+    case 'respond': if (!w.cop) break; { const cs = ev.inc != null && ev.actor === 'player' && p.saw ? Sim.hooks.caseOf(ev.inc) : null;
+      if (cs && !interior) { Sim.hooks.copSaw(cs, { w }); break; } // they saw you do it: they come for you
+      if (!w.crew && !chase) { w.goal = { x: ev.x + (Math.random() - .5) * 2, z: ev.z + 1.5, r: 1.2, run: true, pose: 'phone', lx: ev.x, lz: ev.z, t: 40 }; w.flee = 0; w.stop = 0; } } break; // go and see, radio it in
     case 'watch': case 'film': w.goal = null; w.stop = 6 + Math.random() * 8; w.face = { r: look, t: w.stop }; w.pose = act.kind === 'film' ? 'phone' : null; break;
   } };
 LF.host.body = (c, what) => { const w = walkerOf(c);
@@ -1618,15 +1706,20 @@ P.TH.adoptPolice = (x, z) => { let b = null, bd = 1e18; for (const u of LF.units
   if (b) { b.state = 'patrol'; b.x = x; b.z = z; } return b; };
 { const rel = P.TH.release; P.TH.release = c => { rel(c); if (c.unit) { const u = LF.units().find(q => q.id === c.unit); if (u && u.state === 'patrol') u.state = 'available'; } }; }
 // Sim.crime asks who actually saw: perception from where the player is, not a radius roll
-const EVK = [[/murder|homicide/i, 'murder', 40, 0], [/firearm|shooting a police/i, 'shooting', 45, 160], [/shots fired/i, 'gunshot', 30, 160], [/assault/i, 'assault', 32, 14], [/hit-and-run|reckless/i, 'hit', 40, 30],
+const EVK = [[/murder|homicide/i, 'murder', 40, 0], [/firearm|shooting a police/i, 'shooting', 45, 160], [/shots fired/i, 'gunshot', 30, 160], [/aggravated assault|assaulting a police/i, 'assault-ko', 34, 16], [/assault/i, 'assault', 32, 14], [/hit-and-run|reckless/i, 'hit', 40, 30],
   [/carjack/i, 'carjack', 34, 18], [/robbery/i, 'robbery', 26, 8], [/home invasion/i, 'invasion', 20, 6], [/burglary|break-in|theft from home/i, 'burglary', 16, 4], [/pickpocket|shoplift|theft from a person|looting/i, 'theft', 9, 0], [/dealing/i, 'deal', 10, 0], [/vehicle theft/i, 'theft', 18, 10]];
 Sim.hooks.perceive = (kind, sev, ctx) => { const [, k, sight, loud] = EVK.find(e => e[0].test(kind)) || [0, 'crime', 25, 6]; const wp = worldPos();
   const I = LF.incident(kind, { x: wp.x, z: wp.z, sev, perp: 'player', victim: ctx.victim ?? null, where: ctx.where, district: ctx.district, lot: interior ? interior.lot.id : null, named: !S.masked && false });
   const ex = interior ? player.x : wp.x, ez = interior ? player.z : wp.z;
   const per = LF.perceive({ kind: k, x: ex, z: ez, inc: I.id, actor: 'player', victim: ctx.victim ?? null, sight: ctx.sight ?? sight, loud: ctx.loud ?? loud, weapon: !!ctx.weapon || k === 'shooting', what: kind.toLowerCase(), indoor: !!interior });
-  const saw = per.filter(p => p.saw); let cop = null;
-  for (const p of saw) { if (p.cit.job !== 'officer' || !p.o.ref) continue; if (p.o.ref.w && p.o.ref.w.cop && !p.o.ref.w.crew) { cop = { w: p.o.ref.w }; break; } if (p.o.ref.car && p.o.ref.car.police) { cop = { car: p.o.ref.car }; break; } }
+  const saw = per.filter(p => p.saw); let cop = null, cd = 1e9; const more = [];
+  // an officer a few metres away who only heard a fight turns to the noise and sees what follows: close, violent, line of sight
+  const violent = /assault|murder|shooting|gunshot/.test(k), near = per.filter(p => !p.saw && p.heard && violent && p.d < 12 && p.cit.job === 'officer' && losClear(p.o.x, p.o.z, ex, ez));
+  for (const p of [...saw, ...near]) { const oc = p.cit; if (oc.job !== 'officer' || !p.o.ref || !LF.canAct(oc) || (oc.duty && oc.duty.state === 'injured')) continue; const ow = p.o.ref.w;
+    if (ow && ow.cop && !ow.ko) { more.push(ow); if (p.saw && p.d < cd) { cd = p.d; cop = { w: ow }; } } else if (p.saw && p.o.ref.car && p.o.ref.car.police && !cop) cop = { car: p.o.ref.car }; }
+  if (ctx.cop) cop = ctx.cop; if (cop) cop.more = more.filter(w => w !== cop.w);
   return { witnesses: saw.map(p => p.cit), perceived: true, cop: ctx.cop === null ? null : cop, inc: I.id }; };
+Sim.hooks.caseOf = incId => { const I = LF.incById(incId); return I && I.caseId != null ? S.cases.find(x => x.id === I.caseId) || null : null; };
 Sim.hooks.linkCase = (incId, caseId) => { const I = LF.incById(incId); if (I && I.caseId == null) I.caseId = caseId; };
 
 // ---- responders on screen: vehicles drive the route life.js planned; crews get out, work, get back in ----
@@ -1655,7 +1748,7 @@ function unitFrame(dt) {
           const px = player.x - u.x, pz = player.z - u.z, ahead = px * fx + pz * fz, side = Math.abs(px * fz - pz * fx); if (!driving && ahead > 0 && ahead < 9 && side < 2.2) vmax = 0; // don't run anyone over
           v.v += Math.max(-12 * dt, Math.min(6 * dt, vmax - v.v)); u.x += fx * v.v * dt; u.z += fz * v.v * dt; u.arrived = false; } } }
     else if (SCENE.has(u.state)) { v.v = 0; // stopped, parking brake on, crew out
-      if (!v.out) { v.out = true; for (const id of u.crew) { const c = citizens[id]; if (!c || c.body || !LF.canAct(c) || (c.duty && c.duty.state === 'injured')) continue; const w = walkers.addAt(c, door.x + (Math.random() - .5), door.z + (Math.random() - .5), crewLook(c, u)); if (w) { w.crew = u.id; w.cop = u.kind === 'police'; v.crew.push(w); } } }
+      if (!v.out) { v.out = true; let k = 0; for (const id of u.crew) { const c = citizens[id]; if (!c || c.body || !LF.canAct(c) || (c.duty && c.duty.state === 'injured')) continue; const off = (k++ ? .9 : -.9); /* driver's door and passenger's side: two people, two spots */ const w = walkers.addAt(c, door.x + fx * off, door.z + fz * off, crewLook(c, u)); if (w) { w.crew = u.id; w.cop = u.kind === 'police'; v.crew.push(w); } } }
       v.gT -= dt; if (v.gT <= 0) { v.gT = .5; const pat = u.patient != null ? citizens[u.patient] : null; const at = pat && pat.down ? pat.down : I ? { x: I.x, z: I.z } : { x: u.x, z: u.z };
         v.crew.forEach((w, i) => { if (w.ko) return; const s = i ? 1 : -1;
           if (u.kind === 'police') w.goal = u.state === 'securing' ? { x: door.x + fx * 2.5 * s, z: door.z + fz * 2.5 * s, r: .6, lx: at.x, lz: at.z, t: 5 } : { x: at.x + 2.2 * s, z: at.z + 1.4, r: .7, lx: at.x, lz: at.z, t: 5, pose: i ? 'phone' : null };
@@ -1671,7 +1764,8 @@ function unitFrame(dt) {
 // one step of the street without drawing it (tests drive whole scenarios through the same code the frame runs)
 function worldStep(dt) { const paused = mgActive || speed === 0; if (!paused) { advance(dt * speed / 6, { outside: !interior }); lifeFrame(dt * speed); } tickFx(dt);
   if (!interior) { const f = driving ? driving.mesh.position : player.g.position; walkers.update(dt, f.x, f.z, Sim.hourOf(), Sim.dayIndex(), .8, traffic.list.filter(c => c.x != null), copWant(), inView);
-    traffic.update(dt, f.x, f.z, .8, [{ x: f.x, z: f.z, r: .45 }], inView); updatePolice(dt); } }
+    traffic.update(dt, f.x, f.z, .8, [{ x: f.x, z: f.z, r: .45 }], inView); updatePolice(dt); }
+  if (!paused) { checkArrest(dt * speed); staleStop(); } } // the same warrant and stale-prompt checks the frame runs (they are simulation, not rendering)
 // time skips: units leave the screen and the far simulation runs the elapsed time
 function lifeSkip(mins) { for (const u of LF.units()) { const v = unitVis.get(u.id); if (v) dropUnit(u, v); } let s = mins * 6; while (s > 0) { const st = Math.min(s, 30); LF.update(st); s -= st; } }
 
@@ -1682,6 +1776,7 @@ function lifeFrame(dt) { LF.update(dt); unitFrame(dt); lifeT -= dt; if (lifeT > 
   for (const w of walkers.list) { const c = w.cit;
     // bodies: whoever walks past and sees one may call it in
     if (w.ko && w.ko.phase === 'down' && LF.isDown(c)) { const I = lastInc(c); if (I && I.open && I.status === 'unreported' && !(w.seenT > S.t - 1)) { w.seenT = S.t; LF.perceive({ kind: c.alive === false ? 'body' : 'down', x: w.ko.cx, z: w.ko.cz, inc: I.id, actor: null, victim: c.id, sight: 24, again: true, what: c.alive === false ? 'a body' : 'someone down' }); } continue; }
+    if (w.cop && w.crew && !w.ko && !w.ctl && !chase && !driving) sceneOfficer(w);
     if (w.ko || w.crew || w.ctl) continue;
     // someone who ran over to help and is kneeling by a bleeding person puts pressure on the wound
     if (w.goal && w.goal.pose === 'kneel' && Math.hypot(w.goal.x - w.px, w.goal.z - w.pz) < 1.4) { for (const q of walkers.list) if (q.ko && q.cit.health && q.cit.health.bleed != null && Math.hypot(q.ko.cx - w.goal.lx, q.ko.cz - w.goal.lz) < 2.5) LF.firstAid(q.cit, c.id); }
@@ -1689,10 +1784,26 @@ function lifeFrame(dt) { LF.update(dt); unitFrame(dt); lifeT -= dt; if (lifeT > 
     if (w.cop && c.duty && c.duty.state === 'injured' && !w.goal) { if (!w.radioed) { w.radioed = true; w.goal = { x: w.px, z: w.pz, r: 50, pose: 'phone', t: 25 }; } else { let best = null, bd = 80; for (const L of W.nearby(W.world.doorGrid, w.px, w.pz)) { const d = Math.hypot(L.door.x - w.px, L.door.z - w.pz); if (d < bd) { bd = d; best = L; } } w.goal = best ? { x: best.door.x, z: best.door.z, r: .9, enter: true, t: 60 } : { x: w.px, z: w.pz, r: 50, pose: 'phone', t: 30 }; } continue; }
     // recognition: an officer (or anyone you hurt) who sees the face they remember acts on it
     if (w.cop && !chase && !driving) { const d = Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z); if (d > 28 || !losClear(w.g.position.x, w.g.position.z, player.x, player.z)) continue;
+      // a warrant photo goes out to every shift: an officer close enough to see your face may know it (not through a mask)
+      const wc = warrantCase(); if (wc && !S.masked && d < 16 && LF.canAct(c) && Math.random() < .3) { Sim.hooks.copSaw(wc, { w, why: 'warrant' }); continue; }
       const key = S.masked ? 'desc:' + N.description().key : 'player'; const m = (c.mem || []).find(m => m.kind === 'victim' && m.perp === key && !(m.acted > S.t - 10));
       if (m) { m.acted = S.t; const I = LF.incById(m.inc); let cs = I && I.caseId != null ? S.cases.find(x => x.id === I.caseId) : null;
         if (!cs) cs = S.cases.filter(x => !x.closed && /police officer/i.test(x.kind)).pop(); if (cs) { cs.ev += 2; cs.named = cs.named || key === 'player'; Sim.hooks.copSaw(cs, { w }); notify(`Officer ${surname(c)} knows you — the one who put them down.`, 'bad'); } } } } }
 
+function sceneOfficer(w) { const u = LF.units().find(q => q.id === w.crew); const I = u && u.inc != null ? LF.incById(u.inc) : null;
+  if (!I || !I.open || I.perp !== 'player' || !['onscene', 'securing'].includes(u.state)) { w.sceneT = 0; return; } w.sceneT = (w.sceneT || 0) + 1;
+  const X = w.g.position.x, Z = w.g.position.z, dp = Math.hypot(X - player.x, Z - player.z); if (w.sceneT < 5 || dp > 45 || !losClear(X, Z, player.x, player.z)) return;
+  const key = S.masked ? 'desc:' + N.description().key : 'player'; const cs = I.caseId != null ? S.cases.find(x => x.id === I.caseId) : null; if (!cs || cs.closed) return;
+  let why = null, who = null;
+  if (I.warrant) { if (!S.masked && dp < 30) why = 'warrant'; }
+  else { for (const q of I.witnesses) { if (!q.saw || q.perp !== key) continue; const qc = citizens[q.id]; if (!qc || !LF.conscious(qc) || !qc.body || qc.job === 'officer' && q.officer) continue;
+      const qx = qc.body.position.x, qz = qc.body.position.z; if (Math.hypot(qx - X, qz - Z) < 40 && Math.hypot(qx - player.x, qz - player.z) < 50 && losClear(qx, qz, player.x, player.z)) { who = qc; break; } }
+    if (who) why = 'pointed'; else if (I.processed && I.named && key === 'player' && dp < 22) why = 'description';
+    else if (I.alarm && dp < 25 && I.witnesses.some(q => q.saw && q.perp === key)) why = 'description'; } // the clerk's description came in with the alarm
+  if (!why) return; const v = unitVis.get(u.id); const mates = v ? v.crew.filter(q => q !== w && copFit(q)) : [];
+  if (who) { notify(`${who.met ? who.name.split(' ')[0] : 'A witness'} points at you: “That's them — right there!”`, 'bad'); LF.note(who, 'pointed out the attacker to police', { kind: 'witness', inc: I.id }); }
+  else if (why === 'description') notify(`Officer ${surname(w.cit)} matches you to the description.`, 'bad');
+  Sim.hooks.copSaw(cs, { w, more: mates, why: why === 'warrant' ? 'warrant' : 'scene', quiet: why !== 'warrant' && !!who }); if (chase && why !== 'warrant') notify(`Officer ${surname(chase.w.cit)}: “You — stop right there!”`, 'bad'); }
 // ---- searching a body: what they actually carry, taken once ----
 function nearestBody() { let b = null, bd = 1.9; const list = interior ? interior.people : walkers.list; for (const w of list) { if (!w.ko || !w.cit || !LF.isDown(w.cit) && w.cit.alive !== false) continue; const d = Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z); if (d < bd) { bd = d; b = w; } } return b; }
 function lootPanel(w) { const c = w.cit, dead = c.alive === false, inv = LF.inventoryOf(c);
@@ -1708,7 +1819,7 @@ function lootPanel(w) { const c = w.cit, dead = c.alive === false, inv = LF.inve
 let collapsing = false;
 async function collapse() { if (collapsing) return; collapsing = true; if (driving) exitCar(); if (interior) exitLot(); const h = M.nearestLot(player.x, player.z, L => L.type === 'hospital' || L.type === 'clinic'); await skip(12 * 60, `You collapsed. You wake up at ${h.name}.`); S.stats.Condition = 5; S.injury = Math.round(S.injury * .5 * 10) / 10; S.misc.treated = { day: Sim.dayIndex() }; S.ill = 0; S.needs.hunger = 55; S.needs.warmth = 90; S.needs.energy = 60; player.x = h.door.x + h.door.nx * 2; player.z = h.door.z + h.door.nz * 2; notify('Care was free. The time wasn\'t.', 'warn'); collapsing = false; }
 frame();
-window.__vita = { worldStep: (dt, n = 1) => { for (let i = 0; i < n; i++) worldStep(dt); }, wound: (t, r) => wound(t, r), koOfficer: w => koOfficer(w), breakIn: L => breakIn(L), hitPed: (w, d, lx) => hitPedestrian(w, d, lx), computePrompt: () => computePrompt(), boarding, LF, lifeFrame: d => lifeFrame(d), unitVis, lootPanel, nearestBody, burglePanel, containerPanel, worldPos, get S() { return S; }, N, GG, EM, GN, cycleGun, gunCounter, streetGuns, setFire: v => { fireHeld = v; }, punch: () => punch(), doAct: a => doAct(a), aim: () => aimTarget, seam: () => seam, shooters: () => shooters, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, connectPanel, burnerOpen: () => { $("phone").classList.remove("hide"); openApp("Burner"); }, bizFront, showHelp, toggleSheet, buyFrom, toggleMask, crimeCtx, nearestCop, ranRed, carjack, chase: () => chase, pad, M, Sim, P, W, PR, SG, scene, renderer, camera, get camFocus() { return camFocus; }, player: () => player, setSpeed, enterLot, tryEnter, runMini, interior: () => interior, ST, talk: c => talkTo(c), exitLot: () => exitLot(), walkers, traffic, parked: () => parkedMeshes, carMesh: () => carMesh, driving: () => driving, step: dt => updatePlayer(dt), input, stick, enterOwn: () => enterCar('own'), exitCar: () => exitCar(), giveCar: id => { S.car = { spec: id || P.CARS[3].id, color: 0xd62828, fuel: 1, damage: 0 }; spawnOwnCar(); }, hitPed: (w, v) => hitPedestrian(w, { v, rot: Math.atan2(w.g.position.x - player.x, w.g.position.z - player.z), data: {} }, 0) };
+window.__vita = { places: () => places(), losClear: (a, b, c, d) => losClear(a, b, c, d), copStop: () => chase && copStop, autosaveSig: () => invSignature(), worldStep: (dt, n = 1) => { for (let i = 0; i < n; i++) worldStep(dt); }, wound: (t, r) => wound(t, r), koOfficer: w => koOfficer(w), breakIn: L => breakIn(L), hitPed: (w, d, lx) => hitPedestrian(w, d, lx), computePrompt: () => computePrompt(), boarding, LF, lifeFrame: d => lifeFrame(d), unitVis, lootPanel, nearestBody, burglePanel, containerPanel, worldPos, get S() { return S; }, N, GG, EM, GN, cycleGun, gunCounter, streetGuns, setFire: v => { fireHeld = v; }, punch: () => punch(), doAct: a => doAct(a), aim: () => aimTarget, seam: () => seam, shooters: () => shooters, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, connectPanel, burnerOpen: () => { $("phone").classList.remove("hide"); openApp("Burner"); }, bizFront, showHelp, toggleSheet, buyFrom, toggleMask, crimeCtx, nearestCop, ranRed, carjack, chase: () => chase, pad, M, Sim, P, W, PR, SG, scene, renderer, camera, get camFocus() { return camFocus; }, player: () => player, setSpeed, enterLot, tryEnter, runMini, interior: () => interior, ST, talk: c => talkTo(c), exitLot: () => exitLot(), walkers, traffic, parked: () => parkedMeshes, carMesh: () => carMesh, driving: () => driving, step: dt => updatePlayer(dt), input, stick, enterOwn: () => enterCar('own'), exitCar: () => exitCar(), giveCar: id => { S.car = { spec: id || P.CARS[3].id, color: 0xd62828, fuel: 1, damage: 0 }; spawnOwnCar(); }, hitPed: (w, v) => hitPedestrian(w, { v, rot: Math.atan2(w.g.position.x - player.x, w.g.position.z - player.z), data: {} }, 0) };
 
 // ---------- Story hooks, quick bar, audio unlock ----------
 document.querySelectorAll('#quick [data-q]').forEach(b => b.onclick = () => { A.sfx('click'); ({ p: togglePhone, m: toggleBigMap, c: toggleSheet, h: showHelp })[b.dataset.q](); });
