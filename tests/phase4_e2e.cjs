@@ -41,8 +41,13 @@ const checks = []; const check = (sc, what, ok, detail = '') => { checks.push({ 
   const m0 = await ev(() => window.__vita.S.money); await ev(() => window.__vita.doAct({ act: 'work' })); await settle(800); await click('Ask about work / clock in'); await settle(600); clicked = await click('Work it straight'); await settle(5000);
   r = await ev(() => { const v = window.__vita; return { money: v.S.money, paid: v.S.jobs[0].lastPaid === v.Sim.dayIndex(), att: v.S.jobs[0].att, h: v.Sim.hourOf() }; });
   check('A', 'complete a shift and receive income', clicked && r.paid && r.money > m0, { clicked, m0, ...r });
-  await ev(() => { const v = window.__vita; v.exitLot(); const L = window._near('diner'); window._at(L); v.tryEnter(L); window._diner = L.id; }); await settle(2500);
-  const f0 = await ev(() => ({ money: window.__vita.S.money, hunger: window.__vita.S.needs.hunger })); await ev(() => window.__vita.doAct({ act: 'order' })); await settle(800); clicked = await click('\\$'); await settle(3000);
+  // the nearest diner that is open now; after a night shift none may be, so the player waits for breakfast (8 AM) like anyone would
+  const meal = await ev(() => { const v = window.__vita; v.exitLot(); const open = () => v.M.lots.filter(L => L.type === 'diner' && L.door && v.M.openNow(L, v.Sim.hourOf())); let waited = false;
+    if (!open().length) { const d = v.Sim.dayIndex() + (v.Sim.hourOf() >= 8 ? 1 : 0); v.S.t = d * 1440 + 8 * 60; waited = true; }
+    const pl = v.player(); const L = open().sort((a, b) => Math.hypot(a.door.x - pl.x, a.door.z - pl.z) - Math.hypot(b.door.x - pl.x, b.door.z - pl.z))[0]; if (!L) return null;
+    window._at(L); v.tryEnter(L); window._diner = L.id; return { name: L.name, waited, h: +v.Sim.hourOf().toFixed(2) }; }); await settle(2500);
+  const inDiner = await ev(() => !!window.__vita.interior()); if (!inDiner) log('A could not get into a diner', meal);
+  const f0 = await ev(() => ({ money: window.__vita.S.money, hunger: window.__vita.S.needs.hunger })); if (inDiner) { await ev(() => window.__vita.doAct({ act: 'order' })); await settle(800); clicked = await click('\\$'); await settle(3000); } else clicked = null;
   r = await ev(() => ({ money: window.__vita.S.money, hunger: window.__vita.S.needs.hunger })); check('A', 'buy food: paid, less hungry', clicked && r.money < f0.money && r.hunger > f0.hunger, { clicked, f0, r });
   // socialise: talk to someone in the room through the talk menu
   r = await ev(() => { const v = window.__vita, I = v.interior(); const pp = (I.people || []).filter(q => q.cit && q.cit.age >= 18 && q.cit.alive !== false); let c = pp.length ? pp[0].cit : null;
@@ -51,9 +56,9 @@ const checks = []; const check = (sc, what, ok, detail = '') => { checks.push({ 
   clicked = r != null ? await click('Small talk') : null; await settle(1200); await click('Walk away|Leave|Bye|Close');
   r = await ev(() => { const c = window.__vita.P.citizens[window._friend]; return c ? { met: !!c.met, aff: c.aff, log: c.talkLog } : null; });
   check('A', 'socialise: small talk with someone at the diner', clicked && r && r.met, { clicked, ...r });
-  await ev(() => { const v = window.__vita; v.exitLot(); const H = v.M.lots[v.S.home]; window._at(H); v.tryEnter(H); v.S.t = Math.floor(v.S.t / 1440) * 1440 + 22.5 * 60; }); await settle(2500);
+  const bedDay = await ev(() => { const v = window.__vita; v.exitLot(); const H = v.M.lots[v.S.home]; window._at(H); v.tryEnter(H); v.S.t = Math.floor(v.S.t / 1440) * 1440 + 22.5 * 60; return v.Sim.dayIndex(); }); await settle(2500);
   await ev(() => window.__vita.doAct({ act: 'sleep' })); await settle(800); clicked = await click('Sleep until morning'); await settle(4000);
-  const A1 = await ev(() => window._snap()); check('A', 'return home and sleep', clicked && A1.day === A0.day + 2 && Math.floor((A1.t % 1440) / 60) === 7, { clicked, day0: A0.day, day: A1.day, h: (A1.t % 1440) / 60 });
+  const A1 = await ev(() => window._snap()); check('A', 'return home and sleep (in bed at 10:30 PM, up at 7 the next morning)', clicked && A1.day === bedDay + 1 && Math.floor((A1.t % 1440) / 60) === 7, { clicked, day0: A0.day, bedDay, day: A1.day, h: (A1.t % 1440) / 60 });
   // save and exit through the pause menu, reopen, continue
   await page.keyboard.press('Escape'); await settle(800); clicked = await click('Save and exit'); await settle(3000);
   const titleOk = await ev(() => !document.getElementById('title').classList.contains('hide') && !document.getElementById('bCont').disabled);
