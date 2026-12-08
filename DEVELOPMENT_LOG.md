@@ -141,6 +141,8 @@ Open, not fixed (out of scope):
 - Changed files: `js/coherence.js` (new), `js/game.js`, `js/gangs.js`, `js/life.js`, `js/people.js`, `js/sim.js`.
 - After publishing, all 27 served files' sha256 were compared with the repo: 27/27 match. `index.html` and the 5 assets are unchanged.
 - Rollback: republish commit `cab8856` (1796673153-086e).
+- Master Development Log (Google Doc) synced in place, same link: dashboard, this session, patch entry, registry rows, bug tracker
+  (0060 row, Open 0073/0075, Phase 3 resolved), architecture §8, testing section, roadmap rows. Read back and checked afterwards.
 
 **Resume point (next session):** start from the user's results on the checklist below. Record each problem as a new bug from
 VITA-BUG-0076 on, with device, browser, orientation and steps.
