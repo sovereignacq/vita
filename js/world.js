@@ -146,7 +146,17 @@ export function build(scene, onProgress = () => {}) {
   }
   for (const k in B) root.add(B[k].mesh(mats[k]));
   // Water — one big plane below land quads
-  const wmat = new THREE.MeshStandardMaterial({ color: 0x1d3f55, roughness: .12, metalness: .35 });
+  // (Phase 4, VITA-BUG-0091) Water read as recoloured ground: one flat colour with no surface. It now has a ripple normal map
+  // generated here (no external asset) that drifts slowly and is pinned to the world (not to the camera as the plane follows
+  // it), a deeper colour, and a low roughness with some metalness so the sky and the sun glint on the ripples.
+  const ripple = (() => { const N2 = 256, cv = document.createElement('canvas'); cv.width = cv.height = N2; const g = cv.getContext('2d'), im = g.createImageData(N2, N2); const h = new Float32Array(N2 * N2); const TAU = Math.PI * 2;
+    const waves = [[3, 1, .9, 0], [-2, 4, .7, 1.3], [5, -3, .45, 2.1], [1, 7, .35, .4], [-7, -2, .3, 2.8], [9, 5, .18, 1.1], [-4, 11, .14, .2]];
+    for (let y = 0; y < N2; y++) for (let x = 0; x < N2; x++) { let v = 0; for (const [a, b, amp, ph] of waves) v += amp * Math.sin(TAU * (a * x + b * y) / N2 + ph); h[y * N2 + x] = v; }
+    for (let y = 0; y < N2; y++) for (let x = 0; x < N2; x++) { const dx = h[y * N2 + (x + 1) % N2] - h[y * N2 + (x + N2 - 1) % N2], dy = h[((y + 1) % N2) * N2 + x] - h[((y + N2 - 1) % N2) * N2 + x]; const nx = -dx * 2.2, ny = -dy * 2.2, nz = 1, l = Math.hypot(nx, ny, nz); const i = (y * N2 + x) * 4;
+      im.data[i] = (nx / l * .5 + .5) * 255; im.data[i + 1] = (ny / l * .5 + .5) * 255; im.data[i + 2] = (nz / l * .5 + .5) * 255; im.data[i + 3] = 255; }
+    g.putImageData(im, 0, 0); const tx = new THREE.CanvasTexture(cv); tx.wrapS = tx.wrapT = THREE.RepeatWrapping; tx.repeat.set(6000 / 14, 6000 / 14); return tx; })();
+  const wmat = new THREE.MeshStandardMaterial({ color: 0x123349, roughness: .06, metalness: .55, normalMap: ripple, normalScale: new THREE.Vector2(.55, .55), envMapIntensity: 1.2 });
+  world.waterTex = ripple;
   const water = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), wmat); water.rotation.x = -Math.PI / 2; water.position.y = -0.6; water.userData.keep = true; water.frustumCulled = false; root.add(water); world.water = water;
   // embankment walls (land edge facing water)
   const emb = new Batch(); const embGeo = [];
@@ -241,6 +251,12 @@ export function build(scene, onProgress = () => {}) {
   const doorM = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: .6 }), M.lots.length);
   M.lots.forEach((L, i) => { const d = L.door; dummy.position.set(d.x - d.nx * .55, 1.15, d.z - d.nz * .55); dummy.rotation.set(0, 0, 0); dummy.scale.set(d.nx ? .2 : 1.6, 2.3, d.nx ? 1.6 : .2); dummy.updateMatrix(); doorM.setMatrixAt(i, dummy.matrix); });
   doorM.userData.near = true; doorM.userData.lotIds = M.lots.map(L => L.id); doorM.userData.lotRole = 'door'; root.add(doorM);
+  // a door surround on every entrance (Phase 4, VITA-BUG-0090): windows are part of the facade texture, so a ground-floor
+  // window could be drawn straight through the door. A solid frame (jambs and lintel) stands just proud of the wall around
+  // each door, so a window can never cross a door opening. It goes with the door when the building is opened up.
+  const surM = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ color: 0x5b5650, roughness: .85 }), M.lots.length);
+  M.lots.forEach((L, i) => { const d = L.door; dummy.position.set(d.x - d.nx * .62, 1.5, d.z - d.nz * .62); dummy.rotation.set(0, 0, 0); dummy.scale.set(d.nx ? .2 : 2.5, 3.0, d.nx ? 2.5 : .2); dummy.updateMatrix(); surM.setMatrixAt(i, dummy.matrix); });
+  surM.userData.near = true; surM.userData.lotIds = M.lots.map(L => L.id); surM.userData.lotRole = 'door'; root.add(surM);
   // Storefront signs. Every business has a unique name (7,979 of them), and one 512x96 glow-blurred canvas per name cost ~1.5 GB of
   // canvas memory plus a 20+ s synchronous draw during loading, which crashed phones and weaker desktops. Each sign now starts on a
   // shared plate for its trade (a few dozen textures); signStream() below gives the signs near the camera their real name, a few per
@@ -416,6 +432,7 @@ export function updateWorld(dt, t, env, camPos) {
   const sn = world.snow; sn.visible = env.snow > 0; if (sn.visible) { sn.material.uniforms.opacity.value = .85 * env.snow; const p = sn.geometry.attributes.position.array; for (let i = 0; i < p.length; i += 3) { p[i + 1] -= dt * (2 + (i % 7) * .2); p[i] += Math.sin(t + i) * dt * .3; if (p[i + 1] < -5) p[i + 1] += 60; }
     sn.geometry.attributes.position.needsUpdate = true; sn.position.set(Math.floor(camPos.x / 60) * 60, camPos.y - 20, Math.floor(camPos.z / 60) * 60); }
   world.water.position.x = camPos.x; world.water.position.z = camPos.z;
+  if (world.waterTex) { const T = world.waterTex, k = 1 / 14, tt = (world.waterT = (world.waterT || 0) + dt); T.offset.set(camPos.x * k + tt * .012, -camPos.z * k + tt * .007); T.rotation = 0; }
 }
 
 // ---------- photo surfaces: swap them in once decoded (the city is playable with the drawn ones meanwhile) ----------

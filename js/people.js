@@ -361,6 +361,18 @@ export function citizenState(c, hour, day) {
   return h < (c.age >= 67 ? 1.2 : 2.2) ? 'out' : 'home';
 }
 export function workersAt(lotId, hour, day) { return citizens.filter(c => c.work === lotId && citizenState(c, hour, day) === 'work'); }
+// Who works here right now (Phase 4, VITA-BUG-0084). The roster on shift; else one of the roster covering; else — a business
+// generated with nobody on its books — one local person out of work is hired for good: the same person on every visit, and
+// their own record (job, workplace, shift) says so. Before, an empty counter borrowed a random passer-by for the visit, so the
+// "barber" could be a nurse or a student whose file said they worked somewhere else, and a different one each time.
+export function staffFor(L, hour, day) { const on = workersAt(L.id, hour, day).filter(c => !c.body && c.alive !== false && !c.jailed); if (on.length) return on;
+  const ok = c => c.alive !== false && !c.jailed && !c.body && !c.inCar && !['down', 'hospital', 'jail', 'gone'].includes(citizenState(c, hour, day));
+  const roster = citizens.filter(c => c.work === L.id && ok(c)); if (roster.length) return [roster[(day + (hour | 0)) % roster.length]];
+  if (citizens.some(c => c.work === L.id && c.alive !== false)) return []; // their own people are all away: nobody else is drafted
+  const near = c => { const h = M.lots[c.home]; return h && Math.abs(h.r - L.r) + Math.abs(h.c - L.c) < 14; };
+  const cand = citizens.filter(c => ok(c) && c.age >= 18 && c.age < 66 && (c.role === 'unemployed' || c.job === 'between jobs') && (c.work == null || c.work < 0) && !c.gang && !c.duty && near(c));
+  if (!cand.length) return []; const c = cand[(hash2(L.id, 4242) >>> 0) % cand.length];
+  c.work = L.id; c.job = JOBNAME[L.type] || 'staff'; c.role = 'worker'; c.shift = 8 + (L.id % 4); c.hiredAt = L.id; c.touched = true; return [c]; }
 export function patronsAt(L, hour, day, n) { const out = []; const R = rng(hash2(L.id, day * 24 + (hour | 0)));
   for (let k = 0; k < 200 && out.length < n; k++) { const c = citizens[(R() * citizens.length) | 0]; const hl = M.lots[c.home]; if (Math.abs(hl.r - L.r) + Math.abs(hl.c - L.c) > 8) continue; const s = citizenState(c, hour, day); if ((s === 'leisure' || s === 'out') && !out.includes(c) && c.work !== L.id) out.push(c); }
   return out; }
@@ -373,6 +385,15 @@ let doorB = null; const DB = 40;
 export function doorsNear(x, z, R) { if (!doorB) { doorB = new Map(); for (const L of M.lots) { if (!L.door) continue; const k = Math.floor(L.door.x / DB) + ',' + Math.floor(L.door.z / DB); if (!doorB.has(k)) doorB.set(k, []); doorB.get(k).push(L); } }
   const out = []; for (let i = Math.floor((x - R) / DB); i <= Math.floor((x + R) / DB); i++) for (let j = Math.floor((z - R) / DB); j <= Math.floor((z + R) / DB); j++) for (const L of doorB.get(i + ',' + j) || []) if (Math.hypot(L.door.x - x, L.door.z - z) < R) out.push(L); return out; }
 const goesIn = (L, hour) => L.kind === 'res' || M.openNow(L, hour);
+// Where someone on the street is going (Phase 4, VITA-BUG-0093), from their own timetable: to work before a shift, home after
+// it, out for the evening to a bar or a café, an errand at a shop nearby; or nowhere in particular (a walk). Before, every
+// walker took a random turn at every corner until a timer ran out and they stepped into whatever door was nearest.
+const LEISURE = new Set(['bar', 'club', 'cafe', 'diner', 'fastfood']), ERRAND = new Set(['grocery', 'bodega', 'cafe', 'fastfood', 'barber', 'clothing', 'pawn', 'liquor', 'gym', 'diner']);
+export function destFor(c, x, z, hour, day) { if (!c || c.role === 'unhoused' || c.gang && Math.random() < .5) return null; const st = citizenState(c, hour, day);
+  if (st === 'out' && c.work >= 0 && M.lots[c.work] && hour >= c.shift - 1 && hour < c.shift) return M.lots[c.work];
+  if ((st === 'out' && c.work >= 0 && hour >= c.shift + 8 && hour < c.shift + 9) || (st === 'home' && M.lots[c.home])) return M.lots[c.home];
+  const pick = set => { const ls = doorsNear(x, z, 380).filter(L => set.has(L.type) && M.openNow(L, hour) && Math.hypot(L.door.x - x, L.door.z - z) > 30); return ls.length ? ls[(Math.random() * ls.length) | 0] : null; };
+  if (st === 'leisure') return pick(LEISURE); if (st === 'out' && Math.random() < .6) return pick(ERRAND); return null; }
 export class Walkers {
   constructor(scene) { this.scene = scene; this.list = []; this.primed = false; this.last = null; this.chatT = 0; }
   // o: { min, max, view (fn x,z → visible), any (ignore view: used when filling the street before you see it) }
@@ -391,7 +412,7 @@ export class Walkers {
   }
   // occupancy: is anyone already standing within r metres of this point (both sidewalks count — a spawn is never on top of someone)
   roomAt(x, z, r) { for (const w of this.list) { let X = w.px, Z = w.pz; if (X == null) { const q = this.pathPos(w); X = q.x + (w.off?.x || 0); Z = q.z + (w.off?.z || 0); } if (Math.abs(X - x) < r && Math.abs(Z - z) < r && Math.hypot(X - x, Z - z) < r) return false; } return true; }
-  fresh(w) { w.life = 40 + Math.random() * 160; if (!w.cop && Math.random() < .14) w.pose = 'phone'; return w; }
+  fresh(w) { w.life = 40 + Math.random() * 160; if (!w.cop && Math.random() < .14) w.pose = 'phone'; if (!w.cop && this.hd) { const q = w.px != null ? { x: w.px, z: w.pz } : this.pathPos(w); w.dest = destFor(w.cit, q.x, q.z, this.hd[0], this.hd[1]); w.destT = 0; } return w; }
   // somebody steps out of a door a little way off: a shop letting out, a neighbour heading out
   spawnFromDoor(px, pz, hour, day, view) { const lots = doorsNear(px, pz, 95).filter(L => { const d = Math.hypot(L.door.x - px, L.door.z - pz); return d > 22 && goesIn(L, hour) && (!view || !view(L.door.x, L.door.z) || d > 90); }); if (!lots.length) return false;
     const L = lots[(Math.random() * lots.length) | 0]; if (!this.roomAt(L.door.x, L.door.z, 3)) return false; const loc = localCitizens(L.r, L.c); let cit = null;
@@ -400,7 +421,7 @@ export class Walkers {
   prime(px, pz, hour, day, target) { let n = 0; for (let k = 0; k < target * 3 && this.list.filter(w => !w.cop).length < target; k++) { this.spawnNear(px, pz, hour, day, false, { min: 12, max: 195, any: true, gap: 5 }); n++; } for (const w of this.list) w.life = Math.random() * 200; }
   // officers come from the precincts' rosters; a beat cop is a real citizen with a name and a memory
   pickOfficer() { const pool = citizens.filter(c => c.job === 'officer' && !c.body && c.alive && !c.jailed && (!c.health || c.health.state === 'ok') && !(c.duty && c.duty.busy)); return pool.length ? pool[(Math.random() * pool.length) | 0] : null; } // the precincts' rosters only (staffed at generation)
-  update(dt, px, pz, hour, day, density, cars = [], copWant = 0, view = null) {
+  update(dt, px, pz, hour, day, density, cars = [], copWant = 0, view = null) { this.hd = [hour, day];
     const target = Math.round(density * (hour > 6 && hour < 23 ? 34 : 8)); const cops = this.list.reduce((n, w) => n + (w.cop ? 1 : 0), 0);
     const jump = this.last ? Math.hypot(px - this.last[0], pz - this.last[1]) : 1e9; this.last = [px, pz];
     if (!this.primed || jump > 120) { this.primed = true; this.prime(px, pz, hour, day, target); }
@@ -424,6 +445,8 @@ export class Walkers {
       // people in the colors hold their corner: presence, not patrols
       if (w.cit.gang && !w.cop && !(w.flee > 0) && !(w.stop > 0) && !w.enter && Math.random() < dt * .025) { w.stop = 25 + Math.random() * 50; w.pose = Math.random() < .3 ? 'phone' : null; }
       // done being out: head for a door close by (their errand, a shop that's open, home) and go in
+      if (w.dest && !w.enter && !w.cop && !(w.flee > 0) && w.px != null) { w.destT = (w.destT || 0) + dt; const D = w.dest.door; const dd = Math.hypot(D.x - w.px, D.z - w.pz);
+        if (dd < 14 && ![.25, .5, .75].some(f => M.onRoad(w.px + (D.x - w.px) * f, w.pz + (D.z - w.pz) * f, 0))) { w.enter = { x: D.x, z: D.z }; w.arrived = w.dest.id; } else if (w.destT > 420) w.dest = null; } // arrived: in they go
       if (!w.cop && !(w.flee > 0) && !(w.stop > 0) && !w.face) { w.life -= dt; if (w.life < 0 && !w.enter && w.px != null) { const doors = doorsNear(w.px, w.pz, 14).filter(L => goesIn(L, hour) && L.id !== w.from && ![.25, .5, .75].some(f => M.onRoad(w.px + (L.door.x - w.px) * f, w.pz + (L.door.z - w.pz) * f, 0))); if (doors.length) { const L = doors[(Math.random() * doors.length) | 0]; w.enter = { x: L.door.x, z: L.door.z }; } else w.life = 15; } }
       if (w.goal) { const G = w.goal, gx = G.x - w.px, gz = G.z - w.pz, gd = Math.hypot(gx, gz), sp2 = G.run ? 3.4 : 1.4; G.t -= dt;
         if (gd > (G.r ?? 1.2)) { const st = Math.min(gd, sp2 * dt); w.px += gx / gd * st; w.pz += gz / gd * st; w.rot += wrapA(Math.atan2(gx, gz) - w.rot) * (1 - Math.exp(-dt * 8)); w.cur = sp2; w.pose = G.movePose || null; }
@@ -456,13 +479,30 @@ export class Walkers {
       const vNow = dt > 0 ? mv / dt : 0; w.cur = (w.cur ?? sp) + (Math.min(vNow, 6) - (w.cur ?? sp)) * (1 - Math.exp(-dt * 6)); w.phase += gaitRate(w.cur) * dt; animateHuman(w.g, w.phase, w.cur, dt, w.pose);
       const d = Math.hypot(x - px, z - pz); if ((d > 220 && (!view || !view(x, z) || d > 300))) { this.remove(i); }
     }
+    this.separate();
   }
+  // Personal space (Phase 4, VITA-BUG-0083): two people never stand in the same spot. Everyone on one side of a street walks
+  // the same sidewalk line, so people heading the same way, waiting at a kerb or stopped to talk could end up inside each
+  // other. Any two bodies closer than 0.75 m are eased apart, sideways onto the pavement, through the same displacement a
+  // shove uses (it settles back as they walk on). People on the ground are left where they lie.
+  separate() { const R = .75, grid = new Map(), key = (x, z) => (Math.floor(x / 1.5) * 73856093) ^ (Math.floor(z / 1.5) * 19349663); let moved = 0;
+    for (const w of this.list) { if (w.ko || w.px == null || w.dead) continue; const k = key(w.px, w.pz); let b = grid.get(k); if (!b) grid.set(k, b = []); b.push(w); }
+    for (const w of this.list) { if (w.ko || w.px == null || w.dead) continue; const cx = Math.floor(w.px / 1.5), cz = Math.floor(w.pz / 1.5);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const b = grid.get(((cx + i) * 73856093) ^ ((cz + j) * 19349663)); if (!b) continue;
+        for (const o of b) { if (o === w || o.cit.id < w.cit.id) continue; let dx = o.px - w.px, dz = o.pz - w.pz, d = Math.hypot(dx, dz); if (d >= R) continue;
+          if (d < 1e-3) { const a = ((w.cit.id * 7 + o.cit.id * 13) % 360) * Math.PI / 180; dx = Math.sin(a); dz = Math.cos(a); d = 1e-3; }
+          const push = (R - d) / 2, nx = dx / d * push, nz = dz / d * push; moved++;
+          for (const [q, sx] of [[w, -1], [o, 1]]) { q.px += nx * sx; q.pz += nz * sx; if (!q.ctl) q.off = { x: (q.off?.x || 0) + nx * sx, z: (q.off?.z || 0) + nz * sx }; q.g.position.set(q.px, .14, q.pz); } } } }
+    this.lastSep = moved; return moved; }
   at(w, S1, u) { const off = (hw + 2) * w.side; return { x: S1.ax + S1.dx * u - S1.dz * off, z: S1.az + S1.dz * u + S1.dx * off }; }
   mayCross(w, p, S1, cars) { const gx = Math.round((p.x + M.HALF) / M.CELL) * M.CELL - M.HALF, gz = Math.round((p.z + M.HALF) / M.CELL) * M.CELL - M.HALF; const k = `${gx},${gz}`;
     if (SG.SIG.has(k) && Math.hypot(p.x - gx, p.z - gz) < hw + 4 && !SG.walkOK(k, SG.axisOf(S1.dx, S1.dz))) return false; // signalised crosswalk: wait for the walk phase
     for (const c of cars) { const d = Math.hypot(c.x - p.x, c.z - p.z); if (d < 5 || (d < 18 + (c.cur || 0) * 1.5 && (c.cur || 0) > 1)) return false; } return true; } // and never step out in front of a moving car
   seg(a, b) { const [ax, az] = M.parseNode(a), [bx, bz] = M.parseNode(b); const len = Math.hypot(bx - ax, bz - az) || 1; return { ax, az, dx: (bx - ax) / len, dz: (bz - az) / len, len }; }
-  pickNext(w) { const all = M.nodes.get(w.b) || []; const nb = all.filter(k => k !== w.a); return nb.length ? nb[(Math.random() * nb.length) | 0] : w.a; }
+  pickNext(w) { const all = M.nodes.get(w.b) || []; const nb = all.filter(k => k !== w.a); if (!nb.length) return w.a;
+    // somewhere to be: at each corner, the street that brings them closer (now and then another, as people do)
+    if (w.dest && w.dest.door && Math.random() > .12) { const D = w.dest.door; let best = nb[0], bd = 1e18; for (const k of nb) { const [x, z] = M.parseNode(k); const d = (x - D.x) ** 2 + (z - D.z) ** 2; if (d < bd) { bd = d; best = k; } } return best; }
+    return nb[(Math.random() * nb.length) | 0]; }
   ext(w, S1) { if (w.n === w.a) return 0; const S2 = this.seg(w.b, w.n); const inward = (S2.dx * -S1.dz + S2.dz * S1.dx) * w.side; return -(hw + 2) * inward; }
   pathPos(w) { const [ax, az] = M.parseNode(w.a), [bx, bz] = M.parseNode(w.b); const len = Math.hypot(bx - ax, bz - az) || 1; const dx = (bx - ax) / len, dz = (bz - az) / len; const off = (hw + 2) * w.side;
     return { x: ax + (bx - ax) * w.t - dz * off, z: az + (bz - az) * w.t + dx * off }; }

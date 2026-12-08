@@ -93,6 +93,7 @@ body.driving #me{display:none}
 #hint{display:none}
 /* Panels */
 #panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,94vw);max-height:84vh;max-height:calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;z-index:30;padding:20px 22px}
+#saveNote{max-width:520px;margin:14px auto 0;color:var(--mute);font-size:13px;line-height:1.45;text-align:center}#panel dl.sv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0 0 12px;font-size:14px}#panel dl.sv dt{color:var(--mute)}#panel dl.sv dd{margin:0}#panel dl.sv dd.bad{color:#e88}#panel dl.sv dd.ok{color:#9c9}#panel textarea{background:#11100e;color:var(--cream);border:1px solid #3a352a;font:12px/1.3 monospace;margin:4px 0 10px;resize:vertical}
 #panel h3{font:700 24px/1.15 'Bodoni Moda',serif;color:var(--gold);margin:0 0 4px}#panel .sub{color:var(--mute);margin:0 0 14px;font-size:14px}
 #panel .opts{display:grid;gap:8px}#panel .opts button{text-align:left;display:flex;justify-content:space-between;gap:10px;background:#1a1916;color:var(--cream);border:1px solid #3a352a}#panel .opts button:hover{border-color:var(--gold)}#panel .opts button span{color:var(--gold)}
 #panel .line{background:#151412;border-left:3px solid var(--gold);padding:10px 12px;margin:10px 0;border-radius:4px}
@@ -186,7 +187,7 @@ html,body{overscroll-behavior:none}canvas#c{touch-action:none}
 <canvas id="c"></canvas>
 <div id="load"><div><div class="word">VITA</div><div class="tag">Building Port Sterling…</div><div class="bar"><i id="lbar"></i></div><p id="lmsg" style="text-align:center;color:var(--mute);font-size:13px;margin-top:10px">Starting the engine…</p><div id="bootErr" class="hide" role="alert"></div></div></div>
 <div id="title" class="hide"><div><div class="word">VITA</div><div class="tag">A life in Port Sterling. The city writes the story.</div>
-  <div class="menu"><button id="bNew">Start a new life</button><button id="bCont" class="ghost">Continue</button><button id="bHelp" class="ghost">Controls</button></div></div>
+  <div class="menu"><button id="bNew">Start a new life</button><button id="bCont" class="ghost">Continue</button><button id="bLoad" class="ghost">Load game</button><button id="bImport" class="ghost">Import a save</button><button id="bHelp" class="ghost">Controls</button></div><p id="saveNote" class="hide" role="status"></p></div>
   <div class="foot">Browser prototype of the VITA concept — systems proof ahead of the Unreal Engine 5 build. Port Sterling at 1:13 scale: 2.4 km region, 2,400+ enterable buildings, 1,400 named citizens.</div></div>
 <div id="intake" class="hide"><div class="pane" id="ipane"></div><div class="nav"><button class="ghost" id="iBack">Back</button><button id="iNext">Next</button></div></div>
 <div id="hud" class="hide"><div id="reticle" style="display:none"></div><div id="lockMark" style="display:none"></div><div id="gunHud" style="display:none"></div>
@@ -198,7 +199,7 @@ html,body{overscroll-behavior:none}canvas#c{touch-action:none}
   <div id="toasts"></div>
   <div id="radar"><div id="mapbox"><canvas id="mini" width="400" height="400"></canvas><div id="compass">N</div></div><div id="needs"><div id="nlist"></div></div></div>
   <div id="me"><div id="plumb"></div><div class="mi"><b id="meName"></b><span id="mood"></span></div>
-    <div id="quick"><button data-q="p"><span class="k">P</span>Phone</button><button data-q="m"><span class="k">M</span>Map</button><button data-q="c"><span class="k">C</span>You</button><button data-q="h"><span class="k">H</span>Help</button></div></div>
+    <div id="quick"><button data-q="p"><span class="k">P</span>Phone</button><button data-q="m"><span class="k">M</span>Map</button><button data-q="c"><span class="k">C</span>You</button><button data-q="h"><span class="k">H</span>Help</button><button data-q="esc"><span class="k">Esc</span>Menu</button></div></div>
   <div id="where"><b id="wName"></b><span id="wBlurb"></span></div>
   <div id="prompt" class="hide"></div>
   <div id="speedo" class="hide"></div>
@@ -208,7 +209,7 @@ html,body{overscroll-behavior:none}canvas#c{touch-action:none}
 </div>
 <div id="hurtFx"></div>
 <div id="touch" class="off">
-  <div id="tTop"><button data-t="p">Phone</button><button data-t="m">Map</button><button data-t="c">You</button><button data-t="h">?</button><button data-t="x" id="tClose">Close</button></div>
+  <div id="tTop"><button data-t="p">Phone</button><button data-t="m">Map</button><button data-t="c">You</button><button data-t="h">?</button><button data-t="menu">Menu</button><button data-t="x" id="tClose">Close</button></div>
   <div id="stick"><div id="knob"></div></div>
   <div id="tAct"><button data-t="e" class="big">Use</button><button data-t="f">Talk</button><button data-t="jump" id="tJump">Jump</button><button data-t="q" id="tFight">Fight</button><button data-t="r" id="tGun" style="display:none">Gun</button><button data-t="g">Mask</button></div>
 </div>

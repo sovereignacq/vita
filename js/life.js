@@ -43,7 +43,7 @@ function touch(c) { c.touched = true; const A = L().active; if (!A.includes(c.id
 // A person's file holds 16 memories. The same thing noticed again about the same incident within the hour (a burst of gunfire)
 // is one memory seen more often, not sixteen; and when the file is full, what happened TO them (assault, care, a loss) is the
 // last to fade: passing things go first. (Phase 3: a firefight's "heard shots fired" used to push out "who knocked me down".)
-const LASTING = new Set(['victim', 'care', 'bereaved']);
+const LASTING = new Set(['victim', 'care', 'bereaved', 'family']);
 export function note(c, what, o = {}) { c.mem = c.mem || []; const t = gmin();
   const same = c.mem.findLast(m => m.what === what && (m.inc ?? null) === (o.inc ?? null) && t - (m.t ?? -1e9) < 60);
   if (same) { same.n = (same.n || 1) + 1; same.t = t; same.day = dayIndex(); if (o.perp && !same.perp) same.perp = o.perp; touch(c); return; }

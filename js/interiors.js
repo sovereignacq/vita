@@ -79,6 +79,21 @@ export function buildInterior(L, fit = null) { // fit: { W, D } — the room has
     if (tier === 0) { box(-W / 2 + 2, 0, D / 2 - .6, .9, .7, .5, '#7b6d55', false); box(2.8, 0, 1.4, .5, .45, .5, '#5c4f3e'); }
     if (big) { box(-3, 0, 2.5, 2.6, .9, 1.4, '#1b4332'); act(-3, 3.6, 'Play pool', 'pool'); plant(W / 2 - .7, 0, 1.3); }
     I.staffSpots.push(new THREE.Vector3(-1, 0, 1.5));
+    // Rooms by kind of home (Phase 4, VITA-BUG-0089). A project flat stays one open room; an apartment has its own bedroom; a
+    // house, condo, ranch or mansion has a walled bedroom and bathroom (and the bigger ones a second bedroom), each with a
+    // doorway. Inner walls are solid, and fold down like the outer ones when they stand between the camera and you.
+    if (W >= 10.5 && D >= 8) { const pm = new THREE.MeshStandardMaterial({ map: (() => { const x = wt.clone(); x.needsUpdate = true; x.repeat.set(1.5, H / 3); return x; })(), roughness: .9 });
+      // a wall from (x0,z0) to (x1,z1) (axis-aligned), with a 0.95 m doorway centred at distance `door` along it; n: the side that faces the main room
+      const part = (x0, z0, x1, z1, doors, nx, nz) => { const vert = x0 === x1, len = Math.abs(vert ? z1 - z0 : x1 - x0), a = vert ? Math.min(z0, z1) : Math.min(x0, x1), g = .95;
+        const seg = (u0, u1) => { if (u1 - u0 < .05) return; const c = (u0 + u1) / 2, l = u1 - u0; const w = new THREE.Mesh(BOX, pm); w.scale.set(vert ? .12 : l, H, vert ? l : .12); w.position.set(vert ? x0 : c, H / 2, vert ? c : z0); w.castShadow = w.receiveShadow = true; w.userData.n = new THREE.Vector3(nx, 0, nz); w.userData.H = H; w.userData.y0 = 0; w.userData.inner = true; scene.add(w); I.walls.push(w);
+          I.colliders.push(vert ? { x0: x0 - .08, z0: u0, x1: x0 + .08, z1: u1 } : { x0: u0, z0: z0 - .08, x1: u1, z1: z0 + .08 }); };
+        let u = a; for (const d of [].concat(doors ?? []).sort((p, q) => p - q)) { seg(u, a + d - g / 2); u = a + d + g / 2; } seg(u, a + len); };
+      const xr = W / 2 - 3.6, mid = .5; I.rooms = [{ name: 'living', x0: -W / 2, x1: xr, z0: -D / 2, z1: D / 2 }];
+      if (t === 'apartment') { part(xr, -D / 2, xr, mid, [2.9], -1, 0); I.rooms.push({ name: 'bedroom', x0: xr, x1: W / 2, z0: -D / 2, z1: mid }); }
+      else if (t !== 'projects') { // the bedroom (back) and bathroom (front) on the right, each with a doorway into the living room
+        part(xr, -D / 2, xr, D / 2, [3.4, D - 2.6], -1, 0);
+        part(xr, mid + 1.2, W / 2, mid + 1.2, null, 0, -1); I.rooms.push({ name: 'bedroom', x0: xr, x1: W / 2, z0: -D / 2, z1: mid + 1.2 }, { name: 'bathroom', x0: xr, x1: W / 2, z0: mid + 1.2, z1: D / 2 });
+        if (W >= 13 && (t === 'house' || t === 'mansion' || t === 'ranch')) { const zb = D / 2 - 3.4, xb = -W / 2 + 4.2; part(-W / 2, zb, xb, zb, null, 0, -1); part(xb, zb, xb, D / 2, [1.6], 1, 0); bed(-W / 2 + 1.5, D / 2 - 1.5, false); I.rooms.push({ name: 'second bedroom', x0: -W / 2, x1: xb, z0: zb, z1: D / 2 }); } } }
   } else switch (t) {
     case 'fastfood': case 'cafe': case 'diner': {
       const ff = t === 'fastfood'; counter(0, -D / 2 + 3, W * .6, ff ? '#c1121f' : t === 'cafe' ? '#5c4033' : '#e5e5e5', ff ? '#f1f1f1' : t === 'cafe' ? '#c9b79c' : '#d1495b');
@@ -144,5 +159,7 @@ export function collideInterior(I, p, rad = .3) {
   p.x = Math.max(-I.W / 2 + .3, Math.min(I.W / 2 - .3, p.x)); p.z = Math.max(-I.D / 2 + .3, Math.min(I.D / 2 - .3, p.z));
   for (const b of I.colliders) { const cx = Math.max(b.x0, Math.min(p.x, b.x1)), cz = Math.max(b.z0, Math.min(p.z, b.z1)); const dx = p.x - cx, dz = p.z - cz, d = Math.hypot(dx, dz); if (d < rad && d > 1e-5) { p.x = cx + dx / d * rad; p.z = cz + dz / d * rad; } }
 }
-export function cutaway(I, camPos) { for (const w of I.walls) { const n = w.userData.n; const toCam = new THREE.Vector3(camPos.x - w.position.x, 0, camPos.z - w.position.z); const facing = toCam.dot(n) > 0; // wall between camera and room
+export function cutaway(I, camPos, focus) { for (const w of I.walls) { const n = w.userData.n; const toCam = new THREE.Vector3(camPos.x - w.position.x, 0, camPos.z - w.position.z); let facing = toCam.dot(n) > 0; // wall between camera and room
+  // an inner wall folds down only when it stands between the camera and the player (camera and player on opposite sides of it)
+  if (w.userData.inner && focus) { const sf = (focus.x - w.position.x) * n.x + (focus.z - w.position.z) * n.z; facing = (toCam.dot(n) > 0) !== (sf > 0); }
   const y0 = w.userData.y0 || 0; if (y0 > 0) { w.visible = !facing; continue; } const s = facing ? .35 / w.userData.H : 1; w.scale.y = w.userData.H * s; w.position.y = w.userData.H * s / 2; } }

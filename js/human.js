@@ -227,7 +227,11 @@ export function makeCitizen(L) {
     const cuts = {}; for (const b of TORSO) cuts[b] = torso;
     if (O.top === 'tee') for (const b of ARM_U) cuts[b] = [limb('upperarm', 'lowerarm', .42, true)];
     if (O.top === 'long') { for (const b of ARM_U) cuts[b] = []; for (const b of ARM_L) cuts[b] = [limb('lowerarm', 'hand', .9, true)]; }
-    if (O.top !== 'none') G.push({ part: 'tights', cuts, off: O.coat ? .009 : .0045, mat: clothMat(topCol, O.coat ? 'coat' : 'top'), hide: true }); }
+    // (Phase 4, VITA-BUG-0092) a top that hangs: it sits close at the shoulders and chest and stands off the body toward the
+    // hem, so it reads as a shirt over trousers instead of a painted-on leotard. The hem now
+    // stands proud of the waistband underneath, which draws the line between the two garments.
+    const drape = O.coat ? .022 : O.top === 'tank' ? .008 : .016, base = O.coat ? .009 : .0055;
+    if (O.top !== 'none') G.push({ part: 'tights', cuts, off: base, offFn: q => base + drape * sstep(hipsY + .26, hipsY + .07, q[1]), mat: clothMat(topCol, O.coat ? 'coat' : 'top'), hide: true }); }
   { const cuts = { spine: [below(() => hipsY + .11)], hips: [below(() => hipsY + .11)] };
     if (O.bottom === 'shorts') for (const b of LEG_U) cuts[b] = [limb('upperleg', 'lowerleg', .55, true)];
     else { for (const b of LEG_U) cuts[b] = []; for (const b of LEG_L) cuts[b] = [limb('lowerleg', 'foot', .93, true)]; }

@@ -17,6 +17,7 @@ import * as GG from './gangs.js';
 import * as EM from './empire.js';
 import * as GN from './guns.js';
 import * as LF from './life.js';
+import * as SV from './saves.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -104,10 +105,15 @@ function sampleMemory() { const m = performance.memory, i = renderer.info; (BOOT
 setTimeout(boot, 30);
 
 // ---------- Title ----------
-function showTitle() { mode = 'title'; $('title').classList.remove('hide'); $('hud').classList.add('hide'); $('bCont').disabled = !Sim.hasSave();
+function showTitle() { mode = 'title'; $('title').classList.remove('hide'); $('hud').classList.add('hide'); $('bCont').disabled = !Sim.hasSave(); titleSaveNote();
+  let auto = false; try { auto = sessionStorage.getItem('vita_auto') === '1'; sessionStorage.removeItem('vita_auto'); } catch (e) {} if (auto && Sim.hasSave()) setTimeout(() => $('bCont').click(), 50);
   { const ex = M.stationByName('The Exchange').pos, mo = M.stationByName('Morrow Riverfront').pos; camShow = { x: mo[0] + 30, z: mo[1] + 70, tx: ex[0], tz: ex[1], y: 22 }; } envHour = 15.3; }
 let camShow = null, envHour = null;
-$('bNew').onclick = () => { $('title').classList.add('hide'); startIntake(); };
+$('bNew').onclick = () => { const cur = SV.list(Sim.checkSave).find(x => x.kind === 'main' && x.ok); const go = () => { closePanel(); $('title').classList.add('hide'); startIntake(); };
+  if (!cur) return go(); // a new life never silently replaces the current one: it is kept as an earlier life (Load game)
+  panel('Start a new life?', `${cur.name}'s life (${gameWhen(cur.gameT)}) will be kept under Load game → Earlier life.`, [{ label: 'Start a new life', fn: () => { const r = SV.archive(Sim.checkSave); if (!r.ok) return panel('Couldn\'t keep the current life', r.why + '. Export it first, or start anyway.', [{ label: 'Export it', fn: () => exportMenu() }, { label: 'Start anyway', fn: go }, { label: 'Cancel', fn: closePanel }]); go(); } }, { label: 'Cancel', fn: closePanel }]); $('panel').style.zIndex = 60; };
+$('bLoad').onclick = () => { loadMenu(); $('panel').style.zIndex = 60; };
+$('bImport').onclick = () => { exportMenu(); $('panel').style.zIndex = 60; };
 $('bCont').onclick = () => { const s = Sim.load(), why = Sim.lastLoadError; if (why) (BOOT.warnings ||= []).push('save: ' + why);
   // on the title screen the HUD (and its toasts) is hidden, so a problem with the save is shown in a panel the player has to answer
   if (!s) { panel(why ? 'Your save couldn\'t be loaded' : 'No save found', why || 'There is no saved life in this browser yet.', [{ label: 'OK', fn: closePanel }]); $('panel').style.zIndex = 60; return; } // above the title screen
@@ -119,7 +125,7 @@ function startFailed(e) { console.error(e); mode = 'title'; try { (window.__vita
 $('bHelp').onclick = () => showHelp();
 
 // ---------- Intake: your file, not a questionnaire ----------
-const FILE = { name: '', age: 24, household: 'own', livelihood: 'working', circumstance: 'newintown', want: 'condo', traits: [], look: P.randomLook(Date.now() % 9999 | 0), noms: [], swap: false };
+const FILE = { name: '', age: 24, household: 'own', hh: { pstatus: 'married', psex: 'any', kids: '0', who: 'parents', sibs: '0' }, livelihood: 'working', circumstance: 'newintown', want: 'condo', traits: [], look: P.randomLook(Date.now() % 9999 | 0), noms: [], swap: false };
 FILE.look.coat = true;
 const BLOCKS = {
   household: [['own', 'On your own'], ['family', 'With family'], ['partner', 'With a partner']],
@@ -137,13 +143,20 @@ function nominations() { const t = {}; const add = (...a) => a.forEach(x => t[x]
 function startIntake() { mode = 'intake'; iStep = 0; $('intake').classList.remove('hide'); if (!preview) { preview = P.makeHuman(FILE.look); scene.add(preview); } renderIntake(); }
 function rebuildPreview() { if (preview) scene.remove(preview); preview = P.makeHuman(FILE.look); scene.add(preview); }
 function chipRow(key, opts, sel, multi) { return `<div class="chips">${opts.map(([v, l, s]) => `<button class="chip ${(multi ? sel.includes(v) : sel === v) ? 'on' : ''}" data-k="${key}" data-v="${v}">${esc(l)}${s ? `<small>${esc(s)}</small>` : ''}</button>`).join('')}</div>`; }
+// the detail under Household: who exactly. Children exist in the city only from 17 (the city has no young children yet), so
+// a parent's kids are offered only to characters old enough to have a 17-year-old or older.
+function householdDetail() { const h = FILE.hh, row = (k, opts) => chipRow('hh_' + k, opts, h[k]);
+  if (FILE.household === 'partner') return `<p class="sub" style="margin:8px 0 4px">Your partner</p>${row('pstatus', [['married', 'Married'], ['together', 'Living together']])}${row('psex', [['f', 'A woman'], ['m', 'A man'], ['any', 'Either']])}` +
+    (FILE.age >= 35 ? `<p class="sub" style="margin:8px 0 4px">Kids at home (17 and over)</p>${row('kids', [['0', 'None'], ['1', 'One'], ['2', 'Two']])}` : '');
+  if (FILE.household === 'family') return `<p class="sub" style="margin:8px 0 4px">Who you live with</p>${row('who', [['parents', 'Your parents'], ['parent', 'One parent'], ['grand', 'A grandparent']])}<p class="sub" style="margin:8px 0 4px">Brothers or sisters at home</p>${row('sibs', [['0', 'None'], ['1', 'One'], ['2', 'Two']])}`;
+  return ''; }
 function renderIntake() {
   const p = $('ipane'); $('iBack').disabled = iStep === 0; $('iNext').textContent = iStep === 4 ? 'Begin your life' : 'Next';
   if (iStep === 0) p.innerHTML = `<h2>The Intake</h2><p class="sub">Your file, not a questionnaire. Plain facts — the city reads the life out of them.</p>
     <div class="blk"><b>Name</b><input type="text" id="fName" maxlength="24" value="${esc(FILE.name)}" placeholder="First and last name"></div>
     <div class="blk"><b>Sex</b>${chipRow('fem', [['0', 'Male'], ['1', 'Female']], FILE.look.fem ? '1' : '0')}</div>
     <div class="blk"><b>Age</b><input type="number" id="fAge" min="17" max="70" value="${FILE.age}"><p class="sub" style="margin-top:6px">Players control characters from 17 up.</p></div>
-    <div class="blk"><b>Household — who's in the house on day one</b>${chipRow('household', BLOCKS.household, FILE.household)}</div>`;
+    <div class="blk"><b>Household — who's in the house on day one</b>${chipRow('household', BLOCKS.household, FILE.household)}${householdDetail()}</div>`;
   if (iStep === 1) p.innerHTML = `<h2>Your file</h2><p class="sub">Nobody picks Rich, Mid, or Broke. Money, debt, district and network are outputs of this — never picks.</p>
     <div class="blk"><b>Livelihood — how money comes in</b>${chipRow('livelihood', BLOCKS.livelihood, FILE.livelihood)}</div>
     <div class="blk"><b>Circumstance — the one defining fact</b>${chipRow('circumstance', BLOCKS.circumstance, FILE.circumstance)}</div>
@@ -159,27 +172,31 @@ function renderIntake() {
     <div class="blk"><b>Top / coat · Pants · Shoes</b><div class="chips"><input type="color" id="cTop" value="${L.top}"><input type="color" id="cPants" value="${L.pants}"><input type="color" id="cShoes" value="${L.shoes}"></div></div>
     <div class="blk"><b>Height</b><input type="range" id="cH" min="0.9" max="1.1" step="0.01" value="${L.height}" style="width:100%"></div>
     <div class="blk"><b>Build</b><input type="range" id="cB" min="0.85" max="1.2" step="0.01" value="${L.build}" style="width:100%"></div>`; }
-  if (iStep === 4) { FILE.name = FILE.name || 'Alex Rivera'; resetPreviewNetwork(); const s = Sim.newState(FILE); window.__preview = s; const home = s.home >= 0 ? M.lots[s.home] : null; const job = s.jobs[0];
+  if (iStep === 4) { FILE.name = FILE.name || 'Alex Rivera'; resetPreviewNetwork(); previewSnap = Sim.snapCitizens(); const s = Sim.newState(FILE); window.__preview = s; const home = s.home >= 0 ? M.lots[s.home] : null; const job = s.jobs[0];
     p.innerHTML = `<h2>The Read</h2><p class="sub">Deterministic placement. This is where the math lands a life like yours.</p>
     <dl class="read"><dt>Name</dt><dd>${esc(s.name)}, ${s.age} · ${FILE.look.fem ? 'Female' : 'Male'}</dd><dt>Traits</dt><dd>${s.traits.join(' · ')}</dd>
     <dt>Housing</dt><dd>${home ? `${esc(home.name)}, ${esc(home.district)} — ${s.lease === 'own' ? 'owned' : s.lease === 'family' ? 'the family home' : M.lots[s.home].rent.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }) + '/mo lease'}` : 'Somebody\'s couch. It isn\'t yours.'}</dd>
     <dt>Cash</dt><dd>${Sim.fmtMoney(s.money)}</dd><dt>Debt</dt><dd>${s.debts.length ? s.debts.map(d => `${d.name} ${Sim.fmtMoney(d.bal)}`).join(', ') : 'None'}</dd>
     <dt>Work</dt><dd>${job ? `${Sim.jobDef(job).title} at ${esc(M.lots[job.venue].name)} — ${Sim.fmtMoney(Sim.wageOf(job))}/hr, shifts at ${job.start}:00` : 'Nothing lined up'}</dd>
     <dt>Record</dt><dd>${s.record.length ? 'Yes — it\'s already written' : 'Clean'}</dd>
-    <dt>Who knows you</dt><dd>${s.contacts.map(id => esc(citizens[id].name) + (citizens[id].rel === 'partner' ? ' (partner)' : citizens[id].rel === 'family' ? ' (family)' : '')).join(', ') || 'Nobody yet'}</dd>
+    <dt>At home</dt><dd>${(s.kin || []).length ? s.kin.map(k => `${esc(citizens[k.id].name)} (${esc(k.rel)}, ${citizens[k.id].age})`).join(', ') : s.household === 'own' ? 'Just you' : 'Nobody could be placed — you start on your own'}</dd>
+    <dt>Who knows you</dt><dd>${s.contacts.filter(id => !(s.kin || []).some(k => k.id === id)).map(id => esc(citizens[id].name)).join(', ') || 'Nobody else yet'}</dd>
     <dt>Warm skills</dt><dd>${Object.entries(s.skills).filter(([, v]) => v > 0).map(([k, v]) => k + ' ' + v).join(', ') || 'None — everything starts cold'}</dd></dl>
     <p class="sub">The pressure in Sterling comes from wanting more. Work pays — $22–$38 an hour at the bottom of the ladders. Crime pays faster and risks everything. It's your call.</p>`; }
   p.querySelectorAll('.chip').forEach(b => b.onclick = () => { const k = b.dataset.k, v = b.dataset.v;
     if (k === 'trait' || k === 'swap') { const has = FILE.traits.includes(v); if (has) FILE.traits = FILE.traits.filter(x => x !== v); else if (FILE.traits.length < 3) { if (k === 'swap') { FILE.traits = FILE.traits.filter(x => FILE.noms.includes(x)); if (FILE.traits.length >= 3) return; FILE.swap = v; } FILE.traits.push(v); } }
-    else if (k === 'hairStyle') { FILE.look.hairStyle = v; rebuildPreview(); } else if (k === 'fem') { const f = v === '1'; if (f !== !!FILE.look.fem) { FILE.look.fem = f; const hs = FILE.look.hairStyle; if (f && (hs === 'buzz' || hs === 'short' || hs === 'none')) FILE.look.hairStyle = 'long'; if (!f && (hs === 'long' || hs === 'bun')) FILE.look.hairStyle = 'short'; FILE.look.seed = undefined; } if (preview) rebuildPreview(); } else FILE[k] = v; renderIntake(); });
+    else if (k === 'hairStyle') { FILE.look.hairStyle = v; rebuildPreview(); } else if (k === 'fem') { const f = v === '1'; if (f !== !!FILE.look.fem) { FILE.look.fem = f; const hs = FILE.look.hairStyle; if (f && (hs === 'buzz' || hs === 'short' || hs === 'none')) FILE.look.hairStyle = 'long'; if (!f && (hs === 'long' || hs === 'bun')) FILE.look.hairStyle = 'short'; FILE.look.seed = undefined; } if (preview) rebuildPreview(); } else if (k.startsWith('hh_')) FILE.hh[k.slice(3)] = v; else FILE[k] = v; renderIntake(); });
   p.querySelectorAll('.sw').forEach(s => s.onclick = () => { FILE.look[s.dataset.look] = s.dataset.c; rebuildPreview(); renderIntake(); });
   const bind = (id, k, num) => { const e = $(id); if (e) e.oninput = () => { FILE.look[k] = num ? +e.value : e.value; rebuildPreview(); }; };
   bind('cTop', 'top'); bind('cPants', 'pants'); bind('cShoes', 'shoes'); bind('cH', 'height', 1); bind('cB', 'build', 1);
   const n = $('fName'); if (n) n.oninput = () => FILE.name = n.value; const a = $('fAge'); if (a) a.oninput = () => FILE.age = Math.max(17, Math.min(70, +a.value || 17));
 }
-function resetPreviewNetwork() { const s = window.__preview; if (!s) return; for (const id of s.contacts) { const c = citizens[id]; c.met = c.num = false; c.aff = c.trust = 0; c.rel = null; if (id === s.partner) c.status = 'single'; } for (const j of s.jobs) {} window.__preview = null; }
+// The Read is computed, shown and thrown away each time you step back: everything it changed in the city goes back exactly
+// as it was (contacts, and the household it formed: homes, names, family ties), so the life you begin is built only once.
+let previewSnap = null;
+function resetPreviewNetwork() { const s = window.__preview; if (!s) return; if (previewSnap) { Sim.undoHousehold(s, previewSnap); previewSnap = null; } else for (const id of s.contacts) { const c = citizens[id]; c.met = c.num = false; c.aff = c.trust = 0; c.rel = null; if (id === s.partner) c.status = 'single'; } window.__preview = null; }
 $('iNext').onclick = () => { if (iStep === 0 && !FILE.name.trim()) { $('fName').focus(); $('fName').placeholder = 'Your file needs a name'; return; } if (iStep === 2 && FILE.traits.length !== 3) { notify('Pick exactly three traits.'); return; }
-  if (iStep === 4) { const s = window.__preview; window.__preview = null; scene.remove(preview); preview = null; $('intake').classList.add('hide'); try { beginPlay(s, true); } catch (e) { startFailed(e); } return; } iStep++; renderIntake(); };
+  if (iStep === 4) { const s = window.__preview; window.__preview = null; previewSnap = null; scene.remove(preview); preview = null; $('intake').classList.add('hide'); try { beginPlay(s, true); } catch (e) { startFailed(e); } return; } iStep++; renderIntake(); };
 $('iBack').onclick = () => { if (iStep > 0) { if (iStep === 4) resetPreviewNetwork(); iStep--; renderIntake(); } };
 
 // ---------- Play ----------
@@ -198,12 +215,20 @@ function beginPlay(s, fresh) {
   if (fresh) { S.born = S.t; Sim.save(); }
   $('meName').textContent = S.name; ST.begin(S, !!fresh); A.start();
   if (S.inside != null) { const L = M.lots[S.inside]; S.inside = null; enterLot(L, true); }
+  if (!fresh && S.misc && S.misc.familyAsk) setTimeout(familyQuestion, 2500);
 }
+// A save made before families existed says 'With family' but never had anyone in the house. The player decides; nothing is assumed.
+function familyQuestion() { if (mode !== 'play' || !S.misc || !S.misc.familyAsk || !$('panel').classList.contains('hide')) return;
+  const done = (msg) => { S.misc.familyAsk = false; S.misc.familyAnswered = true; Sim.save(); closePanel(); if (msg) notify(msg, 'gold'); };
+  const build = hh => () => { const n = Sim.addFamilyNow(hh); done(n ? `${S.kin.filter(k => k.id !== S.partner).map(k => citizens[k.id].name.split(' ')[0] + ' (' + k.rel + ')').join(', ')} — at home with you.` : 'Nobody could be placed in your home.'); };
+  const home = S.home >= 0;
+  panel('Your family', 'A question about your file', home ? [{ label: 'My parents', fn: build({ who: 'parents', sibs: '0' }) }, { label: 'One parent', fn: build({ who: 'parent', sibs: '0' }) }, { label: 'A parent and a brother or sister', fn: build({ who: 'parent', sibs: '1' }) }, { label: 'A grandparent', fn: build({ who: 'grand', sibs: '0' }) }, { label: 'Nobody — leave it as it is', fn: () => done('Noted. Your household stays as it is.') }, { label: 'Ask me later', fn: () => { closePanel(); } }]
+    : [{ label: 'Understood', fn: () => done('') }], `<p>Your file says you started out living with family, but earlier versions of the game never put anyone in your home. ${home ? 'Who lives with you? They will move into your home as family (they come from the city\'s own people; nobody you already know is changed).' : 'You have no home of your own right now, so there is nobody to place. This won\'t be asked again.'}</p>`); }
 
 // ---------- Input ----------
 addEventListener('keydown', e => { const k = e.key.toLowerCase(); if (e.target.tagName === 'INPUT') return; input[k] = true;
   if (mode !== 'play') return; if (mgActive) { mgKey(k, e); return; }
-  if (k === 'escape') { closeAll(); return; }
+  if (k === 'escape') { const open = !$('panel').classList.contains('hide') || !$('phone').classList.contains('hide') || !$('sheet').classList.contains('hide') || !$('bigmap').classList.contains('hide'); if (open) closeAll(); else pauseMenu(); return; }
   if (!$('panel').classList.contains('hide') && k !== 'p') return;
   if (k === 'e') interact(); if (k === 'f') talkNearest(); if (k === 'q') { if (GN.drawn() && !driving) fireHeld = true; else punch(); } if (k === 'r') cycleGun(); if (k === 'p' || k === 'tab') { e.preventDefault(); togglePhone(); } if (k === 'm') toggleBigMap(); if (k === 'c') toggleSheet(); if (k === 'h') showHelp(); if (k === 'g') toggleMask();
   if (k === ' ' && !driving && player && player.y <= 0.01) { player.vy = 4.2; Sim.addXp('Movement', .2); }
@@ -223,7 +248,7 @@ function setupTouch() {
   base.addEventListener('pointermove', e => { if (e.pointerId === sid) move(e); });
   const end = e => { if (e.pointerId !== sid) return; sid = null; stick.x = stick.y = 0; knob.style.transform = ''; };
   base.addEventListener('pointerup', end); base.addEventListener('pointercancel', end);
-  const acts = { g: () => toggleMask(), e: () => interact(), f: () => talkNearest(), q: () => { if (GN.drawn() && !driving) fireHeld = true; else punch(); }, r: () => cycleGun(), p: () => togglePhone(), m: () => toggleBigMap(), c: () => toggleSheet(), h: () => showHelp(), x: () => closeAll(),
+  const acts = { g: () => toggleMask(), e: () => interact(), f: () => talkNearest(), q: () => { if (GN.drawn() && !driving) fireHeld = true; else punch(); }, r: () => cycleGun(), p: () => togglePhone(), m: () => toggleBigMap(), c: () => toggleSheet(), h: () => showHelp(), x: () => closeAll(), menu: () => pauseMenu(),
     jump: () => { if (!driving && player && player.y <= 0.01) { player.vy = 4.2; Sim.addXp('Movement', .2); } } };
   T.querySelectorAll('[data-t]').forEach(b => { const k = b.dataset.t;
     b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); if (mode !== 'play' || mgActive) return; if (k === 'jump' && driving) { stick.brake = true; return; } acts[k] && acts[k](); });
@@ -303,12 +328,85 @@ Sim.hooks.event = (kind, d) => {
   if (kind === 'promo') panel('Promotion', `You're now ${d.title}.`, [{ label: 'Good', fn: closePanel }], `<p>Reliable shifts got noticed. New wage: <b>${Sim.fmtMoney(d.wage)}/hr</b>.</p>`);
   if (kind === 'eviction' && d.stage === 'filed') panel('Eviction filed', 'Sterling County Courthouse', [{ label: 'Understood', fn: closePanel }], `<p>Your landlord filed for eviction. You have 15 days to pay what you owe before you're locked out. Friends with trust might take you in; Harbor Light Shelter in Morrow is open 24 hours.</p>`);
   if (kind === 'eviction' && d.stage === 'out') panel('Locked out', 'The process ran its course.', [{ label: 'Figure something out', fn: closePanel }], `<p>The locks are changed. You're out. Call people you trust (Contacts → ask to crash), or head to Harbor Light Shelter. Sterling winters are dangerous at the wrong address.</p>`);
-  if (kind === 'proposal') { const c = d.c; panel('They said yes', c.name, [{ label: 'Move in together', fn: () => { c.status = 'married'; c.datingYou = false; S.partner = c.id; c.rel = 'partner'; if (S.home >= 0) c.home = S.home; notify(`${c.name} joined your household.`, 'gold'); closePanel(); } }], `<p>Marriage in Sterling joins a family: ${esc(c.name)} becomes part of your household. Their paycheck helps, their life becomes part of yours.</p>`); }
+  if (kind === 'proposal') { const c = d.c; const home = c.home === S.home && S.home >= 0; panel('They said yes', `${c.name} · engaged`, [...(!home && S.home >= 0 ? [{ label: 'Ask them to move in now', fn: () => { Sim.moveIn(c, false); notify(`${c.name} moved in with you.`, 'gold'); closePanel(); } }] : []), { label: 'Wonderful', fn: closePanel }],
+    `<p>You're engaged. When you're ready, talk to ${esc(c.name.split(' ')[0])} about the wedding — a courthouse licence is $150, from tomorrow.${home ? '' : ' You can move in together before or after.'}</p>`); }
 };
 function panel(title, sub, opts, html = '') { const p = $('panel'); p.innerHTML = `<h3>${esc(title)}</h3>${sub ? `<p class="sub">${esc(sub)}</p>` : ''}${html}<div class="opts">${opts.map((o, i) => `<button data-i="${i}" ${o.disabled ? 'disabled' : ''}>${esc(o.label)}${o.right ? `<span>${esc(o.right)}</span>` : ''}</button>`).join('')}</div>`;
   p.classList.remove('hide'); p.querySelectorAll('.opts button').forEach(b => b.onclick = () => opts[+b.dataset.i].fn()); }
-function closePanel() { $('panel').classList.add('hide'); $('panel').style.zIndex = ''; }
+function closePanel() { $('panel').classList.add('hide'); $('panel').style.zIndex = ''; menuPause = false; }
 function closeAll() { closePanel(); $('phone').classList.add('hide'); $('sheet').classList.add('hide'); $('bigmap').classList.add('hide'); }
+// ---------- Pause menu and saves (Phase 4: VITA-BUG-0076, 0077) ----------
+// The pause menu stops the simulation (time, people, traffic, gunfire, the player); every save action goes through saves.js.
+let menuPause = false, leaving = false;
+const ago = ms => { if (!ms) return 'unknown time'; const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? s + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : new Date(ms).toLocaleString(); };
+const gameWhen = t => { const d = Sim.dateOf(t); return `${d.wname.slice(0, 3)} ${d.mname.slice(0, 3)} ${d.dom}, ${Sim.clockText(t)}`; };
+function saveStatusHtml() { const m = SV.getMeta(), st = SV.storage(), err = Sim.lastSaveError || (m.lastErr && (!m.lastOk || m.lastErr.at > m.lastOk) ? m.lastErr.why : null);
+  const backups = SV.list(Sim.checkSave).filter(x => x.ok && x.kind !== 'main').length;
+  return `<dl class="sv"><dt>Character</dt><dd>${esc(S.name)}</dd><dt>In game</dt><dd>${esc(gameWhen(S.t))}</dd>
+    <dt>Last save</dt><dd>${m.lastOk ? esc(ago(m.lastOk)) + ' (saves every 30 s and when you leave)' : 'not saved yet'}</dd>
+    <dt>Status</dt><dd class="${err || !st.ok ? 'bad' : 'ok'}">${!st.ok ? esc('Not saving: ' + st.why) : err ? esc('Last save failed: ' + err) : 'Saving normally in this browser'}</dd>
+    <dt>Backups</dt><dd>${backups} kept (slots, automatic backups, earlier lives)</dd></dl>
+    <p class="sub" style="font-size:12px">Saves live in the storage of this browser or app only. To keep a copy elsewhere, use Export.</p>`; }
+function pauseMenu() { if (mode !== 'play' || mgActive) return; menuPause = true; $('phone').classList.add('hide'); $('sheet').classList.add('hide'); $('bigmap').classList.add('hide');
+  panel('Paused', 'Time is stopped.', [
+    { label: 'Resume', fn: closePanel },
+    { label: 'Save game', fn: () => { notePos(); const ok = Sim.save(); notify(ok ? 'Saved.' : 'Couldn\'t save: ' + Sim.lastSaveError, ok ? '' : 'warn'); pauseMenu(); } },
+    { label: 'Save to a slot', fn: slotMenu },
+    { label: 'Load game', fn: () => loadMenu() },
+    { label: 'Export or import a save', fn: () => exportMenu() },
+    { label: 'Settings', fn: () => { closePanel(); if ($('phone').classList.contains('hide')) togglePhone(); openApp('Settings'); } },
+    { label: 'Controls', fn: () => showHelp('controls') },
+    { label: 'Diagnostics', right: 'for testing', fn: () => diagMenu('save') },
+    { label: 'Return to title', fn: () => leave(false) },
+    { label: 'Save and exit', fn: () => leave(true) }], saveStatusHtml()); }
+const back = () => mode === 'play' ? pauseMenu() : closePanel();
+// Developer diagnostics (Phase 4): what the game believes about persistence, the people on the street, the business you are
+// in or next to, and your household. Read-only; opened from the pause menu (time stays stopped).
+function diagMenu(tab) { const row = (k, v) => `<dt>${esc(k)}</dt><dd>${esc(String(v))}</dd>`; let html = '';
+  if (tab === 'save') { const m = SV.getMeta(), st = SV.storage(), L = SV.list(Sim.checkSave); const raw = SV.read(SV.MAIN) || '';
+    html = `<dl class="sv">${row('Storage', st.ok ? 'available' : st.why)}${row('Main save', raw ? `${(raw.length / 1024).toFixed(0)} KB, schema ${(() => { try { return JSON.parse(raw).schema || 2; } catch (e) { return '?'; } })()}` : 'none')}${row('Last good save', m.lastOk ? new Date(m.lastOk).toLocaleString() : 'never')}${row('Last error', m.lastErr ? m.lastErr.why + ' (' + new Date(m.lastErr.at).toLocaleTimeString() + ')' : 'none')}
+      ${row('Stored copies', L.filter(x => x.ok).map(x => x.kind).join(', ') || 'none')}${row('Migrations recorded', (S.migrated || []).map(x => x.v).join(', ') || 'none')}${row('Affiliations saved', (() => { try { return (JSON.parse(raw).gangs || []).length + ' people'; } catch (e) { return '?'; } })())}</dl>`; }
+  if (tab === 'npc') { const ws = walkers.list.filter(w => !w.cop); const withDest = ws.filter(w => w.dest).length; const near = walkers.list.slice().sort((a, b) => Math.hypot(a.px - player.x, a.pz - player.z) - Math.hypot(b.px - player.x, b.pz - player.z)).slice(0, 8);
+    html = `<dl class="sv">${row('On the street', `${walkers.list.length} (${walkers.list.length - ws.length} officers)`)}${row('Going somewhere', `${withDest} of ${ws.length}`)}${row('Pushed apart last frame', walkers.lastSep ?? 0)}${row('Cars', traffic.list.length)}</dl>` +
+      `<p class="sub">Nearest people</p><dl class="sv">${near.map(w => row(w.cit.name, `${w.cit.job} · ${P.citizenState(w.cit, Sim.hourOf(), Sim.dayIndex())}${w.dest ? ' → ' + (w.dest.name || w.dest.type) : ''}${w.ctl ? ' · steered' : ''}${w.cop ? ' · on patrol' : ''}${w.ko ? ' · down' : ''} · ${Math.round(Math.hypot(w.px - player.x, w.pz - player.z))} m`)).join('')}</dl>`; }
+  if (tab === 'biz') { const L = interior ? interior.lot : P.doorsNear(player.x, player.z, 60).filter(q => q.kind === 'biz').sort((a, b) => Math.hypot(a.door.x - player.x, a.door.z - player.z) - Math.hypot(b.door.x - player.x, b.door.z - player.z))[0];
+    if (!L) html = '<p class="sub">No business here or nearby.</p>'; else { const roster = citizens.filter(c => c.work === L.id); const h = Sim.hourOf(), d = Sim.dayIndex();
+      html = `<dl class="sv">${row('Place', `${L.name} (${L.type})`)}${row('Open now', M.openNow(L, h) ? 'yes' : 'no')}${row('Owner', L.owner != null ? citizens[L.owner].name : 'none')}${row('On the books', roster.length)}</dl><dl class="sv">${roster.slice(0, 10).map(c => row(c.name, `${c.job} · shift ${c.shift}:00 · ${P.citizenState(c, h, d)}${c.hiredAt === L.id ? ' · hired in play' : ''}`)).join('')}</dl>${interior ? `<p class="sub">In the room: ${interior.people.map(q => esc(q.cit.name) + (q.role ? ' (' + q.role + ')' : '')).join(', ') || 'nobody'}</p>` : ''}`; } }
+  if (tab === 'home') html = `<dl class="sv">${row('Household record', S.house ? `${S.house.members.length} member(s), home lot ${S.house.lot}, origin ${S.house.origin}` : 'none')}${(S.kin || []).map(k => row(citizens[k.id].name, `${k.rel}, ${citizens[k.id].age} · ${citizens[k.id].home === S.home ? 'lives with you' : 'lives elsewhere'} · their record: ${citizens[k.id].partner === Sim.PLAYER ? 'partner → you' : (citizens[k.id].kin || []).filter(q => q.id === Sim.PLAYER).map(q => q.rel + ' → you').join(', ') || 'no link'}`)).join('')}${row('Partner', S.partner >= 0 ? citizens[S.partner].name + ' · ' + citizens[S.partner].status : 'none')}${row('Courses', S.edu ? Object.entries(S.edu.courses).map(([k, c]) => `${k} ${c.n}/6`).join(', ') + (S.edu.certs.length ? ' · certified: ' + S.edu.certs.join(', ') : '') : 'none')}</dl>`;
+  panel('Diagnostics', { save: 'Persistence', npc: 'People on the street', biz: 'Business staffing', home: 'Household & progress' }[tab], [['save', 'Persistence'], ['npc', 'People'], ['biz', 'Business'], ['home', 'Household']].filter(([k]) => k !== tab).map(([k, l]) => ({ label: l, fn: () => diagMenu(k) })).concat([{ label: 'Back', fn: pauseMenu }]), html); menuPause = true; }
+function leave(saveFirst) { notePos(); const ok = Sim.save();
+  if (!ok && !saveFirst) return panel('Leave without saving?', 'The game couldn\'t save just now: ' + Sim.lastSaveError + '. Progress since the last good save (' + ago(SV.getMeta().lastOk) + ') would be lost.', [{ label: 'Stay', fn: pauseMenu }, { label: 'Export a copy first', fn: () => exportMenu() }, { label: 'Leave anyway', fn: () => { leaving = true; location.reload(); } }]);
+  if (!ok) return panel('Couldn\'t save', Sim.lastSaveError + '. Your last good save (' + ago(SV.getMeta().lastOk) + ') is still there.', [{ label: 'Stay', fn: pauseMenu }, { label: 'Export a copy', fn: () => exportMenu() }]);
+  try { sessionStorage.setItem('vita_exit_note', saveFirst ? 'Saved ' + S.name + ' at ' + gameWhen(S.t) + '. You can close this page.' : 'Saved. Back at the title.'); } catch (e) {}
+  leaving = true; location.reload(); }
+function slotMenu() { const L = SV.list(Sim.checkSave).filter(x => x.kind === 'slot');
+  panel('Save to a slot', 'A slot keeps a copy until you overwrite it. Automatic saves never touch slots.', L.map((x, i) => ({ label: x.label + (x.empty ? ' — empty' : x.ok ? ' — ' + x.name : ' — unreadable'), right: x.ok ? gameWhen(x.gameT) : '',
+    fn: () => { notePos(); if (!Sim.save()) return notify('Couldn\'t save: ' + Sim.lastSaveError, 'warn'); const r = SV.toSlot(i + 1, Sim.checkSave); notify(r.ok ? 'Saved to ' + x.label + '.' : 'Couldn\'t save to the slot: ' + r.why, r.ok ? '' : 'warn'); slotMenu(); } })).concat([{ label: 'Back', fn: back }])); }
+function loadMenu() { const L = SV.list(Sim.checkSave).filter(x => !x.empty);
+  const opts = L.map(x => ({ label: x.ok ? `${x.label}: ${x.name}` : `${x.label}: can't be read`, right: x.ok ? `${gameWhen(x.gameT)} · ${x.savedAt ? 'saved ' + ago(x.savedAt) : 'older save'}${x.schema < 3 ? ' · older format' : ''}` : '', disabled: !x.ok,
+    fn: () => chooseLoad(x) }));
+  panel('Load game', L.length ? 'The current save is never lost by loading another: it is kept as an earlier life.' : 'There are no saves in this browser.', opts.concat([{ label: 'Back', fn: back }]),
+    L.some(x => x.ok && x.schema < 3) ? '<p class="sub" style="font-size:12px">“Older format” saves load normally; they are brought up to date when loaded.</p>' : ''); }
+function chooseLoad(x) { const go = () => { if (mode === 'play') { notePos(); Sim.save(); }
+    const r = x.kind === 'main' ? { ok: true } : SV.promote(x.key, Sim.checkSave); if (!r.ok) return notify('Couldn\'t load: ' + r.why, 'warn');
+    try { sessionStorage.setItem('vita_auto', '1'); } catch (e) {} leaving = true; location.reload(); };
+  if (mode !== 'play') return go();
+  panel('Load ' + x.name + '?', 'Your current game is saved first and kept, so you can come back to it from Load game.', [{ label: 'Load', fn: go }, { label: 'Back', fn: loadMenu }]); }
+function exportMenu() { if (mode === 'play') { notePos(); Sim.save(); } const code = SV.exportText();
+  panel('Export or import', 'A save code is the whole save as text. Keep it anywhere (notes, email to yourself) and paste it back here, in any browser, to continue.', [
+    { label: 'Copy the save code', disabled: !code, fn: () => { const t = $('svCode'); t.select(); try { navigator.clipboard.writeText(code).then(() => notify('Save code copied.'), () => notify('Copy was blocked: select the text and copy it by hand.', 'warn')); } catch (e) { notify('Copy was blocked: select the text and copy it by hand.', 'warn'); } } },
+    { label: 'Load the pasted code', fn: () => { const r = SV.importText($('svIn').value, Sim.checkSave); if (!r.ok) return notify('Couldn\'t import: ' + r.why, 'warn');
+      try { sessionStorage.setItem('vita_auto', '1'); } catch (e) {} leaving = true; location.reload(); } },
+    { label: 'Back', fn: back }],
+    `<label class="sub" for="svCode">This save${code ? ' (' + Math.round(code.length / 1024) + ' KB)' : ''}</label><textarea id="svCode" readonly rows="3" style="width:100%">${code ? esc(code) : 'No save yet.'}</textarea>
+     <label class="sub" for="svIn">Paste a save code to load it (your current save is kept as an earlier life)</label><textarea id="svIn" rows="3" style="width:100%" placeholder="VITA1:{…}"></textarea>`); }
+// the title screen says why there is no save, instead of only greying out Continue
+function titleSaveNote() { let note = ''; try { note = sessionStorage.getItem('vita_exit_note') || ''; sessionStorage.removeItem('vita_exit_note'); } catch (e) {}
+  const st = SV.storage(), m = SV.getMeta(), has = Sim.hasSave(); $('bLoad').disabled = !has;
+  if (!st.ok) note = 'This browser isn\'t letting the game store anything (' + st.why + '), so progress can\'t be saved here. A save code (Import) still works for this session.';
+  else if (!has && m.main) note = `A save for ${m.main.name} was written ${ago(m.main.savedAt)}, but it is no longer in this browser's storage — the browser or app cleared this page's data. If you exported a save code, import it.`;
+  else if (!has) note = note || 'No saved life in this browser yet. Saves stay in the browser or app you played in: opening the game somewhere else (another app or browser, or a private window) starts with empty storage. A save code moves a life between them.';
+  $('saveNote').textContent = note; $('saveNote').classList.toggle('hide', !note); }
 // ---------- Guide: tips for every system, plus the controls ----------
 const GUIDE = {
   start: ['Start here', `<p>Port Sterling is a life, not a mission list. Nobody picks rich or broke — the Intake read your file and placed you. From here it's yours: work, love, hustle, build something, or fall apart.</p>
@@ -551,6 +649,8 @@ function crimeCtx(where, o = {}) { const wp = worldPos(); const [r, c] = M.toCel
 function computePrompt() {
   if (mgActive || !$('panel').classList.contains('hide')) return null;
   if (driving) return { k: 'E', label: 'Get out', fn: exitCar };
+  if (ride && ride.st === 'riding') return null;
+  if (ride && ride.st === 'waiting' && !interior && Math.hypot(ride.g.position.x - player.x, ride.g.position.z - player.z) < 4.5) return { k: 'E', label: `Get in ${ride.drvName}'s Drift`, fn: boardRide };
   { const bw = nearestBody(); if (bw) return { k: 'E', label: bw.cit.alive === false ? 'Search the body (crime)' : `Search ${bw.cit.met ? bw.cit.name.split(' ')[0] : 'them'} (crime)`, fn: () => lootPanel(bw) }; }
   if (interior) { let b = null, bd = 1.5; for (const a of interior.acts) { const d = Math.hypot(a.p.x - player.x, a.p.z - player.z); if (d < bd) { bd = d; b = a; } } const np = nearestPerson(); return b ? { k: 'E', label: b.label, fn: () => doAct(b), talk: np } : np ? { k: 'F', label: 'Talk to ' + np.cit.name, fn: talkNearest } : null; }
   if (S.car && carMesh && Math.hypot(carMesh.position.x - player.x, carMesh.position.z - player.z) < 3.2) { const spec = P.carById(S.car.spec); return { k: 'E', label: `Drive your ${spec.brand} ${spec.model}`, fn: () => enterCar('own') }; }
@@ -653,15 +753,20 @@ function populateInterior(I, L, host, burglar) {
   if (burglar && L.kind === 'res') { const home = citizens.filter(c => c.home === L.id && c.alive !== false && LF.canAct(c) && !c.body && P.citizenState(c, h, d) === 'home'); const night = h < 6 || h >= 23;
     home.slice(0, 2).forEach((c, i) => { if (night) I.sleepers.push(c); else add(c, I.staffSpots[i] || I.staffSpots[0] || new THREE.Vector3(0, 0, 0)); }); }
   if (!burglar) { if (L.kind !== 'res') { const workers = P.workersAt(L.id, h, d).filter(c => !c.body); workers.slice(0, I.staffSpots.length).forEach((c, i) => add(c, I.staffSpots[i]));
-      if (!workers.length && I.staffSpots.length && L.type !== 'stadium') { let fill = null; for (let k = 0; k < 40 && !fill; k++) { const c = citizens[(L.id * 7 + k * 131) % citizens.length]; if (avail(c)) fill = c; } if (fill) add(fill, I.staffSpots[0]); }
+      if (!workers.length && I.staffSpots.length && L.type !== 'stadium') { const fill = P.staffFor(L, h, d).find(avail); if (fill) add(fill, I.staffSpots[0]); } // the shop's own person, never a borrowed passer-by
       I.staff = I.people.map(p => p.cit);
       // a manager stands at every "work" counter, so there is always a person to ask about jobs
       for (const a of I.acts) if (a.act === 'work') { const ex = a.p.x - I.entry.x, ez = a.p.z - I.entry.z, el = Math.hypot(ex, ez) || 1; const pos = new THREE.Vector3(a.p.x + ex / el * 1.5, 0, a.p.z + ez / el * 1.5);
-        let boss = P.workersAt(L.id, h, d).find(avail); for (let k = 0; k < 40 && !boss; k++) { const c = citizens[(L.id * 13 + 5 + k * 97) % citizens.length]; if (avail(c)) boss = c; } if (!boss) continue; add(boss, pos); const mp = I.people[I.people.length - 1]; mp.role = 'manager';
+        let boss = (L.owner != null && avail(citizens[L.owner]) && P.citizenState(citizens[L.owner], h, d) === 'work' ? citizens[L.owner] : null) || P.workersAt(L.id, h, d).find(avail) || I.people.find(q => q.cit && q.cit.work === L.id)?.cit || P.staffFor(L, h, d).find(avail);
+        if (!boss) continue; const already = I.people.find(q => q.cit === boss); if (!already) add(boss, pos); const mp = already || I.people[I.people.length - 1]; mp.role = 'manager';
         a.label = S.jobs.some(j => j.venue === L.id) ? 'Manager: clock in / your job' : 'Talk to the manager about work';
         if (!S.jobs.some(j => j.venue === L.id) && Sim.JOBS.some(j => j.venues.includes(L.type))) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: hiringTex || (hiringTex = TX.signTex('NOW HIRING', { bg: '#1d6f42', fg: '#ffffff', glow: true })), depthTest: !!I.seamless })); sp.scale.set(1.6, .4, 1); sp.position.set(pos.x, 2.35, pos.z); I.scene.add(sp); mp.sign = sp; } }
       const pats = P.patronsAt(L, h, d, Math.min(I.seats.length, L.type === 'club' ? 8 : 4)); pats.filter(c => !c.body).forEach((c, i) => add(c, I.seats[i % I.seats.length], L.type === 'club' ? null : 'sit')); }
-    else { if (S.partner >= 0 && L.id === S.home && P.citizenState(citizens[S.partner], h, d) !== 'work' && !citizens[S.partner].body) add(citizens[S.partner], I.staffSpots[0]); if (host) add(host, I.staffSpots[1] || I.staffSpots[0] || new THREE.Vector3(0, 0, 0)); } }
+    else { if (L.id === S.home) { // your household: whoever lives here and isn't out at work or school is home (each in their own spot)
+        const ids = [...new Set([...(S.partner >= 0 ? [S.partner] : []), ...((S.house && S.house.members) || [])])]; const night = h < 6 || h >= 23; let i = 0;
+        for (const id of ids) { const c = citizens[id]; if (!c || c.home !== L.id || c.body || c.inCar || c.alive === false || c.jailed || !LF.canAct(c)) continue; if (P.citizenState(c, h, d) !== 'home' || walkers.list.some(w => w.cit === c)) continue; // out at work, school or in town: not also here
+          if (night && ids.length > 1 && id !== S.partner) { I.sleepers.push(c); continue; } add(c, I.staffSpots[i] || I.staffSpots[0] || new THREE.Vector3(i * .9 - 1, 0, 0)); i++; } }
+      if (host) add(host, I.staffSpots[1] || I.staffSpots[0] || new THREE.Vector3(0, 0, 0)); } }
 }
 function exitLot() { if (interior && interior.seamless && seam) { player.x = 0; player.z = interior.D / 2 + .9; return exitSeam(); } const L = interior.lot; interior.scene.remove(player.g); scene.add(player.g); interior = null; S.inside = null; player.x = L.door.x + L.door.nx * 1.4; player.z = L.door.z + L.door.nz * 1.4; player.rot = Math.atan2(L.door.nx, L.door.nz); yaw = player.rot + Math.PI; pitch = .32; dist = 6.5; fadeQuick(); Sim.save(); }
 function fadeQuick() { $('fade').textContent = ''; $('fade').classList.add('on'); setTimeout(() => $('fade').classList.remove('on'), 250); }
@@ -710,7 +815,7 @@ async function doAct(a) {
     case 'court': { const fines = S.misc.fines || 0; return panel(L.name, 'Clerk of court', [{ label: fines ? `Pay outstanding fines` : 'No fines on file', right: fines ? Sim.fmtMoney(fines) : '', disabled: !fines || S.money < fines, fn: () => { Sim.pay(fines, 'Court fines'); S.misc.fines = 0; closePanel(); } }, { label: 'Leave', fn: closePanel }], S.lateDays >= 15 ? '<p class="line">There\'s an eviction case on file under your name.</p>' : ''); }
     case 'freemeal': bump({ hunger: 55, social: 5 }); await skip(30, ''); return notify('Hot food, no questions. The anchors are the city\'s mercy layer.');
     case 'caseworker': { const units = M.lots.filter(x => x.type === 'projects' && x.id !== S.home).slice(0, 1); return panel('Caseworker', 'Harbor Light Shelter', [{ label: `Apply for an Ash Courts unit (${Sim.fmtMoney(650)}/mo, first month covered)`, disabled: S.lease === 'rent' || S.lease === 'own', fn: () => { moveIn(units[0], 'rent'); closePanel(); notify('Approved. Keys to an Ash Courts unit. First month covered.', 'gold'); S.misc.freeMonth = true; } }, { label: 'Leave', fn: closePanel }]); }
-    case 'class': { const skills = ['Tech', 'Cooking', 'Music & Art', 'Social', 'Repair', 'Driving']; const cost = S.misc.enrolled ? 0 : 60; return panel('Course catalogue', S.misc.enrolled ? 'You\'re enrolled — classes are covered.' : 'Single class $60 (2 hours).', [...skills.map(s => ({ label: s, right: `lvl ${S.skills[s]}`, disabled: S.money < cost, fn: async () => { closePanel(); if (cost) Sim.pay(cost, 'Class: ' + s); await skip(120, 'Class in session…'); Sim.addXp(s, 9); bump({ fun: -5, social: 6 }); } })), { label: 'Leave', fn: closePanel }]); }
+    case 'class': return courseMenu(); // Phase 4 (VITA-BUG-0087): a class is attended and worked through, not a time-skip that pays skill
     case 'watch': if (S.money < 25) return notify('$25 a ticket.'); Sim.pay(25, 'Ticket — ' + L.name); await skip(180, 'Southworks Stadium — the crowd is loud'); bump({ fun: 40, social: 18 }); return;
   }
 }
@@ -837,7 +942,10 @@ function talkTo(c, body) { if (body && body.flee !== undefined) body.stop = 30; 
   if (S.age >= 17 && c.age >= 18 && c.id !== S.partner) opts.push({ label: 'Flirt', fn: go('flirt') });
   if (!c.num) opts.push({ label: 'Exchange numbers', fn: go('number') });
   if (c.num && !c.datingYou && c.id !== S.partner && c.spark) opts.push({ label: 'Ask them out', fn: go('date') });
-  if (c.datingYou) opts.push({ label: 'Propose — move in together', fn: go('propose') });
+  const yours = c.datingYou || c.partner === Sim.PLAYER; const livesHere = c.home === S.home && S.home >= 0;
+  if (yours && !livesHere && c.status !== 'married') opts.push({ label: 'Ask them to move in', fn: go('movein') });
+  if (yours && !['engaged', 'married'].includes(c.status)) opts.push({ label: 'Propose', fn: go('propose') });
+  if (c.status === 'engaged' && yours) opts.push({ label: 'Get married at the courthouse', right: '$150 licence', fn: go('wed') });
   if (c.num) opts.push({ label: 'Ask to borrow $200', fn: go('borrow') }, { label: 'Ask to crash on their couch', fn: go('crash') });
   if (c.num && !c.owesYou) opts.push({ label: 'Lend them $200 (they owe you $230)', fn: go('lend') });
   if (c.owesYou) opts.push({ label: `Collect the ${Sim.fmtMoney(c.owesYou)} they owe you`, fn: go('collect') });
@@ -1077,6 +1185,33 @@ async function stealCar(pc) { const spec = P.carById(pc.spec); const diff = spec
   pc.stolen = true; const mesh = parkedMeshes.get(pc.id); parkedMeshes.delete(pc.id); if (hotMesh) scene.remove(hotMesh); hotMesh = mesh; S.hot = { spec: pc.spec, color: pc.color, x: pc.x, z: pc.z, rot: pc.rot, fuel: .5 + Math.random() * .4 };
   enterCar('hot', { mesh, spec: pc.spec, data: S.hot }); notify(r.seen ? 'You\'re in — and somebody saw your face.' : 'You\'re in. Drive normal.', r.seen ? 'warn' : ''); }
 
+// ---------- College: courses you attend and work through (Phase 4, VITA-BUG-0087) ----------
+// A course is six sessions and a final exam. Each session is two hours in the room and three questions from the subject; what
+// you learn depends on your answers and how awake you are (Energy), never on just showing up. Six sessions with at least half
+// right overall unlock the final; passing it earns a certificate that stays on your record (S.edu, saved).
+const COURSE = {
+  Tech: [['A spreadsheet total is wrong after you add a row. Most likely?', ['The formula range doesn\'t include the new row', 'The font changed', 'The file is too big'], 0], ['Someone emails asking for your password "to fix your account". You…', ['Report it and never reply with it', 'Reply, it\'s IT', 'Change your font'], 0], ['A laptop is slow and the disk is full. First step?', ['Clear space: old downloads, temp files', 'Buy a new laptop', 'Turn the screen brightness up'], 0], ['Backups protect you best when they are…', ['Automatic and stored somewhere else', 'On the same drive', 'Done once a year'], 0]],
+  Cooking: [['Raw chicken and salad on one board. What\'s the risk?', ['Cross-contamination', 'The salad wilts', 'Nothing if it\'s quick'], 0], ['Onions are burning before they soften. Fix?', ['Lower the heat and add a splash of water', 'Turn the heat up', 'Add sugar right away'], 0], ['Pasta water should be…', ['Salted and at a rolling boil', 'Cold to start, no salt', 'Just warm'], 0], ['A sauce is too salty. Best rescue?', ['Add more of the unsalted base (stock, tomato, cream)', 'Add more salt to balance it', 'Boil it down hard'], 0]],
+  'Music & Art': [['A drawing looks flat. What adds depth fastest?', ['Light and shadow from one direction', 'More colours', 'A thicker outline everywhere'], 0], ['Two notes an octave apart share…', ['The same note name', 'Nothing', 'The same instrument'], 0], ['A mix sounds muddy. Usual culprit?', ['Too much low-mid on several tracks', 'Too much reverb on nothing', 'The song is too short'], 0], ['Rule of thirds puts the subject…', ['Near the lines that split the frame in thirds', 'Dead centre always', 'At the very edge'], 0]],
+  Social: [['A friend is upset. The first thing that helps?', ['Listen and ask what happened', 'Tell them how to fix it', 'Change the subject'], 0], ['In a job interview, "Tell me about yourself" wants…', ['A short story about your work and what you\'re good at', 'Your whole life', 'Your salary demands'], 0], ['Someone disagrees with you in a meeting. Best move?', ['Ask what they see that you don\'t', 'Talk louder', 'Leave'], 0], ['A first conversation goes best when you…', ['Ask about them and follow up on what they say', 'Talk about yourself the whole time', 'Stay quiet'], 0]],
+  Repair: [['A tap drips at the spout. Usual cause?', ['A worn washer or cartridge', 'Too much water pressure in the city', 'A loose handle colour'], 0], ['Before working on a light fixture you…', ['Switch off the breaker and test it\'s dead', 'Just flip the wall switch', 'Wear rubber gloves only'], 0], ['A screw spins without tightening. Quick fix?', ['Fill the hole (wood, toothpicks, glue) or go a size up', 'Hammer it in', 'Use a smaller screw'], 0], ['A car battery is flat in winter. Jump-start order: connect the red first to…', ['The dead battery\'s +', 'The good battery\'s −', 'The engine block'], 0]],
+  Driving: [['On ice, the car starts to slide. You…', ['Ease off and steer where you want to go', 'Brake hard', 'Accelerate'], 0], ['A four-way stop, two cars arrive together. Who goes?', ['The car on the right', 'The faster car', 'The bigger car'], 0], ['Following distance in snow should be…', ['Much longer than usual', 'The same as summer', 'Shorter, to see better'], 0], ['A cyclist ahead on a narrow street. You…', ['Wait and pass with room to spare', 'Pass close, quickly', 'Honk until they move'], 0]],
+};
+function courseMenu() { S.edu = S.edu || { courses: {}, certs: [] }; const skills = Object.keys(COURSE); const cost = S.misc.enrolled ? 0 : 60;
+  panel('Course catalogue', S.misc.enrolled ? 'You\'re enrolled — sessions are covered.' : 'A session is $60 (2 hours in class).', [...skills.map(k => { const c = S.edu.courses[k] || { n: 0, right: 0, asked: 0 }; const cert = S.edu.certs.includes(k);
+    return { label: `${k}${cert ? ' — certified' : c.n >= 6 ? ' — final exam' : ''}`, right: cert ? `lvl ${S.skills[k]}` : `session ${Math.min(6, c.n + 1)}/6 · lvl ${S.skills[k]}`, disabled: S.money < cost, fn: () => { closePanel(); if (cost) Sim.pay(cost, 'Class: ' + k); attendClass(k, !cert && c.n >= 6); } }; }), { label: 'Leave', fn: closePanel }]); }
+async function attendClass(k, exam) { const c = S.edu.courses[k] = S.edu.courses[k] || { n: 0, right: 0, asked: 0 }; await skip(exam ? 90 : 120, exam ? `Final exam — ${k}…` : `${k} class in session…`);
+  const tired = S.needs.energy < 25; const bank = COURSE[k].slice().sort(() => Math.random() - .5).slice(0, exam ? 4 : 3); let right = 0, i = 0;
+  const ask = () => { if (i >= bank.length) return finish(); const [q, opts, ok] = bank[i]; const order = opts.map((o, j) => j).sort(() => Math.random() - .5);
+    panel(exam ? `Final exam · ${k}` : `${k} · session ${c.n + 1}/6`, `Question ${i + 1} of ${bank.length}${tired ? ' · you are struggling to stay awake' : ''}`, order.map(j => ({ label: opts[j], fn: () => { if (j === ok) right++; i++; ask(); } })), `<p class="line">${esc(q)}</p>`); };
+  const finish = () => { closePanel(); const frac = right / bank.length;
+    if (exam) { if (frac >= .75) { S.edu.certs.push(k); Sim.addXp(k, 25); notify(`Passed: ${right}/${bank.length}. You have a ${k} certificate now.`, 'gold'); } else { c.n = 4; notify(`${right}/${bank.length} — not enough to pass. Two more sessions and you can retake it.`, 'warn'); } }
+    else { const xp = (2 + 3 * right) * (tired ? .5 : 1); Sim.addXp(k, xp); c.n++; c.right += right; c.asked += bank.length; bumpNeed({ fun: -5, social: 6, energy: -6 });
+      notify(`${right}/${bank.length} right${tired ? ' (half asleep)' : ''}. ${right === bank.length ? 'The instructor nods at you.' : right ? 'Some of it stuck.' : 'Most of it went over your head.'}${c.n >= 6 ? (c.right / c.asked >= .5 ? ' The final exam is open to you.' : ' Your marks are too low for the final: keep coming.') : ''}`, right ? 'gold' : 'warn');
+      if (c.n >= 6 && c.right / c.asked < .5) c.n = 5; }
+    Sim.save(); };
+  ask(); }
+
 // ---------- The El & Drift ----------
 function elMenu(st, lineId) { const lines = st.lines.map(id => M.EL_LINES.find(l => l.id === id)); const dot = l => `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${l.css};margin-right:6px"></span>`;
   if (!lineId && lines.length > 1) return panel(`El · ${st.name}`, `Transfer station · ${lines.map(l => l.name).join(', ')}`, lines.map(l => ({ label: `${l.name} — ${l.full}`, right: `to ${l.stations[0].name} / ${l.stations.at(-1).name}`, fn: () => elMenu(st, l.id) })).concat([{ label: 'Leave', fn: closePanel }]), `<p class="sub">${lines.map(l => dot(l) + l.name).join(' &nbsp; ')}</p>`);
@@ -1087,7 +1222,34 @@ function elMenu(st, lineId) { const lines = st.lines.map(id => M.EL_LINES.find(l
 function ferryMenu() { panel('Sterling Quay Ferry Terminal', 'Fare $4 · boats every ~20 minutes', M.FERRIES.map(f => { const end = f.pts.at(-1); const d = f.pts.slice(1).reduce((a, p, i) => a + Math.hypot(p[0] - f.pts[i][0], p[1] - f.pts[i][1]), 0); const mins = Math.round(10 + d / 9 / 60 * 10);
     return { label: f.name, right: `${f.to} · ${mins} min`, disabled: S.money < 4, fn: async () => { closePanel(); Sim.pay(4, 'Ferry fare'); await skip(mins, `${f.name}…`, { outside: false }); const p = nearestRoadPoint(end[0], end[1]); player.x = p.x + (p.rot ? 0 : 3); player.z = p.z + (p.rot ? 3 : 0); Sim.save(); } }; }).concat([{ label: 'Leave', fn: closePanel }])); }
 function driftTo(x, z, label) { const d = Math.hypot(x - player.x, z - player.z); const fare = Math.round((3 + d / 1000 * 2.2 + d / 9 / 60 * .35) * 100) / 100; const mins = Math.round(5 + d / 9 / 60 * 1.2);
-  panel('Drift', `${label} · ${(d / 1000).toFixed(1)} km`, [{ label: 'Request ride', right: `${Sim.fmtMoney(fare)} · ${mins} min`, disabled: S.money < fare, fn: async () => { closePanel(); $('phone').classList.add('hide'); Sim.pay(fare, 'Drift ride'); if (interior) exitLot(); if (driving) exitCar(); await skip(mins, `Drift · ${label}`); const p = nearestRoadPoint(x, z); player.x = p.x + (p.rot ? 0 : 3); player.z = p.z + (p.rot ? 3 : 0); Sim.save(); } }, { label: 'Cancel', fn: closePanel }]); }
+  if (ride) return panel('Drift', ride.st === 'riding' ? 'You are on a ride.' : `${ride.drvName} is ${ride.st === 'waiting' ? 'waiting at the curb' : 'on the way'}.`, [{ label: 'Cancel this ride', right: ride.st === 'riding' ? '' : '$3 fee', disabled: ride.st === 'riding', fn: () => { closePanel(); endRide('cancel'); } }, { label: 'Close', fn: closePanel }]);
+  panel('Drift', `${label} · ${(d / 1000).toFixed(1)} km`, [{ label: 'Request ride', right: `${Sim.fmtMoney(fare)} · ${mins} min ride`, disabled: S.money < fare, fn: () => { closePanel(); $('phone').classList.add('hide'); requestRide(x, z, label, fare); } }, { label: 'Cancel', fn: closePanel }]); }
+// ---------- A Drift ride is a real car (Phase 4, VITA-BUG-0086) ----------
+// Before: pay, a time-skip, and you were placed at the destination. Now a driver from the city (someone whose job is driving
+// for Drift) comes to you along the streets, stops at the curb, you get in (E), and they drive the route to your destination;
+// you get out there and they drive off. "Skip ahead" fast-forwards the clock while the car finishes the same route.
+let ride = null; const RIDE_V = 13;
+function rideDriver(px, pz) { let best = null, bd = 1e18; for (const c of citizens) { if (c.job !== 'drives for Drift' || c.alive === false || c.body || c.inCar || c.jailed || !LF.canAct(c) || c.age < 21) continue; const h = M.lots[c.home]; const d = h ? (h.door.x - px) ** 2 + (h.door.z - pz) ** 2 : 1e17; if (d < bd) { bd = d; best = c; } } return best; }
+function requestRide(x, z, label, fare) { if (driving) exitCar(); const here = worldPos(); const pick = nearestRoadPoint(here.x, here.z), drop = nearestRoadPoint(x, z); const drv = rideDriver(here.x, here.z); if (!pick || !drop || !drv) return notify('No Drift drivers nearby right now. Try again in a bit.', 'warn');
+  // the driver starts a few blocks away (where they were working), out of sight, and drives the streets to you
+  let from = null; for (let k = 0; k < 12 && !from; k++) { const a = Math.random() * 6.283, r = 260 + Math.random() * 160; const q = nearestRoadPoint(here.x + Math.sin(a) * r, here.z + Math.cos(a) * r); if (q && Math.hypot(q.x - here.x, q.z - here.z) > 180 && !inView(q.x, q.z)) from = q; } from = from || nearestRoadPoint(here.x + 300, here.z);
+  const route = LF.route(from.x, from.z, pick.x, pick.z); route.push([pick.x, pick.z]); const spec = P.CARS[(drv.id * 7) % P.CARS.length], col = [0x2b2d42, 0xedf2f4, 0x8d99ae, 0x1d3557, 0x6c757d][drv.id % 5]; const g = P.makeCar(spec.type, col); scene.add(g);
+  drv.inCar = 'drift'; ride = { st: 'coming', g, drv, drvName: drv.name.split(' ')[0], spec, route, ri: 0, x: from.x, z: from.z, rot: from.rot || 0, pick, drop, dest: { x, z, label }, fare, t: 0, wait: 0 };
+  g.position.set(from.x, 0, from.z); const eta = Math.max(1, Math.round(LF.routeLen(route) / RIDE_V / 60 * 3)); notify(`${ride.drvName} accepted — a ${spec.brand} ${spec.model}, about ${eta} min away. Wait by the street.`, 'gold'); setGps(pick.x, pick.z, 'Drift pickup'); }
+function rideStep(dt) { const r = ride; let left = RIDE_V * dt; while (left > 0 && r.ri < r.route.length) { const [tx, tz] = r.route[r.ri]; const dx = tx - r.x, dz = tz - r.z, d = Math.hypot(dx, dz); if (d < .01) { r.ri++; continue; } const st = Math.min(d, left); r.x += dx / d * st; r.z += dz / d * st; left -= st; const want = Math.atan2(dx, dz); r.rot += Math.atan2(Math.sin(want - r.rot), Math.cos(want - r.rot)) * Math.min(1, dt * 6); if (st >= d) r.ri++; }
+  const [ox, oz] = laneOff(r.rot, 1.7); r.g.position.set(r.x + ox, 0, r.z + oz); r.g.rotation.y = r.rot; return r.ri >= r.route.length; }
+function rideFrame(dt) { const r = ride; if (!r) return; r.t += dt;
+  if (r.st === 'coming') { if (rideStep(dt)) { r.st = 'waiting'; r.wait = 0; A.sfx && A.sfx('ok'); notify(`Your Drift is here: ${r.drvName}'s ${r.spec.model} at the curb. Get in (E).`, 'gold'); } return; }
+  if (r.st === 'waiting') { r.wait += dt; if (r.wait > 240) { notify(`${r.drvName} couldn't wait any longer and left. A $3 no-show fee was charged.`, 'warn'); endRide('cancel'); } return; }
+  if (r.st === 'riding') { const done = rideStep(dt * (r.fast || 1)); player.x = r.g.position.x; player.z = r.g.position.z; player.g.position.set(player.x, 0, player.z); if (done) dropOff(); return; }
+  if (r.st === 'leaving') { rideStep(dt); if (r.t > 12 || r.ri >= r.route.length) { scene.remove(r.g); r.drv.inCar = null; ride = null; } } }
+function boardRide() { const r = ride; if (!r || r.st !== 'waiting') return; r.st = 'riding'; r.route = LF.route(r.x, r.z, r.drop.x, r.drop.z); r.route.push([r.drop.x, r.drop.z]); r.ri = 0; player.g.visible = false; S.gps = null;
+  const mins = Math.max(1, Math.round(LF.routeLen(r.route) / RIDE_V / 60)); r.mins = mins; notify(`You get in. ${r.drvName}: “${r.dest.label}? Got it.” About ${mins} min.`, 'say');
+  panel('Drift', `${r.drvName} is driving you to ${r.dest.label}`, [{ label: 'Ride along', fn: closePanel }, { label: 'Skip ahead to arrival', right: `${mins} min`, fn: async () => { closePanel(); r.fast = 1; const left = LF.routeLen([[r.x, r.z], ...r.route.slice(r.ri)]); await skip(Math.max(1, Math.round(left / RIDE_V / 60)), `Drift · ${r.dest.label}`); while (ride === r && r.st === 'riding') rideFrame(.5); } }]); }
+function dropOff() { const r = ride; r.st = 'leaving'; r.t = 0; const fx = Math.sin(r.rot), fz = Math.cos(r.rot); const [ox, oz] = laneOff(r.rot, 1.7); // out on the curb side, beside the car
+  player.x = r.x + ox * 2.1; player.z = r.z + oz * 2.1; player.g.position.set(player.x, 0, player.z); player.g.visible = true; player.rot = Math.atan2(fx, fz); Sim.pay(r.fare, 'Drift ride'); Sim.save();
+  notify(`${r.drvName}: “Here you go.” ${Sim.fmtMoney(r.fare)} charged.`, 'gold'); r.route = [[r.x + fx * 120, r.z + fz * 120]]; r.ri = 0; ST.ev && ST.ev('drift'); }
+function endRide(why) { const r = ride; if (!r) return; if (why === 'cancel' && r.st !== 'riding') Sim.pay(Math.min(3, Math.max(0, S.money)), 'Drift cancellation'); scene.remove(r.g); r.drv.inCar = null; player.g.visible = true; ride = null; }
 
 // ---------- Arrest ----------
 let arrestCooldown = 0;
@@ -1103,7 +1265,7 @@ function autosave() { if (mode !== 'play' || !S) return; const now = performance
 // spot is written into its own record and you are put beside it; inside a building, S.inside brings you back in.
 function notePos() { if (!player || !S || mode !== 'play') return; if (driving) { const m = driving.mesh; if (driving.data) { driving.data.x = m.position.x; driving.data.z = m.position.z; driving.data.rot = driving.rot; }
     S.pos = { x: m.position.x + Math.cos(driving.rot) * 2.2, z: m.position.z - Math.sin(driving.rot) * 2.2 }; } else if (!interior && !player.ko) S.pos = { x: player.x, z: player.z }; }
-const saveNow = () => { try { if (mode === 'play' && S) { notePos(); Sim.save(); } } catch (e) {} };
+const saveNow = () => { try { if (mode === 'play' && S && !leaving) { notePos(); Sim.save(); } } catch (e) {} };
 addEventListener('pagehide', saveNow); addEventListener('beforeunload', saveNow); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); });
 async function arrest(c, voluntary) {
   closeAll(); if (driving) exitCar(); if (S.guns && S.guns.length) { const bad = S.guns.some(o => GN.unlicensed(o, Sim.dayIndex())); const n = GN.confiscate(); refreshGunHand(); if (bad) { c.sev = Math.min(5, c.sev + 1); S.record.push({ what: 'Unlicensed firearm', day: Sim.dayIndex() }); } notify(`Police take ${n === 1 ? 'your gun' : 'your guns'}${bad ? ' — and one was never yours to carry' : ''}.`, 'warn'); }
@@ -1140,7 +1302,8 @@ function dropFromChase(w) { if (!chase) return; const i = chase.backup.indexOf(w
 function endChase(why) { if (!chase) return; const { w, car } = chase; for (const b of chase.backup || []) if (walkers.list.includes(b)) { if (b.ko) b.ctl = false; else { walkers.release(b); b.ctl = false; } b.cur = 0; } chase = null;
   if (w && walkers.list.includes(w)) { if (w.ko) w.ctl = false; else { walkers.release(w); w.ctl = false; } w.cur = 0;
     // the officer walks back and gets in; the car stays stopped and secured until someone is behind the wheel
-    if (car && !w.ko && traffic.list.includes(car)) { const fx = Math.sin(car.rot), fz = Math.cos(car.rot); w.goal = { x: car.x + fz * 1.8, z: car.z - fx * 1.8, r: .8, enter: true, t: 120 }; boarding.push({ car, w }); } }
+    if (car && !w.ko && traffic.list.includes(car)) { const fx = Math.sin(car.rot), fz = Math.cos(car.rot); w.goal = { x: car.x + fz * 1.8, z: car.z - fx * 1.8, r: .8, enter: true, t: 120 }; boarding.push({ car, w }); }
+    else if (car && w.ko && traffic.list.includes(car)) stranded.push({ car, w, cit: w.cit, t: 0 }); } // VITA-BUG-0073: its officer is down; the car waits for them
   else if (car && !w) { car.halt = false; car.lights = false; } // never got out
   if (why === 'lost') notify('You lost them. They saw your face, though — that case is open.', 'warn'); }
 function updatePolice(dt) {
@@ -1643,18 +1806,18 @@ function frameInner() { if (mode !== 'intake' && camera.view && camera.view.enab
       camera.setViewOffset(W0, H0, tall ? 0 : -pr.right / 2, tall ? (H0 - pr.top) / 2 : 0, W0, H0); } else if (camShow) { const a = t * .03; camera.position.set(camShow.x + Math.cos(a) * 60, camShow.y + 10, camShow.z + Math.sin(a) * 30 + 40); camera.lookAt(camShow.tx, 40, camShow.tz); }
     sun.position.copy(camera.position).addScaledVector(env.sunDir, 200); sun.target.position.copy(camera.position); W.updateWorld(dt, t, env, camera.position); renderer.render(scene, camera); return; }
   // ---- play ----
-  const paused = mgActive || speed === 0; if (!paused) { advance(dt * speed / 6, { outside: !interior, moving: player.spd > .5 || !!driving }); try { lifeFrame(dt * speed); } catch (e) { reportErr(e); } }
-  updatePlayer(dt); tickFx(dt); try { gunFrame(dt); } catch (e) { reportErr(e); }
+  const paused = mgActive || speed === 0 || menuPause; if (!paused) { advance(dt * speed / 6, { outside: !interior, moving: player.spd > .5 || !!driving }); try { lifeFrame(dt * speed); } catch (e) { reportErr(e); } }
+  if (!menuPause) { if (!(ride && ride.st === 'riding')) updatePlayer(dt); try { rideFrame(dt); } catch (e) { reportErr(e); } try { gunFrame(dt); } catch (e) { reportErr(e); } } tickFx(dt);
   const seamIn = !!(interior && interior.seamless && seam); if (!interior) updateSeam(dt);
-  const focus = seamIn ? (() => { const w = toWorld(player.x, player.z); return seamFocus.set(w.x, .09, w.z); })() : driving ? driving.mesh.position : player.g.position;
-  if (interior && !seamIn) { const cx = player.x * .5, cz = player.z * .5; camera.position.set(cx + Math.sin(yaw) * dist * Math.cos(pitch), dist * Math.sin(pitch) + 1, cz + Math.cos(yaw) * dist * Math.cos(pitch)); camera.lookAt(cx, .8, cz); IN.cutaway(interior, camera.position); render(interior.scene); }
+  const focus = seamIn ? (() => { const w = toWorld(player.x, player.z); return seamFocus.set(w.x, .09, w.z); })() : driving ? driving.mesh.position : ride && ride.st === 'riding' ? ride.g.position : player.g.position;
+  if (interior && !seamIn) { const cx = player.x * .5, cz = player.z * .5; camera.position.set(cx + Math.sin(yaw) * dist * Math.cos(pitch), dist * Math.sin(pitch) + 1, cz + Math.cos(yaw) * dist * Math.cos(pitch)); camera.lookAt(cx, .8, cz); IN.cutaway(interior, camera.position, player); render(interior.scene); }
   else {
     // chase camera: the focus point is spring-damped (no 1:1 jitter), leads the car a little at speed, and pulls in
     // quickly when a wall gets in the way but eases back out slowly — no snapping.
     const ease = r => 1 - Math.exp(-dt * r);
     if (seamIn) { const I = interior; if (seamEase > 0) { seamEase -= dt; pitch += (.85 - pitch) * ease(3); dist += (Math.max(I.W, I.D) * .95 - dist) * ease(3); }
       const cx = player.x * .5, cz = player.z * .5, lx = cx + Math.sin(yaw) * dist * Math.cos(pitch), lz = cz + Math.cos(yaw) * dist * Math.cos(pitch), ly = dist * Math.sin(pitch) + 1;
-      const w = toWorld(lx, lz), t0 = toWorld(cx, cz); v3.set(w.x, ly + .09, w.z); if (seamEase > 0) camera.position.lerp(v3, ease(6)); else camera.position.copy(v3); camera.lookAt(t0.x, .89, t0.z); IN.cutaway(I, { x: lx, z: lz }); camFocus.set(t0.x, 0, t0.z); camInit = false; }
+      const w = toWorld(lx, lz), t0 = toWorld(cx, cz); v3.set(w.x, ly + .09, w.z); if (seamEase > 0) camera.position.lerp(v3, ease(6)); else camera.position.copy(v3); camera.lookAt(t0.x, .89, t0.z); IN.cutaway(I, { x: lx, z: lz }, player); camFocus.set(t0.x, 0, t0.z); camInit = false; }
     else {
     if (seamEase > 0) { seamEase -= dt; pitch += (.32 - pitch) * ease(3); dist += (6.5 - dist) * ease(3); }
     const lead = driving ? v3.set(driving.vx || 0, 0, driving.vz || 0).multiplyScalar(.28).clampLength(0, 6) : v3.set(0, 0, 0);
@@ -1770,8 +1933,13 @@ Sim.hooks.perceive = (kind, sev, ctx) => { const [, k, sight, loud] = EVK.find(e
   const saw = per.filter(p => p.saw); let cop = null, cd = 1e9; const more = [];
   // an officer a few metres away who only heard a fight turns to the noise and sees what follows: close, violent, line of sight
   const violent = /assault|murder|shooting|gunshot/.test(k), near = per.filter(p => !p.saw && p.heard && violent && p.d < 12 && p.cit.job === 'officer' && losClear(p.o.x, p.o.z, ex, ez));
-  for (const p of [...saw, ...near]) { const oc = p.cit; if (oc.job !== 'officer' || !p.o.ref || !LF.canAct(oc) || (oc.duty && oc.duty.state === 'injured')) continue; const ow = p.o.ref.w;
-    if (ow && ow.cop && !ow.ko) { more.push(ow); if (p.saw && p.d < cd) { cd = p.d; cop = { w: ow }; } } else if (p.saw && p.o.ref.car && p.o.ref.car.police && !cop) cop = { car: p.o.ref.car }; }
+  // (VITA-BUG-0078: the heard-only officer was added as backup but never acted, because only p.saw could make the lead;
+  // a patrol driver who heard it beside the car drove on for the same reason.) Who saw it outranks who turned to the noise.
+  let carCop = null, carD = 1e9; const I0 = LF.incById(I.id);
+  for (const p of [...saw, ...near]) { const oc = p.cit; if (oc.job !== 'officer' || !p.o.ref || !LF.canAct(oc) || (oc.duty && oc.duty.state === 'injured')) continue; const ow = p.o.ref.w, rank = p.d + (p.saw ? 0 : 8);
+    if (!p.saw && I0) { const wr = I0.witnesses.find(x => x.id === oc.id); if (wr) { wr.saw = true; wr.perp = S.masked ? 'desc:' + N.description().key : 'player'; wr.turned = true; } } // they turned and saw who it was
+    if (ow && ow.cop && !ow.ko) { more.push(ow); if (rank < cd) { cd = rank; cop = { w: ow }; } } else if (p.o.ref.car && p.o.ref.car.police && rank < carD) { carD = rank; carCop = { car: p.o.ref.car }; } }
+  if (!cop && carCop) cop = carCop;
   if (ctx.cop) cop = ctx.cop; if (cop) cop.more = more.filter(w => w !== cop.w);
   return { witnesses: saw.map(p => p.cit), perceived: true, cop: ctx.cop === null ? null : cop, inc: I.id }; };
 Sim.hooks.caseOf = incId => { const I = LF.incById(incId); return I && I.caseId != null ? S.cases.find(x => x.id === I.caseId) || null : null; };
@@ -1815,7 +1983,17 @@ function unitFrame(dt) {
   for (const c of traffic.list) if (c.unit && c.x != null) { const u = LF.units().find(q => q.id === c.unit); if (u && u.state === 'patrol') { u.x = c.x; u.z = c.z; } }
   // officers walking back to a patrol car get in, and only then does it drive
   for (let i = boarding.length - 1; i >= 0; i--) { const b = boarding[i]; if (!traffic.list.includes(b.car)) { boarding.splice(i, 1); continue; }
-    if (!walkers.list.includes(b.w)) { const o = b.w.cit; if (!o.body && LF.canAct(o) && !b.w.ko) { b.car.seats[0] = o.id; o.inCar = b.car.id; b.car.halt = false; b.car.lights = false; } boarding.splice(i, 1); } } }
+    if (!walkers.list.includes(b.w)) { const o = b.w.cit; if (!o.body && LF.canAct(o) && !b.w.ko) { b.car.seats[0] = o.id; o.inCar = b.car.id; b.car.halt = false; b.car.lights = false; } boarding.splice(i, 1); } }
+  // VITA-BUG-0073: a patrol car whose officer went down. Fit when they get up → they walk back and drive it. Hurt (off duty,
+  // seeing a medic) → the precinct sends an officer to collect it, out of the player's sight, never conjured in view.
+  for (let i = stranded.length - 1; i >= 0; i--) { const s = stranded[i], car = s.car, w = s.w, o = s.cit; s.t += dt;
+    if (!traffic.list.includes(car) || (car.seats && car.seats[0] != null)) { stranded.splice(i, 1); continue; }
+    if (walkers.list.includes(w) && !w.ko && !w.ctl && !o.body && LF.canAct(o) && !(o.duty && (o.duty.state === 'injured' || o.duty.busy)) && !(chase && (chase.w === w || chase.backup.includes(w)))) {
+      const fx = Math.sin(car.rot), fz = Math.cos(car.rot); w.goal = { x: car.x + fz * 1.8, z: car.z - fx * 1.8, r: .8, enter: true, t: 120 }; boarding.push({ car, w }); stranded.splice(i, 1); continue; }
+    const far = Math.hypot(car.x - player.x, car.z - player.z) > 70 || !losClear(player.x, player.z, car.x, car.z);
+    if (s.t > 45 && far && !interior) { const r = walkers.pickOfficer(); if (r && r !== o) { car.seats[0] = r.id; r.inCar = car.id; car.halt = false; car.lights = false; LF.note(r, `collected Officer ${surname(o)}'s patrol car`, { kind: 'duty' }); }
+      else { car.lights = false; } stranded.splice(i, 1); } } }
+const stranded = []; // patrol cars whose officer was knocked down: { car, w, cit, t }
 // one step of the street without drawing it (tests drive whole scenarios through the same code the frame runs)
 function worldStep(dt) { const paused = mgActive || speed === 0; if (!paused) { advance(dt * speed / 6, { outside: !interior }); lifeFrame(dt * speed); } tickFx(dt);
   if (!interior) { const f = driving ? driving.mesh.position : player.g.position; walkers.update(dt, f.x, f.z, Sim.hourOf(), Sim.dayIndex(), .8, traffic.list.filter(c => c.x != null), copWant(), inView);
@@ -1889,7 +2067,7 @@ frame();
 window.__vita = { places: () => places(), losClear: (a, b, c, d) => losClear(a, b, c, d), copStop: () => chase && copStop, autosaveSig: () => invSignature(), worldStep: (dt, n = 1) => { for (let i = 0; i < n; i++) worldStep(dt); }, wound: (t, r) => wound(t, r), koOfficer: w => koOfficer(w), breakIn: L => breakIn(L), hitPed: (w, d, lx) => hitPedestrian(w, d, lx), computePrompt: () => computePrompt(), boarding, LF, lifeFrame: d => lifeFrame(d), unitVis, lootPanel, nearestBody, burglePanel, containerPanel, worldPos, get S() { return S; }, N, GG, EM, GN, cycleGun, gunCounter, streetGuns, setFire: v => { fireHeld = v; }, punch: () => punch(), doAct: a => doAct(a), aim: () => aimTarget, seam: () => seam, shooters: () => shooters, gunStep: dt => gunFrame(dt), combatOK: w => combatOK(w), integrity: () => ({ ghostShots, orphanCtl, shooters: shooters.length, ctl: walkers.list.filter(w => w.ctl).length, orphans: walkers.list.filter(w => w.ctl && !(chase && (chase.w === w || chase.backup.includes(w))) && !confronts.some(f => f.w === w)).length }), injuredOfficer: w => injuredOfficer(w), gunNoise: (x, z, loud = 1) => gunNoise(x, z, { loud }, false), dropFromChase: w => dropFromChase(w), joinChase: w => joinChase(w), get yaw() { return yaw; }, set yaw(v) { yaw = v; }, connectPanel, burnerOpen: () => { $("phone").classList.remove("hide"); openApp("Burner"); }, bizFront, showHelp, toggleSheet, buyFrom, toggleMask, crimeCtx, nearestCop, ranRed, carjack, chase: () => chase, pad, M, Sim, P, W, PR, SG, scene, renderer, camera, get camFocus() { return camFocus; }, player: () => player, setSpeed, enterLot, tryEnter, runMini, interior: () => interior, ST, talk: c => talkTo(c), exitLot: () => exitLot(), walkers, traffic, parked: () => parkedMeshes, carMesh: () => carMesh, driving: () => driving, step: dt => updatePlayer(dt), input, stick, enterOwn: () => enterCar('own'), exitCar: () => exitCar(), giveCar: id => { S.car = { spec: id || P.CARS[3].id, color: 0xd62828, fuel: 1, damage: 0 }; spawnOwnCar(); }, hitPed: (w, v) => hitPedestrian(w, { v, rot: Math.atan2(w.g.position.x - player.x, w.g.position.z - player.z), data: {} }, 0) };
 
 // ---------- Story hooks, quick bar, audio unlock ----------
-document.querySelectorAll('#quick [data-q]').forEach(b => b.onclick = () => { A.sfx('click'); ({ p: togglePhone, m: toggleBigMap, c: toggleSheet, h: showHelp })[b.dataset.q](); });
+document.querySelectorAll('#quick [data-q]').forEach(b => b.onclick = () => { A.sfx('click'); ({ p: togglePhone, m: toggleBigMap, c: toggleSheet, h: showHelp, esc: pauseMenu })[b.dataset.q](); });
 addEventListener('pointerdown', () => A.start(), { once: true }); addEventListener('keydown', () => A.start(), { once: true });
 ST.init({ scene, camera, player: () => player, interior: () => interior, isTouch, save: () => Sim.save(), feed: p => Sim.hooks.feed(p), sfx: A.sfx, resetRoute: () => { route = null; routeT = 0; } });
 { const _doAct = doAct; doAct = a => { ST.ev('act:' + a.act); return _doAct(a); };

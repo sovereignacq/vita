@@ -43,7 +43,7 @@ export function init() {
   // set; a nurse or an analyst joins only with the history for it; the rest become what their life says (former member, ties)
   const restoreLook = c => { if (GANGS.some(gg => near(c.look.top, gg.color))) c.look = { ...c.look, top: NEUTRAL[c.id % NEUTRAL.length] }; };
   const note = (c, e, g) => { if (e.ties) { c.ties = e.ties; c.arch = e.arch; } else if (e.former) { c.formerGang = g.id; c.arch = c.arch || 'former member'; } else if (e.arch) c.arch = e.arch; };
-  const join = (g, c, h) => { c.gang = g.id; if ((c.role === 'unemployed' || c.role === 'worker' && h * 7 % 1 < .3) && c.role !== 'owner') { c.role = 'hustler'; c.work = -1; c.job = 'between jobs'; }
+  const join = (g, c, h, keepJob) => { c.gang = g.id; if (!keepJob && (c.role === 'unemployed' || c.role === 'worker' && h * 7 % 1 < .3) && c.role !== 'owner') { c.role = 'hustler'; c.work = -1; c.job = 'between jobs'; }
     c.look = { ...c.look, top: shade(g.color, .8 + (h * 37 % 1) * .35), coat: false }; if (g.kind === 'mc') c.look.pants = '#1b1b1d'; };
   const count = {}, refused = new Set(), openBy = {}; for (const c of citizens) { delete c.gang; delete c.formerGang; delete c.ties; delete c.arch; const L = M.lots[c.home]; if (!L) continue; const g = GANGS[turf[L.r * M.N + L.c] - 1];
     const h = (c.id * 2654435761 >>> 0) % 1000 / 1000; const male = !c.look.fem;
@@ -65,8 +65,17 @@ export function init() {
     for (; open > 0 && rest.length; open--) { const c = rest.splice((Rx() * rest.length) | 0, 1)[0]; c.home = homes[(Rx() * homes.length) | 0].id; join(g, c, (c.id * 2654435761 >>> 0) % 1000 / 1000); } });
   for (const c of citizens) if (!c.gang && GANGS.some(gg => near(c.look.top, gg.color))) c.look = { ...c.look, top: NEUTRAL[c.id % NEUTRAL.length] }; // nobody else wears the colors
   // the last generation pass: every file is checked against the coherence rules and any remaining conflict corrected
-  lastCoherence = CO.finalize(citizens, { restoreLook }); lastCoherence.restoreLook = restoreLook;
+  lastCoherence = CO.finalize(citizens, { restoreLook }); lastCoherence.restoreLook = restoreLook; joinFn = join; restoreFn = restoreLook;
 }
+// Affiliations are part of the save (Phase 4, VITA-BUG-0082): who belongs to which set, who left one, who has ties. A load puts
+// back exactly what the save had, so a change to the generation rules never reshuffles membership under an existing life.
+let joinFn = null, restoreFn = null;
+export function affiliations() { const out = []; for (const c of citizens) if (c.gang || c.formerGang || c.ties || c.arch) out.push([c.id, c.gang || 0, c.formerGang || 0, c.ties || 0, c.arch || 0, c.gang ? c.home : -1]); return out; }
+export function restoreAffiliations(list) { if (!Array.isArray(list) || !joinFn) return { changed: 0 }; const want = new Map(list.map(a => [a[0], a])); let changed = 0;
+  for (const c of citizens) { const a = want.get(c.id); const g = a && a[1] ? a[1] : null;
+    if ((c.gang || null) !== g) { changed++; if (g) { const G = GANGS.find(x => x.id === g); if (G) joinFn(G, c, (c.id * 2654435761 >>> 0) % 1000 / 1000, true); else delete c.gang; } else { delete c.gang; restoreFn(c); } }
+    if (a) { if (a[1] && a[5] >= 0 && M.lots[a[5]]) c.home = a[5]; if (a[2]) c.formerGang = a[2]; else delete c.formerGang; if (a[3]) c.ties = a[3]; else delete c.ties; if (a[4]) c.arch = a[4]; else delete c.arch; } else { delete c.formerGang; delete c.ties; delete c.arch; } }
+  return { changed }; }
 export const turfAt = (x, z) => { if (!turf) return null; const [r, c] = M.toCell(x, z); if (r < 0 || c < 0 || r >= M.N || c >= M.N) return null; return GANGS[turf[r * M.N + c] - 1] || null; };
 export const turfCell = (r, c) => turf ? GANGS[turf[r * M.N + c] - 1] || null : null;
 

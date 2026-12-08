@@ -5,7 +5,8 @@ import { rng, hash2 } from './tex.js';
 import * as N from './nemesis.js';
 import * as EM from './empire.js';
 import * as CO from './coherence.js';
-import { lastCoherence } from './gangs.js';
+import { lastCoherence, affiliations, restoreAffiliations } from './gangs.js';
+import * as SV from './saves.js';
 
 export const hooks = { notify: () => {}, event: () => {}, feed: () => {}, copSaw: () => {}, say: () => {}, text: () => {}, mail: () => {}, pay: (a, w) => pay(a, w) };
 export const SKILLS = ['Cooking', 'Repair', 'Social', 'Music & Art', 'Driving', 'Street Smarts', 'Tech', 'Marksmanship', 'Hand-to-Hand', 'Movement'];
@@ -58,7 +59,10 @@ export function newState(file) {
   const near = citizens.filter(c => { const h = M.lots[c.home]; const ref = homeLot || M.lots.find(L => L.type === 'projects'); return Math.abs(h.r - ref.r) + Math.abs(h.c - ref.c) < 5 && c.age > 18; });
   const R = rng(hash2(file.name.length * 31, file.age));
   for (let i = 0; i < 3 && near.length; i++) { const c = near.splice((R() * near.length) | 0, 1)[0]; c.met = true; c.num = true; c.aff = 45 + (R() * 25 | 0); c.trust = 40 + (R() * 30 | 0); c.rel = i === 0 && file.household === 'family' ? 'family' : 'friend'; s.contacts.push(c.id); }
-  if (file.household === 'partner' && near.length) { const p = near.find(c => c.status === 'single') || near[0]; p.met = p.num = true; p.aff = 82; p.trust = 74; p.rel = 'partner'; p.status = 'married'; s.partner = p.id; s.contacts.push(p.id); if (homeLot) p.home = homeLot.id; }
+  // the household on day one: real people who live in your home (VITA-BUG-0081). Before, 'With family' only called the first
+  // friend 'family', and a partner kept their own life record; nobody else lived with you.
+  if (file.household === 'family' && !homeLot) { const fh = pickHome(L => L.type === 'projects' || L.type === 'apartment'); if (fh) { s.home = fh.id; s.lease = 'family'; } }
+  buildHousehold(s, file, R);
   if (s.lease === 'couch' && s.contacts.length) { s.couch = citizens[s.contacts[0]].home; citizens[s.contacts[0]].trust = 70; }
   // job from livelihood
   if (file.livelihood === 'working' || file.livelihood === 'school') { const want = tier === 'C' || tier === 'N' ? 'analyst' : file.livelihood === 'school' ? 'barista' : 'crew'; const ref = homeLot || M.lots[citizens[s.contacts[0] ?? 0].home];
@@ -68,6 +72,65 @@ export function newState(file) {
   s.bills.push({ name: 'Phone (Loop+)', amt: 45 }); if (s.lease === 'rent') s.bills.push({ name: 'Rent — ' + homeLot.name, amt: s.household === 'partner' ? Math.round(rent / 2) : rent, rent: true });
   return s;
 }
+// ---------- The starting household (Phase 4) ----------
+// Who lives with you is chosen from the city's own people (nobody is conjured) and made into a family: one home, one record
+// on each side (S.kin for you, c.kin / c.partner on theirs), a shared surname for blood relatives, a few shared memories.
+// A citizen's pointer to the player is PLAYER (-2): every citizen-side lookup already skips ids below 0.
+export const PLAYER = -2;
+const surOf = n => String(n || '').trim().split(/\s+/).slice(-1)[0];
+const skinD = (a, b) => { const h = x => { const n = parseInt(String(x || '#888').slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255]; }; const A = h(a), B = h(b); return Math.hypot(A[0] - B[0], A[1] - B[1], A[2] - B[2]); };
+function freeOf(c) { // they leave the ties they had, and the other side of each tie is told (no one keeps a pointer to them)
+  if (c.partner >= 0 && citizens[c.partner] && citizens[c.partner].partner === c.id) { const o = citizens[c.partner]; o.partner = -1; o.status = 'single'; o.touched = true; }
+  for (const k of c.kin || []) { const o = citizens[k.id]; if (o && o.kin) { o.kin = o.kin.filter(q => q.id !== c.id); o.touched = true; } }
+  c.kin = []; c.partner = -1; c.status = 'single'; }
+export function householdPlan(file) { const age = file.age | 0; const hh = file.hh || {};
+  if (file.household === 'partner') return { partner: { status: hh.pstatus === 'together' ? 'together' : 'married', fem: hh.psex === 'm' ? false : hh.psex === 'f' ? true : null }, kids: age >= 35 ? Math.min(2, hh.kids | 0) : 0 };
+  if (file.household === 'family') return { elders: hh.who === 'parent' ? 1 : hh.who === 'grand' ? 'grand' : 2, sibs: Math.min(2, hh.sibs | 0) };
+  return {}; }
+function buildHousehold(s, file, R) { const plan = householdPlan(file); const sur = surOf(file.name); s.kin = s.kin || []; s.house = s.house || { lot: s.home, members: [], since: s.t, origin: 'start' };
+  if (!plan.partner && !plan.elders) return;
+  const used = new Set(s.contacts); const nameTaken = n => citizens.some(o => o.name === n);
+  const ok = c => c && c.alive !== false && !c.body && !c.jailed && c.role !== 'unhoused' && c.role !== 'owner' && !c.gang && !used.has(c.id);
+  // the pool: people with no family of their own first (nobody else's household is broken to make yours)
+  const pick = (pred, blood) => { let pool = citizens.filter(c => ok(c) && pred(c) && !(c.kin && c.kin.length) && c.partner < 0); if (!pool.length) pool = citizens.filter(c => ok(c) && pred(c));
+    if (!pool.length) return null; if (blood && file.look && file.look.skin) { pool.sort((a, b) => skinD(a.look.skin, file.look.skin) - skinD(b.look.skin, file.look.skin)); pool = pool.slice(0, Math.max(6, pool.length >> 3)); }
+    const c = pool[(R() * pool.length) | 0]; used.add(c.id); freeOf(c); return c; };
+  const join = (c, rel, theirRel, o = {}) => { c.met = c.num = true; c.touched = true; c.aff = o.aff ?? 72 + (R() * 14 | 0); c.trust = o.trust ?? 70 + (R() * 15 | 0); c.rel = o.partner ? 'partner' : 'family'; c.kinRel = rel;
+    if (s.home >= 0) c.home = s.home; if (!o.partner) { (c.kin = c.kin || []).push({ id: PLAYER, rel: theirRel }); if (o.surname !== false) { const nn = c.name.split(' ')[0] + ' ' + sur; if (nn !== c.name && !nameTaken(nn)) c.name = nn; } }
+    c.mem = c.mem || []; c.mem.push({ day: -1, t: -1, what: o.mem || `has lived with ${file.name.split(' ')[0]} for years`, kind: 'family' });
+    s.kin.push({ id: c.id, rel }); s.house.members.push(c.id); if (!s.contacts.includes(c.id)) s.contacts.push(c.id); return c; };
+  const age = file.age | 0, first = file.name.split(' ')[0];
+  if (plan.partner) { const want = plan.partner.fem; const p = pick(c => c.age >= 18 && Math.abs(c.age - age) <= 8 && (want == null || !!c.look.fem === want), false);
+    if (p) { join(p, plan.partner.status === 'married' ? (p.look.fem ? 'wife' : 'husband') : 'partner', 'partner', { partner: true, aff: 82, trust: 76, mem: plan.partner.status === 'married' ? `married ${first}` : `moved in with ${first}` });
+      p.status = plan.partner.status === 'married' ? 'married' : 'together'; p.partner = PLAYER; s.partner = p.id;
+      if (s.home < 0) { s.home = p.home; s.lease = 'partner'; s.house.lot = p.home; } // no place of your own: you live at theirs
+      for (let i = 0; i < plan.kids; i++) { const k = pick(c => c.age >= 17 && c.age <= Math.min(age - 18, 25) && c.age >= 17, true); if (!k) break;
+        join(k, k.look.fem ? 'daughter' : 'son', 'parent', { mem: `grew up with ${first} as a parent` }); (k.kin = k.kin || []).push({ id: p.id, rel: 'parent' }); (p.kin = p.kin || []).push({ id: k.id, rel: 'child' }); } } }
+  if (plan.elders) { const grand = plan.elders === 'grand'; const lo = age + (grand ? 42 : 19), hi = Math.min(92, age + (grand ? 62 : 40)); const n = grand ? 1 : plan.elders; let first0 = null;
+    for (let i = 0; i < n; i++) { const fem = n === 2 ? i === 0 : null; const e = pick(c => c.age >= lo && c.age <= hi && (fem == null || !!c.look.fem === fem), true); if (!e) break;
+      join(e, grand ? (e.look.fem ? 'grandmother' : 'grandfather') : (e.look.fem ? 'mother' : 'father'), grand ? 'grandchild' : 'child', { mem: grand ? `helped raise ${first}` : `raised ${first}` });
+      if (first0) { e.partner = first0.id; first0.partner = e.id; e.status = first0.status = 'married'; } first0 = first0 || e; }
+    for (let i = 0; i < plan.sibs; i++) { const b = pick(c => c.age >= Math.max(17, age - 7) && c.age <= age + 7, true); if (!b) break; join(b, b.look.fem ? 'sister' : 'brother', 'sibling', { mem: `grew up with ${first}` });
+      for (const q of s.kin) if (q.id !== b.id && ['mother', 'father', 'grandmother', 'grandfather'].includes(q.rel)) { const e = citizens[q.id]; (b.kin = b.kin || []).push({ id: e.id, rel: q.rel.startsWith('grand') ? 'grandparent' : 'parent' }); (e.kin = e.kin || []).push({ id: b.id, rel: q.rel.startsWith('grand') ? 'grandchild' : 'child' }); } } }
+  s.house.lot = s.home; }
+// A save from before Phase 4 that says 'With family' never had anyone placed: the player is asked (never assumed). This builds
+// the family they confirm, into the home they have now, without touching anyone they already know.
+export function addFamilyNow(hh) { if (S.home < 0) return 0; const before = (S.kin || []).length; S.house = S.house || { lot: S.home, members: [], since: S.t, origin: 'confirmed' };
+  buildHousehold(S, { name: S.name, age: S.age, look: S.look, household: 'family', hh }, rng(hash2(S.name.length * 31 + 7, Math.floor(S.t)))); (S.migrated ||= []).push({ v: 'family-confirmed', t: S.t, added: S.kin.slice(before) }); return S.kin.length - before; }
+// Moving in after a proposal: the same household record a starting partner has (both sides point at each other).
+export function moveIn(c, married = true) { c.status = married ? 'married' : c.status === 'engaged' ? 'engaged' : 'together'; c.datingYou = false; c.rel = 'partner'; c.kinRel = married ? (c.look && c.look.fem ? 'wife' : 'husband') : c.status === 'engaged' ? 'fiancé(e)' : 'partner'; c.touched = true;
+  if (c.partner >= 0 && citizens[c.partner] && citizens[c.partner].partner === c.id) { citizens[c.partner].partner = -1; citizens[c.partner].status = 'single'; citizens[c.partner].touched = true; }
+  c.partner = PLAYER; S.partner = c.id; if (S.home >= 0) c.home = S.home; S.kin = (S.kin || []).filter(k => k.id !== c.id); S.kin.push({ id: c.id, rel: c.kinRel });
+  S.house = S.house || { lot: S.home, members: [], since: S.t, origin: 'play' }; if (!S.house.members.includes(c.id)) S.house.members.push(c.id); }
+// Household fields for a save that predates them: only what can be read from the save itself. A partner made in play gets
+// the two-sided record; a 'With family' file is flagged so the game asks the player (no relatives are invented).
+function householdMigrate(s) { if (!s) return; const was = !!s.house; s.kin = s.kin || []; s.house = s.house || { lot: s.home, members: [], since: s.t, origin: 'migrated' }; s.misc = s.misc || {};
+  if (s.partner >= 0 && citizens[s.partner]) { const p = citizens[s.partner]; if (p.partner !== PLAYER) { if (p.partner >= 0 && citizens[p.partner] && citizens[p.partner].partner === p.id) { citizens[p.partner].partner = -1; citizens[p.partner].status = 'single'; citizens[p.partner].touched = true; } p.partner = PLAYER; p.touched = true; }
+    if (!s.kin.some(k => k.id === p.id)) s.kin.push({ id: p.id, rel: p.kinRel || (p.status === 'married' ? (p.look.fem ? 'wife' : 'husband') : 'partner') }); if (p.home === s.home && !s.house.members.includes(p.id)) s.house.members.push(p.id); }
+  if (!was) { if (s.household === 'family' && !s.kin.some(k => k.id !== s.partner) && !s.misc.familyAnswered) s.misc.familyAsk = true; (s.migrated ||= []).push({ v: 'household', t: s.t, partner: s.partner >= 0 ? s.partner : null, ask: !!s.misc.familyAsk }); } }
+// Undo what buildHousehold did to the city (the Intake's preview is built and thrown away as you change answers).
+export function undoHousehold(s, snap) { for (const [id, v] of snap) Object.assign(citizens[id], v); }
+export function snapCitizens() { return new Map(citizens.map(c => [c.id, { name: c.name, home: c.home, kin: c.kin ? c.kin.map(k => ({ ...k })) : c.kin, partner: c.partner, status: c.status, rel: c.rel, kinRel: c.kinRel, met: c.met, num: c.num, aff: c.aff, trust: c.trust, mem: c.mem ? c.mem.slice() : c.mem, touched: c.touched }])); }
 function pickHome(pred) { const arr = M.lots.filter(L => L.kind === 'res' && pred(L)); return arr[(Math.random() * arr.length) | 0] || M.lots.find(L => L.kind === 'res'); }
 
 // ---------- Ledger ----------
@@ -218,21 +281,28 @@ export function hourTick() { const h = Math.floor(hourOf()); const d = dateOf();
 const CHEM = { 'Charmer': { Loner: -1, Charmer: 1, Generous: 1 }, 'Honest': { Sly: -2, Honest: 1, Loyal: 1 }, 'Hot-Headed': { 'Hot-Headed': -2, Patient: 1, Cautious: -1 }, 'Loyal': { Loyal: 2, Sly: -1 }, 'Ambitious': { Ambitious: 1, Rebellious: -1 }, 'Creative': { Bookish: 1, Creative: 1, Practical: -1 }, 'Generous': { Generous: 1, Practical: 0 }, 'Stubborn': { Stubborn: -1 }, 'Athletic': { Athletic: 1 }, 'Rebellious': { Rebellious: 1, Cautious: -1 }, 'Loner': { Loner: 1 } };
 export function chemistry(c) { let v = (hash2(c.id, S.name.length) % 5) - 2; for (const a of S.traits) for (const b of c.traits) v += (CHEM[a]?.[b] || 0) + (CHEM[b]?.[a] || 0) * .5; return Math.max(-5, Math.min(5, v)); }
 export function chemWord(c) { const v = chemistry(c); return v >= 3 ? 'Electric' : v >= 1 ? 'Warm' : v >= -1 ? 'Neutral' : 'Cold'; }
-export function relWord(c) { const a = c.aff, t = c.trust; if (c.id === S.partner) return 'Partner';  if (a > 60 && t > 60) return 'Close'; if (a > 60) return 'Loved, not trusted'; if (t > 60) return 'Trusted'; if (a > 25 || t > 25) return 'Friendly'; if (a < -20) return 'Hostile'; return c.met ? 'Acquaintance' : 'Stranger'; }
+export function relWord(c) { const a = c.aff, t = c.trust; const k = (S.kin || []).find(q => q.id === c.id); if (k) return k.rel[0].toUpperCase() + k.rel.slice(1) + (c.home === S.home && S.home >= 0 ? ' · lives with you' : ''); if (c.id === S.partner) return 'Partner';  if (a > 60 && t > 60) return 'Close'; if (a > 60) return 'Loved, not trusted'; if (t > 60) return 'Trusted'; if (a > 25 || t > 25) return 'Friendly'; if (a < -20) return 'Hostile'; return c.met ? 'Acquaintance' : 'Stranger'; }
 export function talk(c, action) {
   const ch = chemistry(c); const soc = S.skills.Social; const has = t => S.traits.includes(t); const R = Math.random();
   const prof = c.profile; let da = 0, dt = 0, line = '';
-  c.met = true; S.needs.social = clamp(S.needs.social + 8); addXp('Social', 1.5);
+  // one conversation log per person per day (Phase 4, VITA-BUG-0085): saying the same thing again is worth less each time, and
+  // after a few exchanges they have somewhere to be. Spamming a button no longer builds a relationship.
+  const today = dayIndex(); const tk = c.talkLog = c.talkLog && c.talkLog.day === today ? c.talkLog : { day: today, n: 0, by: {} };
+  const social = SOCIAL_ACTS.has(action), rep = tk.by[action] || 0;
+  c.met = true; if (!social || tk.n < 6) { S.needs.social = clamp(S.needs.social + (social ? Math.max(1, 8 - tk.n * 1.5) : 8)); addXp('Social', social && rep ? .3 : 1.5); }
   const famed = S.fame > 30 && !c.knowsFame && R < S.fame / 120; if (famed) { c.knowsFame = true; da += 6; line = `“Wait — you're ${S.handle}? I've seen your Loop.” `; }
   switch (action) {
-    case 'small': da += 3 + ch + soc * .4; dt += 1; line += pick(['You talk about the cold. They nod hard.', 'Weather, the El, the price of everything. Easy talk.', 'They tell you about a pothole on their block like it\'s a personal enemy.']); break;
-    case 'ask': dt += 4 + (has('Honest') ? 2 : 0); da += 1 + ch * .5; c.knowTraits = (c.knowTraits || 0) + 1; line += `They open up: ${c.role === 'hustler' ? 'vague about work — “I get by.”' : c.job === 'between jobs' ? 'between jobs, looking' : 'works as a ' + c.job + (c.work >= 0 ? ' at ' + M.lots[c.work].name : '')}. ${c.knowTraits >= 2 ? 'You get a read on them: ' + c.traits.join(', ').toLowerCase() + '.' : ''}`; break;
-    case 'joke': { const land = ch + (has('Charmer') ? 2 : 0) + (has('Creative') ? 1 : 0) + soc * .3 + (prof === 'Stoic' ? -2 : 0) + (R * 4 - 2); da += land > 0 ? 6 + land : -4; line += land > 0 ? 'It lands. They actually laugh.' : 'It doesn\'t land. A polite, painful smile.'; S.needs.fun = clamp(S.needs.fun + 4); break; }
+    case 'small': da += 3 + ch + soc * .4; dt += 1; line += smallTalk(c, tk); break;
+    case 'ask': dt += 4 + (has('Honest') ? 2 : 0); da += 1 + ch * .5; if (!rep) c.knowTraits = (c.knowTraits || 0) + 1; line += `They open up: ${c.role === 'hustler' ? 'vague about work — “I get by.”' : c.job === 'between jobs' ? 'between jobs, looking' : 'works as a ' + c.job + (c.work >= 0 ? ' at ' + M.lots[c.work].name : '')}. ${c.knowTraits >= 2 ? 'You get a read on them: ' + c.traits.join(', ').toLowerCase() + '.' : ''}`; break;
+    case 'joke': { if (rep) { da -= 1; line += pick(['“You told me that one.”', 'They\'ve heard it. A thin smile.', '“Again?”']); break; } const land = ch + (has('Charmer') ? 2 : 0) + (has('Creative') ? 1 : 0) + soc * .3 + (prof === 'Stoic' ? -2 : 0) + (R * 4 - 2); da += land > 0 ? 6 + land : -4; line += land > 0 ? 'It lands. They actually laugh.' : 'It doesn\'t land. A polite, painful smile.'; S.needs.fun = clamp(S.needs.fun + 4); break; }
     case 'compliment': { const ok = c.trust > 10 || ch > 0; da += ok ? 7 : -2; dt += ok ? 0 : -3; line += ok ? 'They take it well.' : '“…Okay?” It reads as a line.'; break; }
     case 'flirt': { if (c.aff < 30) { da -= 5; dt -= 3; line += 'Too soon. They step back a little.'; break; } const land = ch * 2 + (has('Charmer') ? 3 : 0) + soc * .4 + R * 6 - 3; da += land > 0 ? 9 : -6; line += land > 0 ? 'There\'s something there. They hold eye contact a second longer.' : 'They laugh it off. Not tonight.'; if (land > 0) c.spark = (c.spark || 0) + 1; break; }
     case 'number': if (c.aff >= 18 || ch >= 2) { c.num = true; if (!S.contacts.includes(c.id)) S.contacts.push(c.id); line += 'Numbers exchanged. They\'re in your phone now.'; da += 2; } else { line += '“Maybe next time.” They don\'t know you yet.'; da -= 1; } break;
     case 'date': if (c.aff >= 55 && c.spark >= 1 && c.num) { line += 'They say yes. You\'re seeing each other now.'; c.status = 'dating'; c.datingYou = true; da += 8; dt += 5; } else { line += 'They let you down gently.'; da -= 3; } break;
-    case 'propose': if (c.datingYou && c.aff >= 85 && c.trust >= 75) { hooks.event('proposal', { c }); return { line: 'They say yes.', da: 0, dt: 0 }; } else { da -= 6; dt -= 4; line += 'Too much, too fast. That rattled them.'; } break;
+    // dating → living together → engaged → married (each its own step, each kept in both records; Phase 4, VITA-BUG-0088)
+    case 'movein': if ((c.datingYou || c.status === 'engaged') && c.aff >= 70 && c.trust >= 60 && S.home >= 0) { moveIn(c, false); line += `“Okay. Yes. Let's do it.” ${c.name.split(' ')[0]} moves in with you.`; da += 6; dt += 6; } else if (S.home < 0) line += '“Move in where, exactly?” You need a place first.'; else { da -= 3; dt -= 3; line += '“That\'s a big step. Not yet.”'; } break;
+    case 'propose': if ((c.datingYou || c.partner === PLAYER) && c.status !== 'married' && c.aff >= 85 && c.trust >= 75) { c.status = 'engaged'; c.engagedDay = dayIndex(); c.touched = true; const k = (S.kin || []).find(q => q.id === c.id); if (k) k.rel = 'fiancé(e)'; hooks.event('proposal', { c }); return { line: 'They say yes.', da: 0, dt: 0 }; } else { da -= 6; dt -= 4; line += 'Too much, too fast. That rattled them.'; } break;
+    case 'wed': if (c.status === 'engaged' && dayIndex() > (c.engagedDay ?? 0) && S.money >= 150) { pay(150, 'Marriage licence — Sterling courthouse'); moveIn(c, true); line += 'The clerk stamps it. You\'re married.'; da += 10; dt += 10; } else if (c.status === 'engaged' && dayIndex() <= (c.engagedDay ?? 0)) line += '“Not today — give it a day, let\'s tell people first.”'; else line += 'You need $150 for the licence.'; break;
     case 'borrow': if (c.trust >= 70 && c.aff >= 50) { earn(200, `Loan from ${c.name}`); c.owed = (c.owed || 0) + 200; dt -= 6; line += '“Pay me back when you can.” $200 in your hand.'; } else { dt -= 4; line += '“I don\'t really know you like that.”'; } break;
     case 'crash': if (c.trust >= 55 && c.aff >= 40 && c.status !== 'married') { S.couch = c.home; if (S.lease !== 'rent' && S.lease !== 'own') S.lease = 'couch'; dt -= 4; line += '“The couch is yours for a bit. Don\'t make it weird.”'; } else { dt -= 2; line += '“I can\'t, sorry.”'; } break;
     case 'lend': if (S.money < 200) { line += 'You don\'t have $200 to spare.'; break; } pay(200, `Lent to ${c.name}`); c.owesYou = (c.owesYou || 0) + 230; c.owesDue = dayIndex() + 4; da += 6; dt += 5; line += '“I\'ll get you $230 back by the end of the week. Swear.”'; break;
@@ -252,10 +322,29 @@ export function talk(c, action) {
     case 'plead': { const r = N.plead(c, has('Honest'), soc); if (!r) { line += 'They look at you, confused.'; break; } line += r.line; if (r.ok) { dt += 10; da += 6; } else dt -= 2; break; }
     case 'insult': da -= 14; dt -= 6; c.grudge = (c.grudge || 0) + 1; line += prof === 'Hothead' || prof === 'Bruiser' ? 'Their jaw sets. That\'s going to be remembered.' : 'They walk off. That\'s going to be remembered.'; if (c.grudge >= 2) makeNemesis(c, 'insults', 1, { say: false }); break;
   }
-  c.aff = Math.max(-100, Math.min(100, c.aff + da)); c.trust = Math.max(-100, Math.min(100, c.trust + dt)); c.mem.push({ day: dayIndex(), what: action }); if (c.mem.length > 8) c.mem.shift();
+  if (social) { const k = Math.pow(.45, rep) * Math.max(0, 1 - Math.max(0, tk.n - 3) * .34); if (da > 0) da *= k; if (dt > 0) dt *= k; tk.by[action] = rep + 1; tk.n++;
+    if (tk.n > 6) { da -= 2; line += pick([' They check the time. They have somewhere to be.', ' “I should get going.”', ' They\'re looking past you now.']); } }
+  c.aff = Math.max(-100, Math.min(100, c.aff + da)); c.trust = Math.max(-100, Math.min(100, c.trust + dt));
+  // the conversation is one memory for the day (not one per button), and it never pushes out what matters (an assault, family)
+  c.mem = c.mem || []; const mw = social ? 'talked with you' : TALK_MEM[action] || action; const same = c.mem.findLast(m => m.kind === 'talk' && m.day === today && m.what === mw); if (same) { same.n = (same.n || 1) + 1; same.t = S.t; }
+  else { c.mem.push({ day: today, t: S.t, what: mw, kind: 'talk' }); while (c.mem.length > 16) { const i = c.mem.findIndex(m => !KEEP_MEM.has(m.kind)); c.mem.splice(i >= 0 ? i : 0, 1); } }
   return { line, da, dt };
 }
 const pick = a => a[(Math.random() * a.length) | 0];
+const SOCIAL_ACTS = new Set(['small', 'ask', 'joke', 'compliment', 'flirt']);
+const KEEP_MEM = new Set(['victim', 'care', 'bereaved', 'family', 'witness']);
+const TALK_MEM = { movein: 'moved in with you', wed: 'married you', number: 'swapped numbers with you', date: 'you asked them out', propose: 'you proposed', borrow: 'you asked to borrow money', crash: 'you asked to stay', lend: 'you lent them money', collect: 'you came to collect', gift: 'you gave them money', help: 'you asked for help', repay: 'you paid them back', apologize: 'you apologized', makeright: 'you made it right', truce: 'you offered a truce', plead: 'you told them it wasn\'t you', insult: 'you insulted them' };
+// Small talk from what is actually around: the weather today, the hour, their work, their block, what they have seen lately,
+// and who you are to them. Never the same line twice running with the same person.
+function smallTalk(c, tk) { const w = weatherOf(), h = hourOf(), L = M.lots[c.home], lines = [];
+  const T = tempC(); lines.push(w.snow > .4 ? `${w.name} again. They\'re over it — “${T}° and it\'s still coming down.”` : T < -3 ? `“${T}°. My car wouldn\'t start this morning.”` : `${w.name} today. “Could be worse. Could be February.”`);
+  lines.push(h < 11 ? 'Too early for anything but coffee, they say.' : h < 17 ? '“Long day already.” They rub their eyes.' : h < 22 ? 'They\'re heading home, or meant to be.' : '“What are you doing out this late?” Half a joke.');
+  if (c.work >= 0 && M.lots[c.work]) lines.push(`They complain about ${M.lots[c.work].name} — ${c.job === 'nurse' || c.job === 'medic' ? 'short-staffed, double shifts' : 'the hours, the boss, the usual'}.`); else if (c.job === 'between jobs') lines.push('They\'re still looking for work. “Something\'ll come up.”'); else if (c.role === 'student') lines.push('Exams. They don\'t want to talk about exams.');
+  if (L) lines.push(`${L.district}: rent\'s up, the El was late, a new place opened on the corner. The usual.`);
+  const seen = (c.mem || []).filter(m => m.kind === 'witness').at(-1); if (seen) lines.push(`They\'re still shaken about something they ${seen.what.startsWith('heard') ? 'heard' : 'saw'} the other day.`);
+  if ((S.kin || []).some(k => k.id === c.id)) lines.push('Home stuff: who left the heat on, what\'s for dinner, whose turn it is.');
+  if (S.jobs && S.jobs.length) lines.push('They ask how work is going for you.');
+  const fresh = lines.filter(x => x !== tk.lastLine); const out = pick(fresh.length ? fresh : lines); tk.lastLine = out; return out; }
 export function makeNemesis(c, why, sev = 3, o = {}) { const last = S.cases.at(-1); if (!o.traces && last && S.t - (last.t ?? -1e9) < 30) o.traces = [last.id]; const r = N.wrong(c, why, sev, o); if (r && r.line && o.say !== false) hooks.say(c, r.line);
   if (r && r.rec.named && S.masked && o.face !== false) { const cs = S.cases.at(-1); if (cs && cs.named === false && S.t - (cs.t ?? -1e9) < 30) cs.named = true; } // the victim knew you through the mask, and says so
   return r; }
@@ -304,15 +393,18 @@ function storyProgression(day) {
 }
 
 // ---------- Save ----------
-export function save() { try { const cit = citizens.filter(c => c.met || c.status !== 'single' || !c.alive || c.grudge || c.touched).map(c => ({ id: c.id, touched: c.touched, health: c.health, inv: c.inv, down: c.down, duty: c.duty, deadDay: c.deadDay, hurt: c.hurt, hurtT: c.hurtT, hurtN: c.hurtN, injured: c.injured, shot: c.shot, aff: c.aff, trust: c.trust, met: c.met, num: c.num, mem: c.mem, status: c.status, partner: c.partner, alive: c.alive, grudge: c.grudge, home: c.home, work: c.work, job: c.job, spark: c.spark, datingYou: c.datingYou, owed: c.owed, owesYou: c.owesYou, owesDue: c.owesDue, helpDay: c.helpDay, rel: c.rel, knowTraits: c.knowTraits, knowsFame: c.knowsFame, age: c.age, jailed: c.jailed, role: c.role }));
-  const out = JSON.stringify({ S, cit, stolen: parked.filter(p => p.stolen).map(p => p.id) }); keepPrev(); try { localStorage.setItem(SAVE_KEY, out); } catch (e) { localStorage.removeItem(PREV_KEY); localStorage.setItem(SAVE_KEY, out); } saveWarned = false; return true; } catch (e) {
-  // a failed write (storage full, private mode, blocked) used to be silent, so progress could stop being kept with no sign of it
-  if (!saveWarned) { saveWarned = true; try { hooks.notify && hooks.notify("Couldn't save: this browser's storage is full or blocked. Progress since the last save won't be kept until it can save again.", 'warn'); } catch (e2) {} } return false; } }
+export function save() { try { const cit = citizens.filter(c => c.met || c.status !== 'single' || !c.alive || c.grudge || c.touched).map(c => ({ id: c.id, touched: c.touched, health: c.health, inv: c.inv, down: c.down, duty: c.duty, deadDay: c.deadDay, hurt: c.hurt, hurtT: c.hurtT, hurtN: c.hurtN, injured: c.injured, shot: c.shot, aff: c.aff, trust: c.trust, met: c.met, num: c.num, mem: c.mem, status: c.status, partner: c.partner, alive: c.alive, grudge: c.grudge, home: c.home, work: c.work, job: c.job, spark: c.spark, datingYou: c.datingYou, owed: c.owed, owesYou: c.owesYou, owesDue: c.owesDue, helpDay: c.helpDay, rel: c.rel, knowTraits: c.knowTraits, knowsFame: c.knowsFame, age: c.age, jailed: c.jailed, role: c.role, name: c.name, kin: c.kin, kinRel: c.kinRel, talkLog: c.talkLog, engagedDay: c.engagedDay, shift: c.hiredAt != null ? c.shift : undefined, hiredAt: c.hiredAt }));
+  const out = JSON.stringify({ schema: SV.SCHEMA, savedAt: Date.now(), S, cit, stolen: parked.filter(p => p.stolen).map(p => p.id), gangs: affiliations() });
+  const r = SV.writeMain(out, checkSave, { name: S.name, gameT: S.t }); if (!r.ok) throw new Error(r.why); saveWarned = false; lastSaveError = null; return true; } catch (e) {
+  // a failed write (storage full, private mode, blocked) is never silent: the player is told once, and the pause menu shows the reason
+  lastSaveError = String(e && e.message || e); try { SV.noteError(lastSaveError); } catch (e3) {}
+  if (!saveWarned) { saveWarned = true; try { hooks.notify && hooks.notify("Couldn't save: " + lastSaveError + ". Progress since the last save won't be kept until it can save again (pause menu → Export keeps a copy).", 'warn'); } catch (e2) {} } return false; } }
+export let lastSaveError = null;
 let saveWarned = false;
 // Loading a save never deletes or rewrites it. A save that can't be read is copied aside (vita_save_v2_unreadable) and the previous
 // good save (vita_save_v2_prev, kept on every write) is offered instead; lastLoadError says what went wrong, in words for the player.
 export let lastLoadError = null;
-const SAVE_KEY = 'vita_save_v2', PREV_KEY = 'vita_save_v2_prev';
+const SAVE_KEY = SV.MAIN;
 export function checkSave(raw) { // -> { ok, d, why }
   if (!raw) return { ok: false, why: 'empty' }; let d; try { d = JSON.parse(raw); } catch (e) { return { ok: false, why: 'the save file is damaged (not readable JSON)' }; }
   const S = d && d.S; if (!S || typeof S !== 'object') return { ok: false, why: 'the save has no character in it' };
@@ -324,16 +416,19 @@ export function checkSave(raw) { // -> { ok, d, why }
 // get the one conflicting field corrected (coherence.js migrate). The list of changes is kept in S.migrated for the record.
 export let lastMigration = [];
 function applySave(d) { let skipped = 0; const gen = new Map(), ids = [];
+  // affiliations first (a save from before Phase 4 has none: the generated membership stands, and is saved from now on)
+  if (d.gangs) { try { const r = restoreAffiliations(d.gangs); if (r.changed && d.S) (d.S.migrated ||= []).push({ v: 'affiliations', t: d.S.t, changed: r.changed }); } catch (e) { console.warn('[VITA save] affiliations skipped: ' + e.message); } }
   for (const c of d.cit || []) { if (!c || !citizens[c.id]) { skipped++; continue; } const g = citizens[c.id]; gen.set(c.id, { job: g.job, role: g.role, work: g.work }); ids.push(c.id); Object.assign(g, c); }
   try { lastMigration = CO.migrate(citizens, ids, gen, { restoreLook: lastCoherence?.restoreLook }); if (lastMigration.length && d.S) { d.S.migrated = (d.S.migrated || []).concat({ v: 'phase3', t: d.S.t, changes: lastMigration.slice(0, 60) }); console.info('[VITA save] coherence migration: ' + lastMigration.length + ' file(s) corrected'); } } catch (e) { console.warn('[VITA save] migration skipped: ' + e.message); }
+  try { householdMigrate(d.S); } catch (e) { console.warn('[VITA save] household record skipped: ' + e.message); }
   for (const id of d.stolen || []) if (parked[id]) parked[id].stolen = true; if (skipped) console.warn('[VITA save] ' + skipped + ' saved people no longer exist in this city build; kept the rest'); return d.S; }
-export function load() { lastLoadError = null; let raw = null; try { raw = localStorage.getItem(SAVE_KEY); } catch (e) { lastLoadError = 'This browser is blocking storage, so the save can\'t be read.'; return null; }
-  const r = checkSave(raw); if (r.ok) return applySave(r.d);
+export function load(key) { lastLoadError = null; const st = SV.storage(); if (!st.ok && !SV.any()) { lastLoadError = 'This browser is blocking storage, so the save can\'t be read (' + st.why + ').'; return null; }
+  if (key) { const r = checkSave(SV.read(key)); if (!r.ok) { lastLoadError = 'That save couldn\'t be read (' + r.why + ').'; return null; } return applySave(migrate(r.d)); }
+  const raw = SV.read(SAVE_KEY); const r = checkSave(raw); if (r.ok) return applySave(migrate(r.d));
   if (raw) try { if (!localStorage.getItem(SAVE_KEY + '_unreadable')) localStorage.setItem(SAVE_KEY + '_unreadable', raw); } catch (e) {}
-  let prev = null; try { prev = localStorage.getItem(PREV_KEY); } catch (e) {} const p = checkSave(prev);
-  if (p.ok) { if (raw) lastLoadError = 'Your latest save couldn\'t be read (' + r.why + '), so the save before it was loaded. The unreadable copy was kept.'; return applySave(p.d); }
+  const p = SV.newestAuto(checkSave); // the backup, then the rolling generations, newest first
+  if (p) { lastLoadError = raw ? 'Your latest save couldn\'t be read (' + r.why + '), so the newest backup was loaded. The unreadable copy was kept.' : 'The current save was missing, so the newest backup was loaded.'; return applySave(migrate(p.r.d)); }
   if (!raw) return null; lastLoadError = 'Your save couldn\'t be read (' + r.why + '). It has been kept, untouched, in case it can be recovered.'; return null; }
-export function hasSave() { try { return !!(localStorage.getItem(SAVE_KEY) || localStorage.getItem(PREV_KEY)); } catch (e) { return false; } }
-// the save being replaced becomes the backup, at most once every 10 minutes and only if it reads cleanly (a backup that won't fit is skipped)
-let prevAt = 0; function keepPrev() { const now = Date.now(); if (now - prevAt < 600000) return; prevAt = now;
-  try { const cur = localStorage.getItem(SAVE_KEY); if (cur && checkSave(cur).ok) localStorage.setItem(PREV_KEY, cur); else if (cur && !localStorage.getItem(SAVE_KEY + '_unreadable')) localStorage.setItem(SAVE_KEY + '_unreadable', cur); } catch (e) { try { localStorage.removeItem(PREV_KEY); } catch (e2) {} } }
+export function hasSave() { return SV.any(); }
+// save schema: 2 = every save before Phase 4 (no schema field); 3 = Phase 4 (savedAt, schema). Migrations only add what is missing.
+function migrate(d) { const v = d.schema || 2; if (v < 3) { d.S.misc = d.S.misc || {}; (d.S.migrated ||= []).push({ v: 'schema2to3', t: d.S.t }); } d.schema = SV.SCHEMA; return d; }
