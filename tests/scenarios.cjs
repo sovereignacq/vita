@@ -159,6 +159,9 @@ const section = s => console.log(`\n# ${s}`);
   let E = await ev(() => { const v = window.__vita, pl = v.player(); v.S.gunSel = -1;
     const c = v.P.citizens.find(c => !c.body && c.alive !== false && c.age > 20 && !['Hothead', 'Bruiser', 'Protector', 'Wildcard', 'Stoic'].includes(c.profile) && c.job !== 'officer' && !c.inCar && (!c.health || c.health.state === 'ok'));
     const w = v.walkers.addAt(c, pl.x + 1, pl.z); w.stop = 20; c.hurt = 30; c.hurtT = v.S.t; const inv = v.LF.inventoryOf(c).map(i => i.name); window._E = { c, w }; return { id: c.id, inv }; });
+  const Ediag = await ev(() => { const v = window.__vita, pl = v.player(); const n = v.walkers.nearest(pl.x, pl.z); const P = document.getElementById('panel'); const ch = v.chase();
+    return { nearest: n && { id: n.cit.id, cop: !!n.cop, victim: n === window._E.w, d: +Math.hypot(n.g.position.x - pl.x, n.g.position.z - pl.z).toFixed(2) }, busy: v.P.busy(pl.g), ko: !!pl.ko, panel: P.classList.contains('hide') ? null : (P.querySelector('h3') || {}).textContent, chase: ch ? { lead: ch.w && ch.w.cit.id, car: !!ch.car } : null, driving: !!v.driving(), copsNear: v.walkers.list.filter(w => w.cop && Math.hypot(w.g.position.x - pl.x, w.g.position.z - pl.z) < 6).length }; });
+  console.log('  (diagnostic) before the punch:', JSON.stringify(Ediag)); // test diagnostics only: no assertion depends on it
   await ev(() => window.__vita.punch()); await p.waitForTimeout(1500); await step(10);
   E = await ev(() => { const v = window.__vita, { c, w } = window._E; return { st: v.LF.health(c).state, ko: !!w.ko, present: v.walkers.list.includes(w), prompt: (document.getElementById('panel').classList.add('hide'), v.computePrompt() || {}).label, money: v.S.money }; });
   check('the punch knocked them out (health "out")', E.st === 'out', E.st);
