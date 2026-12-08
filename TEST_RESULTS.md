@@ -79,7 +79,7 @@ All in the new `tests/phase3.cjs`; no existing test or assertion was changed.
 | `tests/phase2.cjs mobile` | **16/16 PASS** (202 s) |
 | `tests/phase2.cjs desktop` | Run 1: 59/61; run 2: 60/61; **run 3: 61/61 PASS** (1,201 s). The two failing checks were different in each run and each passed in the other runs (classified as intermittent, below) |
 | `tests/startup.cjs` (all 11 scenarios; the old-save scenario used a save made by the **live build 1796673153-086e**, commit `cab8856`) | **10/11 PASS** in the full run; T7 (mobile portrait) failed once: after Continue, the touch drag moved the player 0 m (the new-character half of T7 passed, 17.9 m). T7 re-run alone: **3/3 PASS** (Continue moved 2.05 m, 2,868 m and 22.3 m; the 2,868 m run walked through a front door, where seamless interior entry switches to interior coordinates, as recorded earlier for T8). Logs: `tests/startup-results-phase3.log` |
-| Legacy diagnostic browser scripts (17) | @@LEGACY@@ |
+| Legacy diagnostic browser scripts (17: signals, tut3, play3, ui, mobile, phys, ko, smooth, money3, police2, carjack, nem2, rob, popin, sex, life, empire), run one at a time with a 10-minute cap each | **17/17 exited 0, 0 page errors** (each script's own error count printed 0). These scripts print diagnostics and have few assertions of their own, so this shows no crash or page error in those flows, not that every value they print was checked (12 s to 598 s each, 4,620 s in all) |
 
 **Failures in the regression runs, classified:**
 - *phase2 desktop run 1, "Assault with no witnesses" (2 checks):* someone besides the victim perceived the punch, called it in,
