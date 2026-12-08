@@ -123,14 +123,19 @@ const checks = []; const check = (sc, what, ok, detail = '') => { checks.push({ 
   check('H', 'pedestrian separation: no two people within 0.35 m of each other after 15 s of world time', r.walkers > 10 && r.pairs === 0, r);
   // ---------------- I. Extended session (bounded here; long real-device sessions remain the user's) ----------------
   await ev(() => { const v = window.__vita; if (v.interior()) v.exitLot(); });
-  const mem = () => ev(() => ({ heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null, walkers: window.__vita.walkers.list.length, cars: window.__vita.traffic.list.length, geo: window.__vita.renderer.info.memory.geometries, tex: window.__vita.renderer.info.memory.textures, calls: window.__vita.renderer.info.render.calls }));
+  const mem = () => ev(() => ({ heap: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null, walkers: window.__vita.walkers.list.length, cars: window.__vita.traffic.list.length, geo: window.__vita.renderer.info.memory.geometries, tex: window.__vita.renderer.info.memory.textures, calls: window.__vita.renderer.info.render.calls, ...(() => { const v = window.__vita, sk = new Set(), bg = new Set(); v.scene.traverse(o => { if (o.isSkinnedMesh) { if (o.skeleton && o.skeleton.boneTexture) sk.add(o.skeleton); if (o.geometry.userData.own) bg.add(o.geometry); } });
+    const sn = v.W.world.signNames; let idle = 0; for (const [, m] of sn) if (!m.userData.users.size) idle++; return { signTex: sn.size, signIdle: idle, boneTex: sk.size, bodyGeo: bg.size }; })() }));
   const i0 = await mem(); const fr = []; const walked = [];
   for (let k = 0; k < 6; k++) { // walk the player across town in steps, let the world stream, sample frame time between
     await ev(k => { const v = window.__vita, pl = v.player(); pl.x += 140; pl.z += (k % 2 ? 60 : -60); pl.g.position.set(pl.x, 0, pl.z); }, k); await settle(6000);
     const f = await ev(() => new Promise(res => { let n = 0, t0 = performance.now(); const tick = () => { if (++n >= 5) res((performance.now() - t0) / 5); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })); fr.push(Math.round(f)); walked.push(await mem()); }
   await ev(() => window.__vita.Sim.save()); const i1 = await mem();
   log('I samples', JSON.stringify({ i0, walked, frameMs: fr }));
-  check('I', 'streaming across town: textures and geometries stay bounded (no growth beyond 25% after 6 moves)', i1.tex <= i0.tex * 1.25 + 8 && i1.geo <= i0.geo * 1.25 + 40, { i0, i1 });
+  // bounded by design: storefront name textures (an LRU capped at 240, VITA-BUG-0044) and the bodies of the people in the world (capped);
+  // everything else must not grow beyond 25% across town. Run 4's plain "+25% of everything" check failed on the sign cache filling up (see TEST_RESULTS).
+  const rest = m => ({ tex: m.tex - m.signTex - m.boneTex, geo: m.geo - m.bodyGeo });
+  check('I', 'streaming across town: storefront name textures stay within their cap (240, or none idle)', i1.signTex <= 240 || i1.signIdle === 0, { i0: [i0.signTex, i0.signIdle], i1: [i1.signTex, i1.signIdle] });
+  check('I', 'streaming across town: every other texture and geometry stays bounded (no growth beyond 25% after 6 moves)', rest(i1).tex <= rest(i0).tex * 1.25 + 8 && rest(i1).geo <= rest(i0).geo * 1.25 + 40, { i0, i1, rest0: rest(i0), rest1: rest(i1) });
   check('I', 'population and traffic stay within their caps', i1.walkers < 140 && i1.cars < 60, { walkers: i1.walkers, cars: i1.cars });
   check('I', 'a multi-hour real session on a phone (memory, heat, frame time)', 'NOT RUN', 'needs the real device (VITA-BUG-0060)');
   const pe = errs.filter(e => e.startsWith('PAGEERR')); check('—', 'no page errors over the whole run', pe.length === 0, pe.slice(0, 3).join(' | ').slice(0, 600));
