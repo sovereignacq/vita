@@ -22,7 +22,8 @@ Audit-era architecture notes: `VITA_PROTOTYPE_AUDIT.md` §2.
 | `people.js` | `citizens[]` (2,600 generated, seeded), walkers (near people on foot), traffic, parked cars | citizens |
 | `human.js`, `anim.js` | Skinned citizen bodies (MakeHuman CC0 kit), retargeted animation clips | — |
 | `life.js` | Shared life state: health lifecycle, inventories, incidents, perception (sight lines, hearing), decisions (Heat/Nerve/Pride/Conscience), reports, unit dispatch (police, EMS, medical examiner) | citizens, incidents, units |
-| `sim.js` | Player state `S`, the clock, money, jobs, crimes and cases, the day tick, save/load | `S`, citizens |
+| `sim.js` | Player state `S`, the clock, money, jobs, crimes and cases, the day tick, save/load, households and relationships (Phase 4) | `S`, citizens |
+| `saves.js` | Save storage (Phase 4): checked writes, generations, slots, archives, metadata, export/import | localStorage |
 | `nemesis.js`, `gangs.js`, `empire.js`, `guns.js` | Nemesis records, gang territory, the drug trade, firearms | `S`, citizens |
 | `coherence.js` | Character coherence (Phase 3): one deterministic validator for job / age / gang combinations, run before the population is final (`finalize`) and on old saves (`migrate`). Never reads heritage, sex, neighbourhood or income | citizens |
 | `interiors.js` | Interior generation, seamless entry | lots |
@@ -56,7 +57,7 @@ Added in the crash fix (VITA-BUG-0044/0045). Each stage marks `window.__vitaBoot
 
 ## 4. Save format and compatibility
 
-- Key `vita_save_v2`: `{ S, cit: [changed citizens], stolen: [parked ids] }`. Written on inventory change (checked every second),
+- Key `vita_save_v2`: `{ S, cit: [changed citizens], stolen: [parked ids] }`; since Phase 4 also `schema: 3`, `savedAt` and `gangs` (see §9.1 for generations, slots, archives and the metadata record). Written on inventory change (checked every second),
   every 30 s while playing, and when the page is hidden or closed.
 - **Validation (`checkSave`)** requires JSON, `S.name` (string), `S.look`, a finite `S.t`, and `cit` as an array if present.
 - **Backward compatibility:**
@@ -102,7 +103,7 @@ Statuses: Not Started · In Development · Partially Implemented · Implemented 
 | System | Status | Evidence / notes |
 |---|---|---|
 | Startup and loading (staged, guarded) | Verified Working | `tests/startup.cjs` (VITA-BUG-0044/0045) |
-| Save/load, backup, recovery | Verified Working | `tests/startup.cjs` existing, oldsave, safeguards; `phase2.cjs` persistence |
+| Save/load, backup, recovery | Verified Working | `tests/startup.cjs` existing, oldsave, safeguards; `phase2.cjs` persistence; Phase 4 storage in §9.1 |
 | City generation and map (unique names, distribution) | Verified Working | `phase2_core.mjs` map checks |
 | Storefront sign streaming | Verified Working | memprobe + profile measurements; visual check in the startup runs |
 | Character generation and identity | Verified Working | `population.mjs` 25/25 |
@@ -131,6 +132,17 @@ Statuses: Not Started · In Development · Partially Implemented · Implemented 
 | Character visual patch (clothes edges, hairline, coats) | Not Started | Pending from the pre-git task list |
 | De-block visuals (rounded buildings and cars, Drive models) | Partially Implemented | In progress before version control |
 | Evidence ledger, physical raids, officer escalation | Not Started | ROADMAP B2, C2, C4 |
+| Save storage, pause menu, export/import (Phase 4) | Verified Working (automated) | `phase4_save.cjs`; the real-device cause of VITA-BUG-0076 is not yet confirmed |
+| Households from character creation; dating → move-in → engaged → married | Verified Working (headless) | `phase4_family.mjs` 38/38 (VITA-BUG-0081, 0088); intake screens not browser-driven |
+| Walker destinations, separation, persistent staffing | Verified Working | `phase4_world.mjs`, `phase4_e2e.cjs` B, C, H (VITA-BUG-0083, 0084, 0093) |
+| Police perception: walking and driving officers | Verified Working | `phase4_police.cjs` 10/10 (VITA-BUG-0078, 0079, 0073) |
+| Conversations (diminishing returns, context, memory) | Verified Working | `phase4_world.mjs`, `phase4_e2e.cjs` F (VITA-BUG-0085) |
+| College courses | Verified Working | `phase4_e2e.cjs` E (VITA-BUG-0087) |
+| Drift rideshare (driven, not teleported) | Verified Working | `phase4_visual.cjs`, `phase4_e2e.cjs` A, D (VITA-BUG-0086) |
+| Home interiors with rooms; door surrounds; water surface | Verified Working (rendered) | screenshots inspected (VITA-BUG-0089, 0090, 0091) |
+| Clothing drape | Implemented — Untested (visually inconclusive) | VITA-BUG-0092 |
+| Off-screen simulation levels; family routines | Partially Implemented | ARCHITECTURE §9.9 |
+| Developer diagnostics (save, NPC, business, household) | Implemented — Untested | Pause menu → Diagnostics |
 
 ## 8. NPC combat, duty phases, faction decisions and character coherence (Phase 3, December 2026)
 
@@ -183,3 +195,102 @@ All four parts extend the existing shared state (citizens, incidents, `S`); none
   combines living in the set's territory, the set's age range (`fits`) and a per-person hash against a base rate that is higher for
   men (0.20) than women (0.07). No single attribute decides membership; this is recorded so it can be revisited.
 
+
+## 9. Saves, households, a living street and immersion (Phase 4, December 2026)
+
+Bug IDs: VITA-BUG-0076 to 0093 and 0073 (`KNOWN_ISSUES.md`, Phase 4). Tests: `TEST_RESULTS.md` (Phase 4).
+
+### 9.1 Save storage (`saves.js`, new)
+- One module decides how a save reaches the browser's storage and comes back. `Sim.save()` builds the JSON; `SV.writeMain` checks it with
+  `checkSave` **before** storing, stores it, and reads it back. A save that would not load is never written over a good one.
+- Keys: `vita_save_v2` (main, unchanged so every older save loads), `vita_save_v2_prev`, rolling generations `vita_gen_0..2` (at most one
+  every 10 real minutes), manual slots `vita_slot_1..3`, earlier lives `vita_archive_<time>` (a new life never overwrites the old one),
+  and `vita_save_meta` (what was saved, when, the last error). Nothing here deletes a main save, slot or archive; when storage is full the
+  oldest generation goes first, then the old backup; if it still does not fit, the save is refused and the player is told.
+- Save JSON: `{ schema: 3, savedAt, S, cit, stolen, gangs }`. `schema` and `gangs` are new; saves without them load (migrations are
+  recorded in `S.migrated`).
+- The title screen uses `vita_save_meta` to say *why* Continue is off: nothing saved in this browser yet, storage blocked, or "a save for X
+  was written on … and is gone" (cleared by the browser). Storage is per browser/app and per profile, so a save code (`VITA1:` + JSON)
+  moves a life between them (pause menu → Export or import).
+- Saves happen every 30 s, on inventory change, on `pagehide`, `visibilitychange` (hidden) and `beforeunload`, on Save game, and on Save
+  and exit.
+
+### 9.2 Pause menu and diagnostics (`game.js`)
+- Esc or the Menu button: time and the player stop (`menuPause`). Options: Resume, Save game, Save to a slot, Load game, Export or import,
+  Settings, Controls, Diagnostics, Return to title, Save and exit.
+- **Diagnostics** (developer-facing, separate from the HUD), four tabs:
+  - save: storage availability, sizes, schema, generations, last save, last error, migrations;
+  - NPC: walkers near you with id, job, workplace, state and destination, the separation count;
+  - business: the roster and who is in the room;
+  - household: your household and courses.
+
+### 9.3 Households and relationships (`sim.js`)
+- `PLAYER = -2` is the id a citizen's `partner` or `kin` entry uses to point at the player.
+- `buildHousehold(s, file, R)` turns the character-creation answers into real citizens:
+  - who is chosen: people without kin or a partner first; never gang members, business owners or unhoused people;
+  - blood relatives are the closest in skin tone, and take the player's surname when the name stays unique;
+  - links run both ways: `kin [{id, rel}]`, `kinRel`, `partner = PLAYER`, with family memories;
+  - `S.house = { lot, members, since, origin }` records the household.
+- `snapCitizens` / `undoHousehold` let "The Read" preview a household and step back without leaving changes.
+- `householdMigrate` (on load):
+  - a partner from an older save gets the two-sided record;
+  - a "with family" save with no relatives gets a one-time question ("My parents / One parent / … / Nobody / Ask me later");
+  - nothing is invented without the player's answer.
+- `moveIn`, propose (`engagedDay`) and wed use the same record. Kids are offered only to players aged 35 and over: the city has no child
+  characters yet, so children are 17–25.
+- Interiors: household members are at home when their schedule says so (`citizenState === 'home'`) and they are not on the street; at night
+  they sleep.
+
+### 9.4 Gang affiliations persist (`gangs.js`)
+`affiliations()` → rows `[id, gang, formerGang, ties, archetype, home]`; `restoreAffiliations(list)` puts membership back exactly before
+anything else loads.
+
+### 9.5 Living street (`people.js`)
+- **Destinations:**
+  - `destFor(c, x, z, hour, day)` gives each walker a destination from their schedule (work, an errand, a leisure place, home);
+  - `pickNext` heads toward it 88 % of the time at a corner;
+  - within 14 m of the door they go in (`w.enter`); they give up after 420 s.
+- **Separation:** `walkers.separate()` runs every frame on a spatial hash; two people closer than 0.75 m are pushed apart.
+- **Staffing:** `staffFor(L, hour, day)` picks whoever is on shift, else a roster member covering. If neither exists, one unemployed adult
+  nearby is hired: their workplace, job title, shift and hire date are saved, so it is the same person next time.
+
+### 9.6 Police perception (`game.js` `Sim.hooks.perceive`, `life.js`)
+- **Walking officer:** an officer within 12 m with a clear line of sight who hears a violent act turns to it. Their witness record becomes
+  "saw, turned", and they can lead the response, ranked after anyone who saw it directly (VITA-BUG-0078).
+- **Driving officer:** a patrol-car driver who sees an assault makes the car stop with its lights on (`waitCar`); once it is secured, the
+  officer gets out.
+  - `LF.host.engaged(u)` keeps dispatch (`nearestFree`) from taking that same car for the officer's own call (VITA-BUG-0079).
+  - A stranded patrol car (its officer down) is reclaimed: by the officer when fit, otherwise by a colleague after 45 s, out of the player's
+    sight (VITA-BUG-0073).
+
+### 9.7 Conversations, education and rideshare
+- **Talk** (`sim.js`):
+  - a per-day `talkLog` gives diminishing returns, a cap, and a "somewhere to be" ending;
+  - a repeated joke is called out;
+  - small talk is built from the moment;
+  - a day's chat is merged into one memory;
+  - important memories (`KEEP_MEM`) are never pruned.
+- **College** (`game.js`):
+  - `courseMenu` / `attendClass`: questions in every session, XP from the marks;
+  - six sessions unlock a final exam, and passing it gives a certificate (`S.edu`).
+- **Drift** (`game.js`):
+  - `requestRide`: a driver citizen starts 260–420 m away, out of view;
+  - `rideFrame` moves through the states coming → waiting → riding → leaving;
+  - the car drives the road route at 13 m/s;
+  - you can skip ahead, but the ride is still driven;
+  - the fare is paid at drop-off, and a no-show costs $3.
+
+### 9.8 Presentation
+- **Interiors** (`interiors.js`): rooms by kind of home.
+  - `part()` builds inner walls with 0.95 m doorways and colliders.
+  - `cutaway()` folds an inner wall down when it stands between the camera and the player.
+- **World** (`world.js`):
+  - a door surround is an instanced mesh in front of the facade, so windows painted on the texture no longer show around doors;
+  - water uses one shared canvas ripple normal map (`world.waterTex`), scrolled with time and the camera.
+- **Clothing** (`human.js`): the top garment's offset grows below the waist (it drapes), so tops no longer read as painted skin.
+
+### 9.9 What is not built (stated, not hidden)
+- Off-screen simulation levels beyond the existing near/far split: far citizens are still derived from their schedule when needed, not
+  stepped.
+- Family routines beyond "at home when the schedule says so".
+- Services beyond the barber, diner, college and Drift were not reworked.
