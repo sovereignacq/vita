@@ -1956,7 +1956,7 @@ const crewLook = (c, u) => ({ ...c.look, ...(u.kind === 'police' ? P.COP_LOOK : 
 const laneOff = (rot, k = 1.7) => [-Math.cos(rot) * k, Math.sin(rot) * k]; // drive on the right
 function dropUnit(u, v) { scene.remove(v.g); for (const w of v.crew) { const i = walkers.list.indexOf(w); if (i >= 0 && !w.ko) walkers.remove(i); } unitVis.delete(u.id); u.drawn = false; }
 function makeUnitVis(u) { let g = null, rot = 0; const tc = traffic.list.find(c => c.unit === u.id);
-  if (tc && tc.x != null) { traffic.detach(tc); g = tc.g; rot = tc.rot; u.x = tc.x; u.z = tc.z; for (const id of tc.seats || []) if (id != null && citizens[id]) citizens[id].inCar = null; } // the patrol car on screen is the one that answers
+  if (tc && tc.x != null) { traffic.detach(tc); g = tc.g; rot = tc.rot; u.x = tc.x; u.z = tc.z; for (const id of tc.seats || []) if (id != null && citizens[id]) citizens[id].inCar = null; if (tc.seats) tc.seats.fill(null); } // VITA-BUG-0080: the detached car no longer lists them in its seat // the patrol car on screen is the one that answers
   else { g = unitMesh(u); scene.add(g); const R = u.route && u.route[u.ri]; rot = R ? Math.atan2(R[0] - u.x, R[1] - u.z) : 0; }
   const v = { g, rot, v: 0, crew: [], out: false, gT: 0 }; unitVis.set(u.id, v); u.drawn = true; return v; }
 function unitFrame(dt) {
