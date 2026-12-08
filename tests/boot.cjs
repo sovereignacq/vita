@@ -2,7 +2,7 @@
 // skips the intro. three.js is served from a local copy (VITA_THREE_DIR, default: the dev scratchpad's node_modules).
 const { chromium } = require('playwright');
 const path = require('path');
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = process.env.VITA_ROOT || path.resolve(__dirname, '..'); // VITA_ROOT: serve another copy of the game (before/after probes)
 const THREE_DIR = process.env.VITA_THREE_DIR || '/tmp/claude-0/s/538562594050/scratchpad/node_modules/three/';
 async function wire(p, errs) {
   p.on('pageerror', e => errs.push('PAGEERR: ' + e.message + '\n' + e.stack));

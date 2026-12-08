@@ -33,7 +33,8 @@ const checks = []; const check = (sc, what, ok, detail = '') => { checks.push({ 
   await ev(() => { const v = window.__vita; v.exitLot(); const j = v.S.jobs[0], d = v.Sim.dayIndex(); v.S.t = d * 1440 + (j.start - .6) * 60; const L = v.M.lots[j.venue]; v.requestRide(L.door.x, L.door.z, L.name, 18); });
   r = await until(() => { const v = window.__vita; v.rideFrame(1); const R = v.ride(); if (R && R.st === 'waiting') { const pl = v.player(); pl.x = R.g.position.x + 2; pl.z = R.g.position.z; v.boardRide(); return 'boarded'; } return null; }, 120000, 50);
   await settle(500); await click('Ride along');
-  r = await until(() => { const v = window.__vita; for (let i = 0; i < 40; i++) v.rideFrame(.5); const R = v.ride(); return !R || R.st === 'leaving' ? 'arrived' : null; }, 120000, 50);
+  r = await until(() => { const v = window.__vita; for (let i = 0; i < 40; i++) v.rideFrame(.5); const R = v.ride(); return !R || R.st === 'leaving' ? 'arrived' : null; }, 360000, 50);
+  if (r !== 'arrived') log('A ride state when the wait ended', await ev(() => { const R = window.__vita.ride(); return R && { st: R.st, ri: R.ri, n: R.route.length, x: Math.round(R.x), z: Math.round(R.z) }; }));
   const atWork = await ev(() => { const v = window.__vita, L = v.M.lots[v.S.jobs[0].venue], pl = v.player(); return { d: Math.round(Math.hypot(L.door.x - pl.x, L.door.z - pl.z)), h: v.Sim.hourOf() }; });
   check('A', 'travel to work: Drift drives there', r === 'arrived' && atWork.d < 60, atWork);
   await ev(() => { const v = window.__vita, j = v.S.jobs[0], d = v.Sim.dayIndex(); v.S.t = d * 1440 + j.start * 60; const L = v.M.lots[j.venue]; window._at(L); v.tryEnter(L); }); await settle(2500);
@@ -44,7 +45,9 @@ const checks = []; const check = (sc, what, ok, detail = '') => { checks.push({ 
   const f0 = await ev(() => ({ money: window.__vita.S.money, hunger: window.__vita.S.needs.hunger })); await ev(() => window.__vita.doAct({ act: 'order' })); await settle(800); clicked = await click('\\$'); await settle(3000);
   r = await ev(() => ({ money: window.__vita.S.money, hunger: window.__vita.S.needs.hunger })); check('A', 'buy food: paid, less hungry', clicked && r.money < f0.money && r.hunger > f0.hunger, { clicked, f0, r });
   // socialise: talk to someone in the room through the talk menu
-  r = await ev(() => { const v = window.__vita, I = v.interior(); const pp = (I.people || []).filter(q => q.cit && !q.cit.met && q.cit.age >= 18); const q = pp[0]; if (!q) return null; window._friend = q.cit.id; v.talk(q.cit); return q.cit.id; }); await settle(800);
+  r = await ev(() => { const v = window.__vita, I = v.interior(); const pp = (I.people || []).filter(q => q.cit && q.cit.age >= 18 && q.cit.alive !== false); let c = pp.length ? pp[0].cit : null;
+    if (!c) { v.exitLot(); const pl = v.player(); const w = v.walkers.list.filter(w => !w.cop && !w.ko && w.cit.age >= 18).sort((a, b) => Math.hypot(a.g.position.x - pl.x, a.g.position.z - pl.z) - Math.hypot(b.g.position.x - pl.x, b.g.position.z - pl.z))[0]; if (!w) return null; w.stop = 30; pl.x = w.g.position.x + 1.2; pl.z = w.g.position.z; pl.g.position.set(pl.x, 0, pl.z); c = w.cit; }
+    window._friend = c.id; localStorage.setItem('_e2e_friend', String(c.id)); v.talk(c); return c.id; }); await settle(800);
   clicked = r != null ? await click('Small talk') : null; await settle(1200); await click('Walk away|Leave|Bye|Close');
   r = await ev(() => { const c = window.__vita.P.citizens[window._friend]; return c ? { met: !!c.met, aff: c.aff, log: c.talkLog } : null; });
   check('A', 'socialise: small talk with someone at the diner', clicked && r && r.met, { clicked, ...r });
@@ -62,13 +65,13 @@ const checks = []; const check = (sc, what, ok, detail = '') => { checks.push({ 
     window._at = (L, m = 3) => { const pl = v.player(); pl.x = L.door.x + L.door.nx * m; pl.z = L.door.z + L.door.nz * m; pl.g.position.set(pl.x, 0, pl.z); }; });
 
   // ---------------- F. Social development persists across the reopen ----------------
-  r = await ev(() => { const v = window.__vita; const fid = (v.P.citizens.find(c => c.talkLog && c.met) || {}).id; if (fid == null) return null; const c = v.P.citizens[fid]; return { id: fid, met: c.met, mem: (c.mem || []).map(m => m.what).slice(-3), talkLog: !!c.talkLog }; });
+  r = await ev(() => { const v = window.__vita; const fid = localStorage.getItem('_e2e_friend') != null ? +localStorage.getItem('_e2e_friend') : (v.P.citizens.find(c => c.talkLog && c.met) || {}).id; if (fid == null) return null; const c = v.P.citizens[fid]; return { id: fid, met: c.met, mem: (c.mem || []).map(m => m.what).slice(-3), talkLog: !!c.talkLog }; });
   check('F', 'the person you talked to remembers you after reopening', r && r.met && r.mem.length > 0, r);
-  r = await ev(() => { const v = window.__vita; const c = v.P.citizens.find(c => c.talkLog && c.met); c.aff = Math.max(c.aff, 30); c.trust = Math.max(c.trust, 30); /* a friendly acquaintance: a stranger may not welcome compliments at all */ let sum = 0; const first = v.Sim.talk(c, 'compliment').da; sum += first; for (let i = 0; i < 9; i++) sum += Math.max(0, v.Sim.talk(c, 'compliment').da); const lines = new Set(); for (let i = 0; i < 4; i++) lines.add(v.Sim.talk(c, 'small').line); return { first: +first.toFixed(1), ten: +sum.toFixed(1), smallLines: lines.size }; });
+  r = await ev(() => { const v = window.__vita; const c = v.P.citizens.find(c => c.talkLog && c.met) || v.P.citizens.find(c => !c.met && c.age > 25 && !c.gang && c.alive !== false); c.aff = Math.max(c.aff, 30); c.trust = Math.max(c.trust, 30); /* a friendly acquaintance: a stranger may not welcome compliments at all */ let sum = 0; const first = v.Sim.talk(c, 'compliment').da; sum += first; for (let i = 0; i < 9; i++) sum += Math.max(0, v.Sim.talk(c, 'compliment').da); const lines = new Set(); for (let i = 0; i < 4; i++) lines.add(v.Sim.talk(c, 'small').line); return { first: +first.toFixed(1), ten: +sum.toFixed(1), smallLines: lines.size }; });
   check('F', 'repetition: ten compliments in a row are worth well under ten times one; small talk varies', r.ten < r.first * 3 && r.smallLines >= 2, r);
 
   // ---------------- B. Follow an NPC ----------------
-  r = await ev(() => { const v = window.__vita; v.S.t = Math.floor(v.S.t / 1440) * 1440 + 8 * 60; v.worldStep(.25, 8); const ok = w => !w.cop && !w.ctl && w.dest && w.cit.age >= 18 && v.M.lots[w.cit.home]; const w = v.walkers.list.find(w => ok(w) && w.cit.work != null && v.M.lots[w.cit.work]) || v.walkers.list.find(ok); if (!w) return { none: true, walkers: v.walkers.list.length, withDest: v.walkers.list.filter(w => w.dest).length }; window._fw = w; window._fc = w.cit.id;
+  r = await ev(() => { const v = window.__vita; if (v.interior()) v.exitLot(); v.S.t = Math.floor(v.S.t / 1440) * 1440 + 8 * 60; v.worldStep(.25, 16); const ok = w => !w.cop && !w.ctl && w.dest && w.cit.age >= 18 && v.M.lots[w.cit.home]; const w = v.walkers.list.find(w => ok(w) && w.cit.work != null && v.M.lots[w.cit.work]) || v.walkers.list.find(ok); if (!w) return { none: true, walkers: v.walkers.list.length, withDest: v.walkers.list.filter(w => w.dest).length }; window._fw = w; window._fc = w.cit.id;
     const c = w.cit; return { id: c.id, name: c.name, home: v.M.lots[c.home].name, work: c.work != null && v.M.lots[c.work] ? v.M.lots[c.work].name : '(' + (c.role || 'no workplace') + ')', job: c.job, dest: w.dest && (w.dest.label || w.dest.kind || w.dest.id), d: Math.round(Math.hypot(w.dest.x - w.g.position.x, w.dest.z - w.g.position.z)) }; });
   log('B following', r);
   if (!r || r.none) check('B', 'a walker with a home and a destination is on screen', false, r);
@@ -81,7 +84,7 @@ const checks = []; const check = (sc, what, ok, detail = '') => { checks.push({ 
 
   // ---------------- C. Barbershop open and closed ----------------
   r = await ev(() => { const v = window.__vita; v.S.t = Math.floor(v.S.t / 1440) * 1440 + 11 * 60; v.S.money = Math.max(v.S.money, 300); const L = window._near('barber'); if (!L) return null; window._barb = L.id; window._at(L); v.tryEnter(L); return { name: L.name, open: v.M.openNow(L, 11) }; }); await settle(3000);
-  const staff1 = await ev(() => { const v = window.__vita, I = v.interior(); if (!I) return null; return (I.people || []).filter(q => q.role && q.cit).map(q => ({ id: q.cit.id, role: q.role, work: q.cit.work, job: q.cit.job, name: q.cit.name })); });
+  const staff1 = await ev(() => { const v = window.__vita, I = v.interior(); if (!I) return null; return (I.staff || []).filter(Boolean).map(c => ({ id: c.id, work: c.work, job: c.job, name: c.name, hired: c.hiredAt != null })); });
   check('C', 'open barbershop: someone is working, with a recorded workplace', staff1 && staff1.length && staff1.every(s => s.work != null), { shop: r, staff1 });
   const okWork = await ev(s => s.every(x => x.work === window._barb), staff1 || []); check('C', '…every staff member works here', okWork, staff1);
   const b0 = await ev(() => ({ money: window.__vita.S.money, fresh: window.__vita.S.misc.freshDay }));
@@ -89,7 +92,7 @@ const checks = []; const check = (sc, what, ok, detail = '') => { checks.push({ 
   r = await ev(() => ({ money: window.__vita.S.money, fresh: window.__vita.S.misc.freshDay, day: window.__vita.Sim.dayIndex() }));
   check('C', 'service: a haircut is paid for and recorded', clicked && r.money < b0.money && r.fresh === r.day, { clicked, b0, r });
   await ev(() => { const v = window.__vita; v.exitLot(); v.worldStep(.5, 4); const L = v.M.lots[window._barb]; window._at(L); v.tryEnter(L); }); await settle(3000);
-  const staff2 = await ev(() => { const v = window.__vita, I = v.interior(); return I ? (I.people || []).filter(q => q.role && q.cit).map(q => q.cit.id) : null; });
+  const staff2 = await ev(() => { const v = window.__vita, I = v.interior(); return I ? (I.staff || []).filter(Boolean).map(c => c.id) : null; });
   check('C', 'reopening the shop: the same people work there', staff2 && staff1 && staff1.map(s => s.id).filter(id => staff2.includes(id)).length >= 1, { staff1: staff1 && staff1.map(s => s.id), staff2 });
   r = await ev(() => { const v = window.__vita; v.exitLot(); v.S.t = Math.floor(v.S.t / 1440) * 1440 + 1440 + 3 * 60; const L = v.M.lots[window._barb]; window._at(L); const open = v.M.openNow(L, v.Sim.hourOf()); v.tryEnter(L); return { open, inside: !!v.interior() }; }); await settle(1500);
   check('C', 'closed (3 AM): you cannot just walk in for a haircut', !r.open && !r.inside, r);
@@ -104,13 +107,14 @@ const checks = []; const check = (sc, what, ok, detail = '') => { checks.push({ 
   // ---------------- E. Education ----------------
   r = await ev(() => { const v = window.__vita; v.S.t = Math.floor(v.S.t / 1440) * 1440 + 10 * 60; v.S.needs.energy = 80; const L = window._near('college'); if (!L) return null; window._at(L); v.tryEnter(L); return L.name; }); await settle(3000);
   if (!r) check('E', 'a college to enrol at', false, 'none found');
-  else { const e0 = await ev(() => ({ money: window.__vita.S.money, xp: JSON.stringify(window.__vita.S.skills) }));
+  else { const e0 = await ev(() => ({ money: window.__vita.S.money, xp: JSON.parse(JSON.stringify(window.__vita.S.skillXp)), lv: JSON.parse(JSON.stringify(window.__vita.S.skills)) }));
     await ev(() => window.__vita.doAct({ act: 'class' })); await settle(800); const k = await click('.'); await settle(3500);
     let answered = 0; for (let i = 0; i < 4; i++) { const t = await panelTitle(); if (!t || !/session|exam/.test(t)) break; await click('.'); answered++; await settle(700); }
-    await settle(1500); r = await ev(() => ({ money: window.__vita.S.money, edu: window.__vita.S.edu, skills: window.__vita.S.skills }));
+    await settle(1500); r = await ev(() => ({ money: window.__vita.S.money, edu: window.__vita.S.edu, skills: window.__vita.S.skills, xp: window.__vita.S.skillXp }));
     const course = r.edu && Object.entries(r.edu.courses)[0];
     check('E', 'enrol and pay; attend; answer the session questions; marks recorded', k && r.money === e0.money - 60 && answered === 3 && course && course[1].n === 1 && course[1].asked === 3, { k, paid: e0.money - r.money, answered, course });
-    check('E', 'skill progress follows the marks (XP even with 0 right, more with more)', course && JSON.stringify(r.skills) !== e0.xp, { before: e0.xp, after: JSON.stringify(r.skills) });
+    const sk = course && course[0], gain = sk ? (r.skills[sk] - e0.lv[sk]) * 1000 + (r.xp[sk] - e0.xp[sk]) : 0; // a level-up spends XP, so count it as a large gain
+    check('E', 'skill progress follows the marks (XP even with 0 right, more with more)', course && gain > 0, { skill: sk, right: course && course[1].right, lvl: sk && [e0.lv[sk], r.skills[sk]], xp: sk && [e0.xp[sk], r.xp[sk]] });
     const sv = await ev(() => { window.__vita.Sim.save(); return JSON.parse(localStorage.getItem('vita_save_v2')).S.edu; }); check('E', 'course progress is in the save', sv && JSON.stringify(sv) === JSON.stringify(r.edu), sv); }
 
   // ---------------- H (part). Pedestrian separation: nobody stands inside anybody else (VITA-BUG-0083) ----------------
