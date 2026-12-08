@@ -25,6 +25,7 @@ export const host = {
   body: (c, what) => {},               // a body was loaded into an ambulance / recovered / woke up: update the scene
   playerPos: () => ({ x: 0, z: 0 }),
   called: (c, I) => {},                // someone is on the phone to emergency services right now
+  engaged: (u) => false,               // is this unit already busy with something its own crew saw (a patrol car stopped for it)? not dispatchable
   around: (c) => null,                 // what someone standing where c is can perceive: { attacker: { seen, d } | null, officers: n } (null = not drawn)
 };
 
@@ -296,7 +297,7 @@ export function units() { const Lf = L(); if (!Lf.units) Lf.units = mkUnits(); r
 const SPEED = { police: 15, ems: 14, coroner: 11 }; const LIGHTS = new Set(['enroute', 'transporting']); // lights and sirens: ×1.5
 export const unitSpeed = u => SPEED[u.kind] * (LIGHTS.has(u.state) && u.kind !== 'coroner' ? 1.5 : 1);
 const fit = id => { const c = cit(id); return c && canAct(c) && !(c.duty && c.duty.state === 'injured'); }; // a crew member who can work today
-function nearestFree(kind, x, z) { let b = null, bd = 1e18; for (const u of units()) { if (u.kind !== kind || !(u.state === 'available' || u.state === 'patrol')) continue; if (u.crew.length && !u.crew.some(fit)) continue; const d = Math.hypot(u.x - x, u.z - z); if (d < bd) { bd = d; b = u; } } return b; }
+function nearestFree(kind, x, z) { let b = null, bd = 1e18; for (const u of units()) { if (u.kind !== kind || !(u.state === 'available' || u.state === 'patrol') || host.engaged(u)) continue; if (u.crew.length && !u.crew.some(fit)) continue; const d = Math.hypot(u.x - x, u.z - z); if (d < bd) { bd = d; b = u; } } return b; }
 export function dispatch(I) { if (!I.open || I.status === 'unreported') return; I.types = I.types || [I.type];
   const crime = !!I.perp || I.dead.length > 0 || /assault|homicide|murder|shoot|robbery|burglary|carjack|theft/i.test(I.type);
   const want = /police officer/i.test(I.types.join(' ')) || I.backup ? 2 : 1; // an officer assaulted: every car close by comes
