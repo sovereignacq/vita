@@ -120,7 +120,7 @@ export function buildInterior(L, fit = null) { // fit: { W, D } — the room has
       box(W / 2 - .15, .5, 0, .05, 2, 6, new THREE.MeshStandardMaterial({ color: '#cfe0ea', roughness: .02, metalness: .9 }), false); act(0, D / 2 - 2, 'Front desk (membership / work)', 'work'); counter(2, D / 2 - 3, 3, '#222', '#555'); I.staffSpots.push(new THREE.Vector3(2, 0, D / 2 - 3.8)); break; }
     case 'barber': for (let i = 0; i < 3; i++) { const x = -W / 2 + 2.5 + i * 3; box(x, 0, -D / 2 + 1.6, .7, .6, .7, '#8b0000'); box(x, 1.1, -D / 2 + .14, 1.1, 1.3, .04, new THREE.MeshStandardMaterial({ color: '#dde8ee', metalness: .9, roughness: .05 }), false); I.staffSpots.push(new THREE.Vector3(x + .8, 0, -D / 2 + 1.8)); }
       act(-W / 2 + 2.5, -D / 2 + 2.8, 'Get a haircut / restyle', 'barber'); for (let i = 0; i < 4; i++) chair(W / 2 - 1, D / 2 - 1.5 - i * .9, '#333'); plant(W / 2 - .6, -D / 2 + .6); break;
-    case 'dealer': { for (let i = 0; i < 3; i++) { const spec = CARS.filter(c => c.tier >= (L.name.includes('Lucky') ? 0 : 1))[(L.id + i * 3) % 10]; const car = makeCar(spec.type, [0xd62828, 0xe8e8e8, 0x1d3557][i]); car.position.set(-W / 2 + 4 + i * 6.5, 0, -1); car.rotation.y = .5; scene.add(car); I.colliders.push({ x0: car.position.x - 2, z0: -3.5, x1: car.position.x + 2, z1: 1.5 }); }
+    case 'dealer': { for (let i = 0; i < 3; i++) { const spec = CARS.filter(c => c.tier >= (L.name.includes('Lucky') ? 0 : 1))[(L.id + i * 3) % 10]; const car = makeCar(spec.type, [0xd62828, 0xe8e8e8, 0x1d3557][i]); car.userData.sharedParts = true; car.position.set(-W / 2 + 4 + i * 6.5, 0, -1); car.rotation.y = .5; scene.add(car); I.colliders.push({ x0: car.position.x - 2, z0: -3.5, x1: car.position.x + 2, z1: 1.5 }); }
       box(W / 2 - 3, 0, D / 2 - 3, 2, .75, 1, '#222'); chair(W / 2 - 3, D / 2 - 2.2, '#111'); act(W / 2 - 3, D / 2 - 1.6, 'Talk to sales (buy a car)', 'dealer'); I.staffSpots.push(new THREE.Vector3(W / 2 - 3, 0, D / 2 - 3.8)); plant(-W / 2 + .7, D / 2 - .7, 1.3); break; }
     case 'office': for (let i = 0; i < 6; i++) { const x = -W / 2 + 2.5 + (i % 3) * 4.5, z = -D / 2 + 2.5 + ((i / 3) | 0) * 4; box(x, 0, z, 2, .75, 1, '#e9e7e2'); box(x, .75, z - .2, .7, .45, .05, '#111', false); chair(x, z + .8, '#222'); }
       act(0, D / 2 - 2.2, 'Reception (jobs / clock in)', 'work'); counter(0, D / 2 - 3.2, 3, '#ddd', '#fff'); I.staffSpots.push(new THREE.Vector3(0, 0, D / 2 - 4)); plant(W / 2 - .7, -D / 2 + .7, 1.4); window_(0, -D / 2 + .13, 0, W * .7); break;
@@ -155,6 +155,13 @@ export function buildInterior(L, fit = null) { // fit: { W, D } — the room has
   return I;
 }
 
+// Free what one interior owns (VITA-BUG-0095): its own geometries, materials and their textures. The unit box, the colour-material
+// cache and showroom cars (cached car geometry and paint) are shared, so they are left alone. People are freed by the caller.
+export function disposeInterior(I) { if (!I || I.disposed) return; I.disposed = true; const shared = new Set(mc.values());
+  const walk = o => { if (o.userData.sharedParts) return; if (o.isLight && o.dispose) o.dispose(); /* a shadow-casting light's shadow map */ if (o.geometry && o.geometry !== BOX) o.geometry.dispose();
+    for (const mt of Array.isArray(o.material) ? o.material : o.material ? [o.material] : []) if (!shared.has(mt)) { for (const k of ['map', 'emissiveMap', 'normalMap', 'roughnessMap', 'alphaMap']) if (mt[k] && mt[k].isTexture) mt[k].dispose(); mt.dispose(); }
+    for (const c of o.children) walk(c); };
+  walk(I.scene); }
 export function collideInterior(I, p, rad = .3) {
   p.x = Math.max(-I.W / 2 + .3, Math.min(I.W / 2 - .3, p.x)); p.z = Math.max(-I.D / 2 + .3, Math.min(I.D / 2 - .3, p.z));
   for (const b of I.colliders) { const cx = Math.max(b.x0, Math.min(p.x, b.x1)), cz = Math.max(b.z0, Math.min(p.z, b.z1)); const dx = p.x - cx, dz = p.z - cz, d = Math.hypot(dx, dz); if (d < rad && d > 1e-5) { p.x = cx + dx / d * rad; p.z = cz + dz / d * rad; } }
