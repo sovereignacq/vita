@@ -199,6 +199,14 @@ function backHairIndex() { if (hairBack) return hairBack; const P = K.parts.hair
 
 // ---------------------------------------------------------------- build
 const cache = new Map(); // seed → {pos, J, extra, normals} — citizens re-spawn often
+// Free one body's GPU resources when it leaves the world (VITA-BUG-0094). Skinned layers share their uv / skin attributes with
+// every other body: those are taken off for the dispose (so their GL buffers survive) and put back, so a stray re-add still draws.
+const SHARED_ATTR = ['uv', 'skinIndex', 'skinWeight'];
+export function disposeCitizen(g) { if (!g || g.userData.own !== true) return; g.userData.own = false; const skels = new Set();
+  g.traverse(o => { if (o.isSkinnedMesh && o.skeleton) skels.add(o.skeleton); const geo = o.geometry, own = geo && geo.userData.own; if (!own) return;
+    const keep = {}; if (own === 'skin') for (const n of SHARED_ATTR) if (geo.attributes[n]) { keep[n] = geo.attributes[n]; delete geo.attributes[n]; }
+    geo.dispose(); Object.assign(geo.attributes, keep); });
+  for (const k of skels) k.dispose(); }
 export function makeCitizen(L) {
   const p = paramsFromLook(L); const r = rngFrom(p.seed ^ 0x9e3779b9);
   let shape = cache.get(p.seed + '|' + p.age.toFixed(0) + '|' + (L.build || 1).toFixed(2));
@@ -305,5 +313,6 @@ export function makeCitizen(L) {
   g.userData.human = { params: p, outfit: O }; g.userData.headTop = shape.extra.top.y - shape.J['head'].y; { const hj = shape.J['head'], e = shape.extra; const BPv = K.parts.body; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9; const eyY = (e.eyeL.y + e.eyeR.y) / 2;
     for (let r = 0; r < BPv.rv2sv.length; r++) { const s3 = BPv.rv2sv[r] * 3, x = SP[s3], y = SP[s3 + 1], z = SP[s3 + 2]; if (y < eyY - .14 || Math.abs(x) > .14 || Math.abs(z - hj.z) > .16) continue; if (y < hj.y - .02 && Math.abs(x) > .07) continue; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
     g.userData.headDims = { top: e.top.y - hj.y, eyeY: eyY - hj.y, eyeZ: (e.eyeL.z + e.eyeR.z) / 2 - hj.z, eyeX: Math.abs(e.eyeL.x - e.eyeR.x) / 2, box: [x0, x1, y0 - hj.y, y1 - hj.y, z0 - hj.z, z1 - hj.z] }; }
+  g.traverse(o => { if (o.geometry && !o.geometry.userData.own) o.geometry.userData.own = o.isSkinnedMesh ? 'skin' : 'all'; }); g.userData.own = true; // what disposeCitizen may free
   return g;
 }

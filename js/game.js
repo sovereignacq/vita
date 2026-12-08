@@ -141,7 +141,7 @@ function nominations() { const t = {}; const add = (...a) => a.forEach(x => t[x]
   ({ condo: () => add('Ambitious'), name: () => add('Creative', 'Charmer'), debtfree: () => add('Practical', 'Patient'), out: () => add('Rebellious', 'Athletic') })[FILE.want]();
   const list = Object.entries(t).sort((a, b) => b[1] - a[1]).map(x => x[0]); for (const x of ['Honest', 'Athletic', 'Creative', 'Loyal']) if (list.length < 6 && !list.includes(x)) list.push(x); return list.slice(0, 6); }
 function startIntake() { mode = 'intake'; iStep = 0; $('intake').classList.remove('hide'); if (!preview) { preview = P.makeHuman(FILE.look); scene.add(preview); } renderIntake(); }
-function rebuildPreview() { if (preview) scene.remove(preview); preview = P.makeHuman(FILE.look); scene.add(preview); }
+function rebuildPreview() { if (preview) { scene.remove(preview); P.disposeBody(preview); } preview = P.makeHuman(FILE.look); scene.add(preview); }
 function chipRow(key, opts, sel, multi) { return `<div class="chips">${opts.map(([v, l, s]) => `<button class="chip ${(multi ? sel.includes(v) : sel === v) ? 'on' : ''}" data-k="${key}" data-v="${v}">${esc(l)}${s ? `<small>${esc(s)}</small>` : ''}</button>`).join('')}</div>`; }
 // the detail under Household: who exactly. Children exist in the city only from 17 (the city has no young children yet), so
 // a parent's kids are offered only to characters old enough to have a 17-year-old or older.
@@ -196,7 +196,7 @@ function renderIntake() {
 let previewSnap = null;
 function resetPreviewNetwork() { const s = window.__preview; if (!s) return; if (previewSnap) { Sim.undoHousehold(s, previewSnap); previewSnap = null; } else for (const id of s.contacts) { const c = citizens[id]; c.met = c.num = false; c.aff = c.trust = 0; c.rel = null; if (id === s.partner) c.status = 'single'; } window.__preview = null; }
 $('iNext').onclick = () => { if (iStep === 0 && !FILE.name.trim()) { $('fName').focus(); $('fName').placeholder = 'Your file needs a name'; return; } if (iStep === 2 && FILE.traits.length !== 3) { notify('Pick exactly three traits.'); return; }
-  if (iStep === 4) { const s = window.__preview; window.__preview = null; previewSnap = null; scene.remove(preview); preview = null; $('intake').classList.add('hide'); try { beginPlay(s, true); } catch (e) { startFailed(e); } return; } iStep++; renderIntake(); };
+  if (iStep === 4) { const s = window.__preview; window.__preview = null; previewSnap = null; scene.remove(preview); P.disposeBody(preview); preview = null; $('intake').classList.add('hide'); try { beginPlay(s, true); } catch (e) { startFailed(e); } return; } iStep++; renderIntake(); };
 $('iBack').onclick = () => { if (iStep > 0) { if (iStep === 4) resetPreviewNetwork(); iStep--; renderIntake(); } };
 
 // ---------- Play ----------
@@ -739,7 +739,7 @@ function enterLot(L, silent, host, burglar) {
 }
 function populateInterior(I, L, host, burglar) {
   // people: workers on shift, patrons, household
-  for (const p of I.people || []) { I.scene.remove(p.g); if (p.sign) I.scene.remove(p.sign); } I.people = [];
+  for (const p of I.people || []) { I.scene.remove(p.g); P.disposeBody(p.g); if (p.sign) I.scene.remove(p.sign); } I.people = [];
   // one body per person, one person per spot: someone already on the street (or already in here) isn't also here, and two
   // people never share a standing spot — the next one steps to the nearest free space instead
   const free = (x, z) => I.people.every(q => Math.hypot(q.g.position.x - x, q.g.position.z - z) > .8);
@@ -877,7 +877,7 @@ function dealerMenu(L) { const pool = P.CARS.filter(c => L.name.includes('Lucky'
 function buyCar(c, cash) { const trade = S.car ? P.carById(S.car.spec).price * .45 : 0; const full = S.money + trade >= c.price; const down = full ? c.price - trade : c.price * .1;
   Sim.pay(Math.max(0, down), `${c.brand} ${c.model}${full ? '' : ' (down payment)'}`); S.car = { spec: c.id, color: [0xd62828, 0xe8e8e8, 0x1d3557, 0x111111, 0x6c757d][(Math.random() * 5) | 0], fuel: 1, damage: 0 }; if (!full && !cash) { S.car.loan = Math.round((c.price * .9 - trade) / 60 * 1.07); S.car.loanLeft = 60; }
   const L = interior.lot; S.car.x = L.door.x + L.door.nx * 7; S.car.z = L.door.z + L.door.nz * 7; S.car.rot = Math.atan2(L.door.nx, L.door.nz) + Math.PI / 2; spawnOwnCar(); notify(`It's yours: ${c.brand} ${c.model}. Parked out front.${S.car.loan ? ' ' + Sim.fmtMoney(S.car.loan) + '/mo for 60 months, plus insurance.' : ''}`, 'gold'); }
-function lookEditor(hairOnly) { const L = S.look; panel(hairOnly ? 'The chair' : 'Create-a-Style', 'Changes show on your body in the world.', [{ label: 'Done', fn: () => { scene.remove(player.g); interior?.scene.remove(player.g); player.g = P.makeHuman(S.look); (interior ? interior.scene : scene).add(player.g); setMaskVisual(); refreshGunHand(); closePanel(); } }],
+function lookEditor(hairOnly) { const L = S.look; panel(hairOnly ? 'The chair' : 'Create-a-Style', 'Changes show on your body in the world.', [{ label: 'Done', fn: () => { scene.remove(player.g); interior?.scene.remove(player.g); P.disposeBody(player.g); player.g = P.makeHuman(S.look); (interior ? interior.scene : scene).add(player.g); setMaskVisual(); refreshGunHand(); closePanel(); } }],
   `<div class="chips" style="margin-bottom:10px">${['short', 'long', 'buzz', 'bun', 'curly', 'none'].map(h => `<button class="chip ${L.hairStyle === h ? 'on' : ''}" data-h="${h}">${h}</button>`).join('')}</div>
    <div class="swatches" style="margin-bottom:12px">${P.PALETTES.HAIR.map(c => `<span class="sw ${L.hair === c ? 'on' : ''}" data-hc="${c}" style="background:${c}"></span>`).join('')}</div>
    ${hairOnly ? '' : `<p>Top <input type="color" id="eTop" value="${L.top}"> Pants <input type="color" id="ePants" value="${L.pants}"> Shoes <input type="color" id="eShoes" value="${L.shoes}"></p>`}`);
@@ -1898,7 +1898,7 @@ LF.host.react = (c, act, ev, p) => { const ip = p && p.o && p.o.ref && p.o.ref.p
 LF.host.body = (c, what) => { const w = walkerOf(c);
   if ((what === 'loaded' || what === 'recovered') && w) { const i = walkers.list.indexOf(w); if (i >= 0) walkers.remove(i); for (const q of walkers.list) if (q.goal && q.goal.pose === 'kneel' && !q.crew && Math.hypot(q.goal.lx - w.g.position.x, q.goal.lz - w.g.position.z) < 3) q.goal.t = 0; }
   if (what === 'died' && w && w.ko) w.ko.dead = true;
-  if (interior) { const ip = interior.people.find(p => p.cit === c); if (ip && (what === 'loaded' || what === 'recovered')) { interior.scene.remove(ip.g); interior.people.splice(interior.people.indexOf(ip), 1); } } };
+  if (interior) { const ip = interior.people.find(p => p.cit === c); if (ip && (what === 'loaded' || what === 'recovered')) { interior.scene.remove(ip.g); P.disposeBody(ip.g); interior.people.splice(interior.people.indexOf(ip), 1); } } };
 // streaming: a body may not get up while life.js says it can't; bodies near the player are put back where they lay
 P.WH.held = c => LF.isDown(c);
 // Back on their feet (Phase 3 §5): every combat schedule, chase slot, confrontation and unit job they held before going

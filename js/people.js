@@ -63,6 +63,7 @@ export function validateCitizen(c) { const L = c.look, bad = [];
   if (c.age < 17 || c.age > 95) bad.push('age');
   if (!c.her || !NM.HERITAGE[c.her]) bad.push('heritage');
   return bad; }
+export const disposeBody = g => HB.disposeCitizen(g); // VITA-BUG-0094: bodies leaving the world free their own geometry and bone texture
 export function makeHuman(look) {
   if (HB.ready()) return HB.makeCitizen(look);
   const g = new THREE.Group(); const L = look; const sk = mat(L.skin, .6), top = mat(L.top), pants = mat(L.pants), shoes = mat(L.shoes, .5), hair = mat(L.hair, .9);
@@ -520,7 +521,7 @@ export class Walkers {
     const [ax, az] = M.parseNode(a); let b = null, best = -1e9; for (const k of M.nodes.get(a)) { const [bx, bz] = M.parseNode(k); const l = Math.hypot(bx - ax, bz - az) || 1; const t = ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / l; if (t > best) { best = t; b = k; } }
     const S1 = this.seg(a, b); w.a = a; w.b = b; w.t = Math.max(0, Math.min(S1.len, (x - ax) * S1.dx + (z - az) * S1.dz)) / S1.len; w.side = (-(x - ax) * S1.dz + (z - az) * S1.dx) >= 0 ? 1 : -1; w.n = null; w.ctl = false;
     const p = this.pathPos(w); w.off = { x: x - p.x, z: z - p.z }; }
-  remove(i) { const w = this.list[i]; this.scene.remove(w.g); w.cit.body = null; this.list.splice(i, 1); }
+  remove(i) { const w = this.list[i]; this.scene.remove(w.g); disposeBody(w.g); w.cit.body = null; this.list.splice(i, 1); }
   clear() { while (this.list.length) this.remove(0); this.primed = false; }
   nearest(px, pz, maxD = 2.6) { let b = null, bd = maxD; for (const w of this.list) { if (w.ko) continue; const d = Math.hypot(w.g.position.x - px, w.g.position.z - pz); if (d < bd) { bd = d; b = w; } } return b; }
   witnesses(px, pz, r = 35) { return this.list.filter(w => Math.hypot(w.g.position.x - px, w.g.position.z - pz) < r).map(w => w.cit); }
