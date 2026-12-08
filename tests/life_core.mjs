@@ -4,7 +4,7 @@ import { check, done, section } from './lib.mjs';
 globalThis.localStorage = { _d: {}, getItem(k) { return this._d[k] ?? null; }, setItem(k, v) { this._d[k] = v; } };
 const P = await import('../js/people.js'); const Sim = await import('../js/sim.js'); const LF = await import('../js/life.js'); const M = await import('../js/map.js');
 P.genPopulation(1400); const C = P.citizens;
-const S = { t: 9 * 60 + 600 * 1440 / 1440, cases: [], grudges: {}, money: 100, look: { top: '#333333', pants: '#222222', shoes: '#111111', build: 1, height: 1 }, masked: false, contacts: [], traits: [], skills: { 'Street Smarts': 0 }, notoriety: 0, record: [], misc: {} };
+const S = { name: "Test Player", t: 9 * 60 + 600 * 1440 / 1440, cases: [], grudges: {}, money: 100, look: { top: '#333333', pants: '#222222', shoes: '#111111', build: 1, height: 1 }, masked: false, contacts: [], traits: [], skills: { 'Street Smarts': 0 }, notoriety: 0, record: [], misc: {} };
 Sim.setState(S);
 // a street scene near Exchange General: the observers are real citizens standing at real positions
 const hosp = M.lots.find(l => l.name === 'Exchange General'); const sx = hosp.door.x + 260, sz = hosp.door.z + 40;

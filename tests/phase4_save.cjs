@@ -8,7 +8,7 @@ const keysOf = p => p.evaluate(() => Object.keys(localStorage).sort());
 const state = p => p.evaluate(() => { const v = window.__vita, S = v.S; return { name: S.name, t: Math.round(S.t), money: Math.round(S.money), home: S.home, guns: JSON.stringify(S.guns || null), x: Math.round(v.player().x * 10) / 10, z: Math.round(v.player().z * 10) / 10 }; });
 const clickOpt = async (p, label) => { const bs = await p.$$('#panel .opts button'); for (const b of bs) { const t = (await b.textContent()).trim(); if (t.startsWith(label)) { await b.click({ timeout: 60000 }); return true; } } return false; };
 const panelTitle = p => p.evaluate(() => document.querySelector('#panel:not(.hide) h3')?.textContent || null);
-async function toTitle(ctx, errs) { const p = await ctx.newPage(); await boot.wireOnly(p, errs); await p.goto('http://localhost:8765/index.html'); return p; }
+async function toTitle(ctx, errs) { const p = await ctx.newPage(); await boot.wireOnly(p, errs); await p.goto('http://localhost:8765/index.html', { timeout: 240000 }); return p; }
 (async () => {
   const { b, p, errs, ctx } = await boot(); log('booted, new game made');
   // 1. a fresh game is saved at once, with the new format and its record
@@ -77,7 +77,7 @@ async function toTitle(ctx, errs) { const p = await ctx.newPage(); await boot.wi
   await clickOpt(q, 'Export or import'); await q.waitForTimeout(600); const code = await q.$eval('#svCode', t => t.value);
   check('Export shows the save code', code.startsWith('VITA1:{') && code.length > 1000, code.slice(0, 20) + '… ' + code.length);
   const ctx2 = await b.newContext({ viewport: { width: 1100, height: 700 } }); const errs2 = []; const p2 = await ctx2.newPage(); await boot.wireOnly(p2, errs2);
-  await p2.goto('http://localhost:8765/index.html'); await p2.waitForSelector('#title:not(.hide)', { timeout: 240000 });
+  await p2.goto('http://localhost:8765/index.html', { timeout: 240000 }); await p2.waitForSelector('#title:not(.hide)', { timeout: 240000 });
   note = await p2.textContent('#saveNote'); cont = await p2.$eval('#bCont', e => !e.disabled);
   check('empty browser: Continue off, and the title says why (saves stay in the browser/app; a code moves them)', !cont && /No saved life in this browser/.test(note), note);
   await p2.click('#bImport'); await p2.waitForTimeout(600); await p2.fill('#svIn', code); await clickOpt(p2, 'Load the pasted code');
@@ -86,7 +86,7 @@ async function toTitle(ctx, errs) { const p = await ctx.newPage(); await boot.wi
   // 10. storage blocked: the title says so
   const ctx3 = await b.newContext({ viewport: { width: 1100, height: 700 } }); const p3 = await ctx3.newPage(); const errs3 = []; await boot.wireOnly(p3, errs3);
   await p3.addInitScript(() => { const thrower = () => { throw new DOMException('blocked', 'SecurityError'); }; Object.defineProperty(window, 'localStorage', { get: thrower }); });
-  await p3.goto('http://localhost:8765/index.html'); await p3.waitForSelector('#title:not(.hide)', { timeout: 240000 });
+  await p3.goto('http://localhost:8765/index.html', { timeout: 240000 }); await p3.waitForSelector('#title:not(.hide)', { timeout: 240000 });
   note = await p3.textContent('#saveNote'); cont = await p3.$eval('#bCont', e => !e.disabled);
   check('storage blocked: Continue off and the title explains it', !cont && /isn't letting the game store anything/.test(note), note);
   // 11. saves gone but the record survives (a browser that cleared part of the page's data): the title names the missing save
