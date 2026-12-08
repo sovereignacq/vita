@@ -33,3 +33,4 @@ module.exports = async function boot(opts = {}) {
 // open the game again in the same profile (a closed tab, a crash, a reload): title screen, then Continue
 module.exports.reopen = async function (ctx, errs) { const p = await ctx.newPage(); await wire(p, errs); await p.goto('http://localhost:8765/index.html');
   await p.waitForSelector('#title:not(.hide)', { timeout: 240000 }); await p.waitForFunction(() => !document.getElementById('bCont').disabled, null, { timeout: 60000 }); return p; };
+module.exports.wireOnly = wire; // Phase 4: a page in another browser profile, wired the same way
