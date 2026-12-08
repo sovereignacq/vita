@@ -10,8 +10,11 @@ const checks = []; const check = (what, ok, detail = '') => { checks.push({ what
   await ev(() => { const v = window.__vita;
     // test-script choice (reported): the player's own injury is held at 0 so an officer's arrest or a fight cannot skip hours
     Object.defineProperty(v.S, 'injury', { configurable: true, enumerable: true, get: () => 0, set: () => {} });
-    window._officers = () => v.P.citizens.filter(c => c.job === 'officer' && !c.body && c.alive !== false && !c.inCar && (!c.health || c.health.state === 'ok') && !(c.duty && c.duty.busy) && !(window._usedO || []).includes(c.id));
-    window._civ = () => v.P.citizens.find(c => !c.body && c.alive !== false && c.age > 20 && c.age < 60 && c.job !== 'officer' && !c.inCar && (!c.health || c.health.state === 'ok') && !c.gang && !(window._usedC || []).includes(c.id));
+    const crew0 = new Set(v.LF.units().filter(u => u.kind === 'police').map(u => u.crew[0])); // leave each patrol car's driver free for scene E
+    window._officers = () => v.P.citizens.filter(c => c.job === 'officer' && !crew0.has(c.id) && !c.body && c.alive !== false && !c.inCar && (!c.health || c.health.state === 'ok') && !(c.duty && c.duty.busy) && !(window._usedO || []).includes(c.id));
+    window._civ = () => v.P.citizens.find(c => !c.body && c.alive !== false && c.age > 20 && c.age < 60 && c.job !== 'officer' && !c.inCar && (!c.health || c.health.state === 'ok') && !c.gang && !['Hothead', 'Bruiser', 'Protector', 'Wildcard', 'Stoic'].includes(c.profile) && !(window._usedC || []).includes(c.id));
+    // test-script choice (reported): victims are people who don't square up — a square-up opens the brawl minigame, which waits for
+    // input and would swallow the next scene's punch (that is what failed B and C in the first run, not the officers)
     window._end = () => { for (let i = 0; i < 6 && v.chase(); i++) { const ch = v.chase(); if (ch.w) v.dropFromChase(ch.w); else { ch.t = 99; v.worldStep(.1); } } return !v.chase(); };
     // a clear line in some direction from the player (so the officer isn't standing inside a building)
     window._dirClear = (d) => { const pl = v.player(); for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2, x = pl.x + Math.sin(a) * d, z = pl.z + Math.cos(a) * d; if (v.losClear(pl.x, pl.z, x, z) && !v.M.onRoad(x, z, 0)) return a; } for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2; if (v.losClear(pl.x, pl.z, pl.x + Math.sin(a) * d, pl.z + Math.cos(a) * d)) return a; } return null; };
@@ -24,7 +27,10 @@ const checks = []; const check = (what, ok, detail = '') => { checks.push({ what
       window._S = { vw, ow, o: o.id }; return { d: +Math.hypot(ow.g.position.x - pl.x, ow.g.position.z - pl.z).toFixed(1), los: v.losClear(pl.x, pl.z, ow.g.position.x, ow.g.position.z) }; };
     window._lead = () => { const ch = v.chase(); return ch ? { lead: ch.w ? ch.w.cit.id : null, backup: ch.backup.map(w => w.cit.id), car: !!ch.car, waitCar: !!ch.waitCar } : null; };
   });
-  const punchUntil = async (n, pred) => { for (let i = 0; i < n; i++) { await p.keyboard.press('q'); await p.waitForTimeout(2500); const r = await ev(pred); if (r) return { punches: i + 1, r }; } return { punches: n, r: null }; };
+  // test-script choice (reported): wait until the player is free to punch again. At ~1 fps on software GL the previous punch
+  // animation can still be playing seconds later, and punch() ignores the key while it plays (that, not the officer, failed B before).
+  const ready = async () => { for (let k = 0; k < 40; k++) { if (await ev(() => { const v = window.__vita, pl = v.player(); return !pl.ko && !v.P.busy(pl.g); })) return true; await p.waitForTimeout(500); } return false; };
+  const punchUntil = async (n, pred) => { for (let i = 0; i < n; i++) { await ready(); await p.keyboard.press('q'); await p.waitForTimeout(2500); const r = await ev(pred); if (r) return { punches: i + 1, r }; } return { punches: n, r: null }; };
 
   // A. a walking officer 7 m away, facing the fight, daylight
   let sc = await ev(() => window._scene(7, true, false)); log('A scene', sc);
@@ -48,8 +54,8 @@ const checks = []; const check = (what, ok, detail = '') => { checks.push({ what
   // E. a patrol car: the driver sees an assault ahead of the car on the street
   await ev(() => window._end());
   r = await ev(() => { const v = window.__vita, pl = v.player(); let car = null;
-    for (let i = 0; i < 80 && !car; i++) { v.traffic.update(.5, pl.x, pl.z, 2, [], () => false); car = v.traffic.list.find(c => c.police && c.x != null && c.seats && c.seats[0] != null); }
-    if (!car) return { err: 'no patrol car in traffic' };
+    for (let i = 0; i < 300 && !car; i++) { v.traffic.update(.5, pl.x, pl.z, 2, [], () => false); car = v.traffic.list.find(c => c.police && c.x != null && c.seats && c.seats[0] != null); }
+    if (!car) { const U = v.LF.units().filter(u => u.kind === 'police'); return { err: 'no patrol car in traffic', cars: v.traffic.list.length, police: v.traffic.list.filter(c => c.police).length, units: U.map(u => u.state + ':' + (v.P.citizens[u.crew[0]] && !!v.P.citizens[u.crew[0]].body)).join(' ') }; }
     // the player steps onto the pavement 8 m ahead of the car, a little to the side, and a civilian is next to them
     const fx = Math.sin(car.rot), fz = Math.cos(car.rot); car.halt = true; // stopped at a light: the driver is looking ahead
     const px = car.x + fx * 8 + fz * 3, pz = car.z + fz * 8 - fx * 3; pl.x = px; pl.z = pz; pl.g.position.set(px, pl.g.position.y, pz); pl.rot = Math.atan2(car.x - px, car.z - pz);
