@@ -4,6 +4,8 @@ import { citizens, TRAITS, PROFILES, CARS, carById, parked } from './people.js';
 import { rng, hash2 } from './tex.js';
 import * as N from './nemesis.js';
 import * as EM from './empire.js';
+import * as CO from './coherence.js';
+import { lastCoherence } from './gangs.js';
 
 export const hooks = { notify: () => {}, event: () => {}, feed: () => {}, copSaw: () => {}, say: () => {}, text: () => {}, mail: () => {}, pay: (a, w) => pay(a, w) };
 export const SKILLS = ['Cooking', 'Repair', 'Social', 'Music & Art', 'Driving', 'Street Smarts', 'Tech', 'Marksmanship', 'Hand-to-Hand', 'Movement'];
@@ -318,7 +320,12 @@ export function checkSave(raw) { // -> { ok, d, why }
   if (d.cit != null && !Array.isArray(d.cit)) return { ok: false, why: 'the people record is damaged' };
   return { ok: true, d };
 }
-function applySave(d) { let skipped = 0; for (const c of d.cit || []) { if (!c || !citizens[c.id]) { skipped++; continue; } Object.assign(citizens[c.id], c); }
+// Phase 3 save migration: the saved fields go back on as before; then only people whose saved file breaks a coherence rule
+// get the one conflicting field corrected (coherence.js migrate). The list of changes is kept in S.migrated for the record.
+export let lastMigration = [];
+function applySave(d) { let skipped = 0; const gen = new Map(), ids = [];
+  for (const c of d.cit || []) { if (!c || !citizens[c.id]) { skipped++; continue; } const g = citizens[c.id]; gen.set(c.id, { job: g.job, role: g.role, work: g.work }); ids.push(c.id); Object.assign(g, c); }
+  try { lastMigration = CO.migrate(citizens, ids, gen, { restoreLook: lastCoherence?.restoreLook }); if (lastMigration.length && d.S) { d.S.migrated = (d.S.migrated || []).concat({ v: 'phase3', t: d.S.t, changes: lastMigration.slice(0, 60) }); console.info('[VITA save] coherence migration: ' + lastMigration.length + ' file(s) corrected'); } } catch (e) { console.warn('[VITA save] migration skipped: ' + e.message); }
   for (const id of d.stolen || []) if (parked[id]) parked[id].stolen = true; if (skipped) console.warn('[VITA save] ' + skipped + ' saved people no longer exist in this city build; kept the rest'); return d.S; }
 export function load() { lastLoadError = null; let raw = null; try { raw = localStorage.getItem(SAVE_KEY); } catch (e) { lastLoadError = 'This browser is blocking storage, so the save can\'t be read.'; return null; }
   const r = checkSave(raw); if (r.ok) return applySave(r.d);

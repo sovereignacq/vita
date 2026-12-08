@@ -945,9 +945,9 @@ function wound(t, res) { const c = t.cit, isW = walkers.list.includes(t); if (!i
   else { P.playAct(t.g, 'flinch'); if (isW) { t.flee = 14; t.stop = 0; t.pose = null; } }
   const cop = !!t.cop, kind = fatal ? (cop ? 'Murder of a police officer' : 'Homicide') : (cop ? 'Shooting a police officer' : 'Aggravated assault with a firearm');
   const r = Sim.crime(kind, fatal ? 5 : 4, crimeCtx('the street', { victim: c.id, weapon: true }));
-  { const wp = worldPos(); LF.injure(c, { kind: 'gunshot', zone: res.zone, dmg: fatal ? 9 : c.shot, fatal, by: 'player', inc: r.inc, x: wp.x, z: wp.z }); if (interior && c.down) { c.down.lot = interior.lot.id; c.down.lx = t.g.position.x; c.down.lz = t.g.position.z; } if (down && !fatal) LF.incapacitate(c); if (fatal && t.ko) t.ko.dead = true; } if (cop) { const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; } if (chase) chase.armed = true;
+  { const wp = interior ? worldPos() : t.g.position; /* where the body lies, not where the shooter stands */ LF.injure(c, { kind: 'gunshot', zone: res.zone, dmg: fatal ? 9 : c.shot, fatal, by: 'player', inc: r.inc, x: wp.x, z: wp.z }); if (interior && c.down) { c.down.lot = interior.lot.id; c.down.lx = t.g.position.x; c.down.lz = t.g.position.z; } if (down && !fatal) LF.incapacitate(c); if (fatal && t.ko) t.ko.dead = true; } if (cop) { const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; } if (chase) chase.armed = true;
   if (!fatal) Sim.makeNemesis(c, cop ? 'you shot them on duty' : 'you shot them', 4, { injured: true });
-  if (chase && chase.w === t && down) endChase('down'); const sh = shooters.find(s => s.w === t); if (sh && down) sh.t = 999;
+  if (chase && down && (chase.w === t || chase.backup.includes(t))) dropFromChase(t); const sh = shooters.find(s => s.w === t); if (sh && down) sh.t = 999;
   notify(fatal ? `${c.name} is dead.` : down ? `${c.name} is down, bleeding. They need a hospital.` : `You hit ${c.name} in the ${res.zone === 'limb' ? 'arm' : res.zone}. They run.`, 'bad'); }
 function blood(t) { const m = new THREE.Mesh(new THREE.CircleGeometry(1, 24), bloodMat); m.rotation.x = -Math.PI / 2; m.scale.setScalar(.05); const sc = interior ? interior.scene : scene;
   m.position.set(t.g.position.x, (interior ? .012 : .155), t.g.position.z); sc.add(m); bloodPools.push({ m, t: 0, body: t, sc }); if (bloodPools.length > 14) { const b = bloodPools.shift(); b.sc.remove(b.m); } }
@@ -957,19 +957,30 @@ function tickBlood(dt) { for (let i = bloodPools.length - 1; i >= 0; i--) { cons
 function gunNoise(x, z, g, hit) { const R = 90 * g.loud;
   for (const w of walkers.list) { if (w.ko || (w.ctl && !w.cop)) continue; const d = Math.hypot(w.g.position.x - x, w.g.position.z - z); if (d > R) continue;
     if (w.cop) { if (d < 70) copEngage(w); continue; } const c = w.cit;
-    if (c.gang && c.age >= 18 && d < 40 && ['Hothead', 'Bruiser', 'Wildcard', 'Protector'].includes(c.profile) && !shooters.some(s => s.w === w) && Math.random() < .55) { startShooter(w, false); continue; }
+    if (c.gang && c.age >= 18 && d < 40 && ['Hothead', 'Bruiser', 'Wildcard', 'Protector'].includes(c.profile) && !shooters.some(s => s.w === w) && Math.random() < .55 && startShooter(w, false)) continue;
     if (!shooters.some(s => s.w === w)) { w.flee = 10 + Math.random() * 6; w.stop = 0; w.pose = null; } }
   if (interior) for (const p of interior.people) if (!p.ko) P.playAct(p.g, 'flinch');
   if (!hit && performance.now() - lastShotsCase > 25000) { lastShotsCase = performance.now(); Sim.crime('Shots fired', 3, crimeCtx('the street')); if (chase) chase.armed = true; } }
-function startShooter(w, cop) { GN.holdGun(w.g, cop ? 'g19' : ['g19', 'g19', 'j642', 'm9'][w.cit.id % 4]); shooters.push({ w, cop, t: 0, cd: .7 + Math.random() * .9 }); }
-function copEngage(w) { if (chase && chase.w === w) chase.armed = true; if (!shooters.some(s => s.w === w)) startShooter(w, true); }
+// ---------- NPC combat (Phase 3 §4): a shot needs a person who is here, awake, able, on their feet and holding a gun they own ----------
+// combatOK is the one gate every NPC attack passes: it is checked when combat starts, every frame it continues, and again
+// for the shot itself. A person who goes down, is loaded into an ambulance, leaves the world, is hurt on duty, or no
+// longer carries a gun stops at once: the gun model comes off their hand and stays in their inventory (it can be looted).
+const combatOK = w => { const c = w && w.cit; return !!c && walkers.list.includes(w) && !w.ko && !!w.g.parent && c.alive !== false && LF.canAct(c) && !(c.duty && c.duty.state === 'injured') && !!LF.sidearm(c) && !interior; };
+function startShooter(w, cop) { if (!combatOK(w) || shooters.some(s => s.w === w)) return false; if (!GN.holdGun(w.g, LF.sidearm(w.cit))) return false; shooters.push({ w, cop, t: 0, cd: .7 + Math.random() * .9 }); return true; }
+function copEngage(w) { if (!combatOK(w)) return; if (chase && chase.w === w) chase.armed = true; startShooter(w, true); }
+// stand someone down: no more attacks scheduled, the gun goes back in the holster/pocket, the aim pose ends
+function standDown(s) { const w = s.w; GN.dropGun(w.g); if (walkers.list.includes(w) && !w.ko) { w.pose = null; w.stop = 0; if (!s.cop) w.flee = 8; } }
+function clearShooters() { for (const s of shooters) standDown(s); shooters.length = 0; }
 function updateShooters(dt) { for (let i = shooters.length - 1; i >= 0; i--) { const s = shooters[i], w = s.w; s.t += dt; s.cd -= dt;
-    if (!walkers.list.includes(w) || w.ko || interior || s.t > (s.cop ? 90 : 25)) { if (walkers.list.includes(w) && !w.ko) { w.pose = null; w.stop = 0; if (!s.cop) w.flee = 8; } GN.dropGun(w.g); shooters.splice(i, 1); continue; }
+    if (!combatOK(w) || !w.g.userData.gun || s.t > (s.cop ? 90 : 25)) { standDown(s); shooters.splice(i, 1); continue; }
     const tx = driving ? driving.mesh.position.x : player.x, tz = driving ? driving.mesh.position.z : player.z, dx = tx - w.g.position.x, dz = tz - w.g.position.z, d = Math.hypot(dx, dz);
     if (!w.ctl) { w.stop = 1.5; w.face = { r: Math.atan2(dx, dz), t: 1 }; } w.pose = 'aim';
     const threat = !s.cop || GN.drawn() || performance.now() - lastFireMs < 5000; // police hold fire once your gun is away
     if (s.cd <= 0 && threat && d < 48 && losClear(w.g.position.x, w.g.position.z, tx, tz)) { s.cd = (s.cop ? 1 : 1.4) + Math.random() * .9; npcShot(w, d, tx, tz); } } }
-function npcShot(w, d, tx, tz) { w.g.updateMatrixWorld(true); const mz = GN.muzzleWorld(w.g, _mz2) || _mz2.set(w.g.position.x, 1.35, w.g.position.z); flashAt(mz, .8); A.gunshot(1, d);
+let ghostShots = 0, orphanCtl = 0; // shots refused at the trigger (owner not fit, or the muzzle not on the owner's body): should stay 0
+function npcShot(w, d, tx, tz) { if (!combatOK(w)) { ghostShots++; return; } w.g.updateMatrixWorld(true); const mz = GN.muzzleWorld(w.g, _mz2);
+  // the shot comes out of the gun in this person's hand, or not at all: no fallback point, no muzzle away from the body
+  if (!mz || Math.hypot(mz.x - w.g.position.x, mz.z - w.g.position.z) > 1.6) { ghostShots++; return; } flashAt(mz, .8); A.gunshot(1, d);
   const p = Math.max(.04, (w.cop ? .3 : .2) * (1 - d / 55)) * (!driving && player.spd > 3 ? .6 : 1) * (driving ? .5 : 1), hit = Math.random() < p;
   tracerTo(mz, new THREE.Vector3(tx + (hit ? 0 : (Math.random() - .5) * 2.4), hit ? 1.2 : .2 + Math.random() * 1.6, tz + (hit ? 0 : (Math.random() - .5) * 2.4))); if (hit) playerShot(w); }
 function playerShot(w) { const dmg = .9 + Math.random() * .9; S.injury += dmg; S.stats.Condition = Math.max(0, S.stats.Condition - dmg * 2); shake = .7; A.sfx('bad');
@@ -980,7 +991,7 @@ function playerShot(w) { const dmg = .9 + Math.random() * .9; S.injury += dmg; S
 function gunFrame(dt) { if (driving && S.gunSel >= 0) { S.gunSel = -1; refreshGunHand(); }
   aimTarget = GN.drawn() && !driving ? pickAim() : null; tryFire(dt);
   if (flashT > 0) { flashT -= dt; if (flashT <= 0) flashL.intensity = 0; } if (tracer.material.opacity > 0) tracer.material.opacity = Math.max(0, tracer.material.opacity - dt * 9);
-  if (!interior) updateShooters(dt); tickBlood(dt);
+  if (!interior) updateShooters(dt); else if (shooters.length) clearShooters(); tickBlood(dt); // inside, the street's gunfight stands down
   const lm = $('lockMark'); if (aimTarget) { _lp.set(aimTarget.g.position.x, 1.3 * aimTarget.g.scale.y, aimTarget.g.position.z).project(camera); if (_lp.z < 1) { lm.style.display = ''; lm.style.left = ((_lp.x + 1) / 2 * innerWidth) + 'px'; lm.style.top = ((1 - _lp.y) / 2 * innerHeight) + 'px'; } else lm.style.display = 'none'; } else lm.style.display = 'none';
   // a drawn gun in public: people back away; an officer who sees it acts
   brandishT -= dt; if (GN.drawn() && !interior && brandishT <= 0) { brandishT = 1.5;
@@ -1108,7 +1119,7 @@ async function arrest(c, voluntary) {
 let chase = null; const rl = { pf: null, k: null, cool: 0 };
 function copWant() { if (interior) return 0; const [r, c] = M.toCell(player.x, player.z); const w = M.ZONES[M.zoneAt(r, c)]?.wealth ?? .4; const h = Sim.hourOf();
   return w < .25 ? (h > 9 && h < 21 ? 1 : 0) : w > .6 ? 2 : 1; } // Ash Courts gets thin coverage, downtown gets more
-function nearestCop(x, z, r = 40) { let best = null, bd = r; for (const w of walkers.list) if (w.cop && !w.ko && !w.ctl) { const d = Math.hypot(w.g.position.x - x, w.g.position.z - z); if (d < bd) { bd = d; best = { w }; } }
+function nearestCop(x, z, r = 40) { let best = null, bd = r; for (const w of walkers.list) if (w.cop && !w.ko && !w.ctl && LF.canAct(w.cit) && !(w.cit.duty && w.cit.duty.state === 'injured')) { const d = Math.hypot(w.g.position.x - x, w.g.position.z - z); if (d < bd) { bd = d; best = { w }; } }
   for (const c of traffic.list) if (c.police && c.x != null && !c.halt) { const d = Math.hypot(c.x - x, c.z - z); if (d < bd) { bd = d; best = { car: c }; } } return best; }
 const surname = c => c.name.split(' ').slice(-1)[0];
 const copFit = w => w && w.cop && !w.ko && walkers.list.includes(w) && LF.canAct(w.cit) && !(w.cit.duty && w.cit.duty.state === 'injured');
@@ -1121,8 +1132,11 @@ Sim.hooks.copSaw = (cs, cop) => { const more = cop.more || [];
   w.ctl = true; w.cur = 0; w.goal = null; chase = { w, backup: [], cs: [cs], t: 0, car: cop.car || null, lost: 0, stun: cop.stun ?? .6, cool: 0, why: cop.why }; for (const m of more) joinChase(m); A.sfx('bad');
   if (!cop.quiet) notify(cop.why === 'warrant' ? `Officer ${surname(w.cit)} has seen you. “${S.name}! Police — stay where you are.”` : `Officer ${surname(w.cit)} saw that. “Police! Stop right there!”`, 'bad'); };
 // one officer out of the chase (knocked down, hurt, gone): the next one takes the lead
-function dropFromChase(w) { if (!chase) return; const i = chase.backup.indexOf(w); if (i >= 0) { chase.backup.splice(i, 1); if (walkers.list.includes(w) && !w.ko) { walkers.release(w); w.ctl = false; } return; }
-  if (chase.w !== w) return; const next = chase.backup.find(copFit); if (next) { chase.backup.splice(chase.backup.indexOf(next), 1); chase.w = next; chase.cool = Math.max(chase.cool, .8); if (w.ko) w.ctl = false; return; } endChase('down'); }
+// A walker the chase lets go of is handed back to the street at once: on their feet → re-anchored on the sidewalk where
+// they stand; on the ground → control released (people.js re-anchors them when they get up). Never left under control.
+function unclaim(w) { if (!walkers.list.includes(w)) { w.ctl = false; return; } if (!w.ko) walkers.release(w); w.ctl = false; w.cur = 0; }
+function dropFromChase(w) { if (!chase) return; const i = chase.backup.indexOf(w); if (i >= 0) { chase.backup.splice(i, 1); unclaim(w); return; }
+  if (chase.w !== w) return; const next = chase.backup.find(copFit); if (next) { chase.backup.splice(chase.backup.indexOf(next), 1); chase.w = next; chase.cool = Math.max(chase.cool, .8); unclaim(w); return; } endChase('down'); }
 function endChase(why) { if (!chase) return; const { w, car } = chase; for (const b of chase.backup || []) if (walkers.list.includes(b)) { if (b.ko) b.ctl = false; else { walkers.release(b); b.ctl = false; } b.cur = 0; } chase = null;
   if (w && walkers.list.includes(w)) { if (w.ko) w.ctl = false; else { walkers.release(w); w.ctl = false; } w.cur = 0;
     // the officer walks back and gets in; the car stays stopped and secured until someone is behind the wheel
@@ -1151,8 +1165,10 @@ function updatePolice(dt) {
   if (dMin > 65 || (driving && dMin > 22 && chase.t > 2) || chase.t > 75 || chase.lost > 8) { for (const c of chase.cs) c.ev += 1.5; endChase('lost'); } }
 // the player puts an officer on the ground: a crime with a victim who saw your face, lying next to a car that stays put
 function koOfficer(w) { const bx = w.px - player.x, bz = w.pz - player.z, bl = Math.hypot(bx, bz) || 1; P.playAct(player.g, 'punch'); w.goal = null; P.knock(w, bx / bl * 2, bz / bl * 2, 1.4, { spin: -3, down: 3 }); dropFromChase(w); w.ctl = false; shake = .5; A.sfx('bad');
-  const r = Sim.crime('Assaulting a police officer', 4, crimeCtx('the street', { victim: w.cit.id })); LF.note(w.cit, 'saw who hit them', { kind: 'victim', perp: S.masked ? 'desc:' + N.description().key : 'player', inc: r.inc });
-  LF.injure(w.cit, { kind: 'blunt', ko: true, by: 'player', inc: r.inc, x: w.px, z: w.pz }); const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; Sim.makeNemesis(w.cit, 'you assaulted them on duty', 4, { injured: true }); notify('The officer goes down. That will follow you.', 'bad'); return r; }
+  // did they see who hit them? Only if the player was in front of them (a punch that turned them, a fight, a chase all do)
+  const seen = (() => { const a = Math.atan2(player.x - w.px, player.z - w.pz) - (w.rot ?? w.g.rotation.y); return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < 1.92; })();
+  const r = Sim.crime('Assaulting a police officer', 4, crimeCtx('the street', { victim: w.cit.id })); LF.note(w.cit, seen ? 'saw who hit them' : 'was hit from behind; never saw who', { kind: 'victim', perp: seen ? (S.masked ? 'desc:' + N.description().key : 'player') : null, inc: r.inc });
+  LF.injure(w.cit, { kind: 'blunt', ko: true, by: 'player', seen, inc: r.inc, x: w.px, z: w.pz }); const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; Sim.makeNemesis(w.cit, 'you assaulted them on duty', 4, { injured: true }); notify('The officer goes down. That will follow you.', 'bad'); return r; }
 // The open stop panel belongs to the officer who made the stop. If that officer leaves the world (streamed out, downed, called
 // away) or the chase ends, the panel closes on its own: no stale prompt, and no arrest without an officer present.
 let stopTok = null;
@@ -1187,7 +1203,7 @@ function ranRed(x, z) { rl.cool = 10; const fine = 120; const cop = chase ? null
 // ---------- Grudges on the street (§23): they live their own lives; when your paths cross, they react as themselves ----------
 let grudgeT = 0; const confronts = [];
 function stepConfronts(dt) { for (let i = confronts.length - 1; i >= 0; i--) { const f = confronts[i], w = f.w; f.t += dt;
-    if (!walkers.list.includes(w) || w.ko) { confronts.splice(i, 1); continue; }
+    if (!walkers.list.includes(w) || w.ko) { w.ctl = false; confronts.splice(i, 1); continue; }
     if (f.done != null) { f.done -= dt; if (f.done <= 0) { walkers.release(w); walkers.turnBack(w); confronts.splice(i, 1); } continue; }
     const dx = player.x - w.px, dz = player.z - w.pz, dd = Math.hypot(dx, dz) || 1, sp = f.act === 'shove' ? 3.2 : 1.7; w.rot = Math.atan2(dx, dz);
     if (dd > 1.5 && f.t < 12 && !interior && !driving) { const q = { x: w.px + dx / dd * sp * dt, z: w.pz + dz / dd * sp * dt }; W.collide(q, .35); w.px = q.x; w.pz = q.z; w.cur = sp; continue; }
@@ -1722,6 +1738,19 @@ LF.host.body = (c, what) => { const w = walkerOf(c);
   if (interior) { const ip = interior.people.find(p => p.cit === c); if (ip && (what === 'loaded' || what === 'recovered')) { interior.scene.remove(ip.g); interior.people.splice(interior.people.indexOf(ip), 1); } } };
 // streaming: a body may not get up while life.js says it can't; bodies near the player are put back where they lay
 P.WH.held = c => LF.isDown(c);
+// Back on their feet (Phase 3 §5): every combat schedule, chase slot, confrontation and unit job they held before going
+// down is gone; what they do next is read from their file now — health, duty, what they can see — not resumed.
+P.WH.up = w => { const c = w.cit; const k = shooters.findIndex(s => s.w === w); if (k >= 0) { standDown(shooters[k]); shooters.splice(k, 1); }
+  if (chase && (chase.w === w || chase.backup.includes(w))) dropFromChase(w); for (let i = confronts.length - 1; i >= 0; i--) if (confronts[i].w === w) confronts.splice(i, 1);
+  w.ctl = false; w.radioed = false; const a = c.health && c.health.assess, D = LF.dials(c);
+  if (w.cop && c.duty && c.duty.state === 'injured') { w.flee = 0; for (const v of unitVis.values()) { const i = v.crew.indexOf(w); if (i >= 0) v.crew.splice(i, 1); } w.crew = null; return; } // off the unit: lifeFrame runs their recovery
+  if (a && a.attackerNear) { if (D.nerve < .6) { w.flee = 10; return; } w.flee = 0; w.stop = 5; w.face = { r: Math.atan2(player.x - w.px, player.z - w.pz), t: 5 }; return; } // the one who did it is right there
+  w.flee = 0; w.stop = 3 + Math.random() * 4; w.pose = null; }; // dazed: a moment to gather themselves before anything else
+// What someone lying here can perceive when they come to: the player only if close, in their line of sight and in front of
+// them; officers standing nearby. Not drawn (far away) → null: life.js then knows only what is in the person's file.
+LF.host.around = c => { const w = walkerOf(c); if (!w) return null; const x = w.ko ? w.ko.cx : w.px, z = w.ko ? w.ko.cz : w.pz; const d = Math.hypot(player.x - x, player.z - z);
+  const seen = !interior && d < 30 && losClear(x, z, player.x, player.z); let officers = 0; for (const q of walkers.list) if (q !== w && q.cop && !q.ko && Math.hypot(q.g.position.x - x, q.g.position.z - z) < 25) officers++;
+  return { attacker: seen ? { seen, d } : null, officers }; };
 P.WH.bodies = (x, z, r) => { const out = []; for (const id of LF.L().active) { const c = citizens[id]; if (c && c.down && !c.down.lot && !c.body && LF.isDown(c) && Math.hypot(c.down.x - x, c.down.z - z) < r) out.push(c); } return out; };
 // every car has a driver: a citizen who lives within a couple of km, or a precinct's patrol unit
 P.TH.driver = (x, z) => { for (let k = 0; k < 40; k++) { const c = citizens[(Math.random() * citizens.length) | 0];
@@ -1798,6 +1827,8 @@ function lifeSkip(mins) { for (const u of LF.units()) { const v = unitVis.get(u.
 // what people near the player notice on their own: a body on the ground, an officer who remembers your face
 let lifeT = 0;
 function lifeFrame(dt) { LF.update(dt); unitFrame(dt); lifeT -= dt; if (lifeT > 0) return; lifeT = 1;
+  // nobody stays under a controller that no longer holds them (Phase 3: the frozen, still-armed officer at a knockdown spot)
+  for (const w of walkers.list) if (w.ctl && !(chase && (chase.w === w || chase.backup.includes(w))) && !confronts.some(f => f.w === w)) { orphanCtl++; unclaim(w); }
   if (interior) return;
   for (const w of walkers.list) { const c = w.cit;
     // bodies: whoever walks past and sees one may call it in
@@ -1807,7 +1838,7 @@ function lifeFrame(dt) { LF.update(dt); unitFrame(dt); lifeT -= dt; if (lifeT > 
     // someone who ran over to help and is kneeling by a bleeding person puts pressure on the wound
     if (w.goal && w.goal.pose === 'kneel' && Math.hypot(w.goal.x - w.px, w.goal.z - w.pz) < 1.4) { for (const q of walkers.list) if (q.ko && q.cit.health && q.cit.health.bleed != null && Math.hypot(q.ko.cx - w.goal.lx, q.ko.cz - w.goal.lz) < 2.5) LF.firstAid(q.cit, c.id); }
     // an officer hurt on duty doesn't go back to patrol: radio it in, then leave the street
-    if (w.cop && c.duty && c.duty.state === 'injured' && !w.goal) { if (!w.radioed) { w.radioed = true; w.goal = { x: w.px, z: w.pz, r: 50, pose: 'phone', t: 25 }; } else { let best = null, bd = 80; for (const L of W.nearby(W.world.doorGrid, w.px, w.pz)) { const d = Math.hypot(L.door.x - w.px, L.door.z - w.pz); if (d < bd) { bd = d; best = L; } } w.goal = best ? { x: best.door.x, z: best.door.z, r: .9, enter: true, t: 60 } : { x: w.px, z: w.pz, r: 50, pose: 'phone', t: 30 }; } continue; }
+    if (w.cop && c.duty && c.duty.state === 'injured' && !w.goal) { injuredOfficer(w); continue; } // recovery, by phase (life.js owns the phase)
     // recognition: an officer (or anyone you hurt) who sees the face they remember acts on it
     if (w.cop && !chase && !driving) { const d = Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z); if (d > 28 || !losClear(w.g.position.x, w.g.position.z, player.x, player.z)) continue;
       // a warrant photo goes out to every shift: an officer close enough to see your face may know it (not through a mask)
@@ -1816,6 +1847,16 @@ function lifeFrame(dt) { LF.update(dt); unitFrame(dt); lifeT -= dt; if (lifeT > 
       if (m) { m.acted = S.t; const I = LF.incById(m.inc); let cs = I && I.caseId != null ? S.cases.find(x => x.id === I.caseId) : null;
         if (!cs) cs = S.cases.filter(x => !x.closed && /police officer/i.test(x.kind)).pop(); if (cs) { cs.ev += 2; cs.named = cs.named || key === 'player'; Sim.hooks.copSaw(cs, { w }); notify(`Officer ${surname(c)} knows you — the one who put them down.`, 'bad'); } } } } }
 
+// An officer hurt on duty (Phase 3 §5). While they wait for help they stay where they came to: radio first, then wait,
+// watching the attacker if they can see them and keeping their distance; they do not chase, fight or patrol. Once
+// treated and released (off duty injured) or returning to duty, they leave the street; life.js puts them back on shift.
+function injuredOfficer(w) { const c = w.cit, ph = LF.dutyPhase(c);
+  if (['incapacitated', 'requesting assistance', 'awaiting medical', 'receiving medical help'].includes(ph)) {
+    const pd = Math.hypot(player.x - w.px, player.z - w.pz), sees = !interior && pd < 30 && losClear(w.px, w.pz, player.x, player.z);
+    if (sees && pd < 5) { w.goal = { x: w.px + (w.px - player.x) / pd * 5, z: w.pz + (w.pz - player.z) / pd * 5, r: .8, t: 4 }; return; }
+    w.goal = { x: w.px, z: w.pz, r: 50, pose: w.radioed ? null : 'phone', t: w.radioed ? 8 : 20, ...(sees ? { lx: player.x, lz: player.z } : {}) }; w.radioed = true; return; }
+  let best = null, bd = 80; for (const L of W.nearby(W.world.doorGrid, w.px, w.pz)) { const d = Math.hypot(L.door.x - w.px, L.door.z - w.pz); if (d < bd) { bd = d; best = L; } }
+  w.goal = best ? { x: best.door.x, z: best.door.z, r: .9, enter: true, t: 60 } : { x: w.px, z: w.pz, r: 50, pose: 'phone', t: 30 }; }
 function sceneOfficer(w) { const u = LF.units().find(q => q.id === w.crew); const I = u && u.inc != null ? LF.incById(u.inc) : null;
   if (!I || !I.open || I.perp !== 'player' || !['onscene', 'securing'].includes(u.state)) { w.sceneT = 0; return; } w.sceneT = (w.sceneT || 0) + 1;
   const X = w.g.position.x, Z = w.g.position.z, dp = Math.hypot(X - player.x, Z - player.z); if (w.sceneT < 5 || dp > 45 || !losClear(X, Z, player.x, player.z)) return;
@@ -1845,7 +1886,7 @@ function lootPanel(w) { const c = w.cit, dead = c.alive === false, inv = LF.inve
 let collapsing = false;
 async function collapse() { if (collapsing) return; collapsing = true; if (driving) exitCar(); if (interior) exitLot(); const h = M.nearestLot(player.x, player.z, L => L.type === 'hospital' || L.type === 'clinic'); await skip(12 * 60, `You collapsed. You wake up at ${h.name}.`); S.stats.Condition = 5; S.injury = Math.round(S.injury * .5 * 10) / 10; S.misc.treated = { day: Sim.dayIndex() }; S.ill = 0; S.needs.hunger = 55; S.needs.warmth = 90; S.needs.energy = 60; player.x = h.door.x + h.door.nx * 2; player.z = h.door.z + h.door.nz * 2; notify('Care was free. The time wasn\'t.', 'warn'); collapsing = false; }
 frame();
-window.__vita = { places: () => places(), losClear: (a, b, c, d) => losClear(a, b, c, d), copStop: () => chase && copStop, autosaveSig: () => invSignature(), worldStep: (dt, n = 1) => { for (let i = 0; i < n; i++) worldStep(dt); }, wound: (t, r) => wound(t, r), koOfficer: w => koOfficer(w), breakIn: L => breakIn(L), hitPed: (w, d, lx) => hitPedestrian(w, d, lx), computePrompt: () => computePrompt(), boarding, LF, lifeFrame: d => lifeFrame(d), unitVis, lootPanel, nearestBody, burglePanel, containerPanel, worldPos, get S() { return S; }, N, GG, EM, GN, cycleGun, gunCounter, streetGuns, setFire: v => { fireHeld = v; }, punch: () => punch(), doAct: a => doAct(a), aim: () => aimTarget, seam: () => seam, shooters: () => shooters, get yaw() { return yaw; }, set yaw(v) { yaw = v; }, connectPanel, burnerOpen: () => { $("phone").classList.remove("hide"); openApp("Burner"); }, bizFront, showHelp, toggleSheet, buyFrom, toggleMask, crimeCtx, nearestCop, ranRed, carjack, chase: () => chase, pad, M, Sim, P, W, PR, SG, scene, renderer, camera, get camFocus() { return camFocus; }, player: () => player, setSpeed, enterLot, tryEnter, runMini, interior: () => interior, ST, talk: c => talkTo(c), exitLot: () => exitLot(), walkers, traffic, parked: () => parkedMeshes, carMesh: () => carMesh, driving: () => driving, step: dt => updatePlayer(dt), input, stick, enterOwn: () => enterCar('own'), exitCar: () => exitCar(), giveCar: id => { S.car = { spec: id || P.CARS[3].id, color: 0xd62828, fuel: 1, damage: 0 }; spawnOwnCar(); }, hitPed: (w, v) => hitPedestrian(w, { v, rot: Math.atan2(w.g.position.x - player.x, w.g.position.z - player.z), data: {} }, 0) };
+window.__vita = { places: () => places(), losClear: (a, b, c, d) => losClear(a, b, c, d), copStop: () => chase && copStop, autosaveSig: () => invSignature(), worldStep: (dt, n = 1) => { for (let i = 0; i < n; i++) worldStep(dt); }, wound: (t, r) => wound(t, r), koOfficer: w => koOfficer(w), breakIn: L => breakIn(L), hitPed: (w, d, lx) => hitPedestrian(w, d, lx), computePrompt: () => computePrompt(), boarding, LF, lifeFrame: d => lifeFrame(d), unitVis, lootPanel, nearestBody, burglePanel, containerPanel, worldPos, get S() { return S; }, N, GG, EM, GN, cycleGun, gunCounter, streetGuns, setFire: v => { fireHeld = v; }, punch: () => punch(), doAct: a => doAct(a), aim: () => aimTarget, seam: () => seam, shooters: () => shooters, gunStep: dt => gunFrame(dt), combatOK: w => combatOK(w), integrity: () => ({ ghostShots, orphanCtl, shooters: shooters.length, ctl: walkers.list.filter(w => w.ctl).length, orphans: walkers.list.filter(w => w.ctl && !(chase && (chase.w === w || chase.backup.includes(w))) && !confronts.some(f => f.w === w)).length }), injuredOfficer: w => injuredOfficer(w), gunNoise: (x, z, loud = 1) => gunNoise(x, z, { loud }, false), dropFromChase: w => dropFromChase(w), joinChase: w => joinChase(w), get yaw() { return yaw; }, set yaw(v) { yaw = v; }, connectPanel, burnerOpen: () => { $("phone").classList.remove("hide"); openApp("Burner"); }, bizFront, showHelp, toggleSheet, buyFrom, toggleMask, crimeCtx, nearestCop, ranRed, carjack, chase: () => chase, pad, M, Sim, P, W, PR, SG, scene, renderer, camera, get camFocus() { return camFocus; }, player: () => player, setSpeed, enterLot, tryEnter, runMini, interior: () => interior, ST, talk: c => talkTo(c), exitLot: () => exitLot(), walkers, traffic, parked: () => parkedMeshes, carMesh: () => carMesh, driving: () => driving, step: dt => updatePlayer(dt), input, stick, enterOwn: () => enterCar('own'), exitCar: () => exitCar(), giveCar: id => { S.car = { spec: id || P.CARS[3].id, color: 0xd62828, fuel: 1, damage: 0 }; spawnOwnCar(); }, hitPed: (w, v) => hitPedestrian(w, { v, rot: Math.atan2(w.g.position.x - player.x, w.g.position.z - player.z), data: {} }, 0) };
 
 // ---------- Story hooks, quick bar, audio unlock ----------
 document.querySelectorAll('#quick [data-q]').forEach(b => b.onclick = () => { A.sfx('click'); ({ p: togglePhone, m: toggleBigMap, c: toggleSheet, h: showHelp })[b.dataset.q](); });

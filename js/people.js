@@ -415,7 +415,9 @@ export class Walkers {
         // a body that stays down stays in the world: its place is written to the citizen's record
         if (w.ko && w.ko.phase === 'down' && held) w.cit.down = { x: w.ko.cx, z: w.ko.cz, rot: w.g.rotation.y, lie: w.ko.lie, side: w.ko.side, uniform: w.cop || undefined };
         if (w.ko && Math.hypot(w.g.position.x - px, w.g.position.z - pz) > 235) { if (held) w.cit.down = { x: w.ko.cx, z: w.ko.cz, rot: w.g.rotation.y, lie: w.ko.lie ?? -Math.PI / 2, side: w.ko.side || 1, uniform: w.cop || undefined }; this.remove(i); continue; } // unloaded, not deleted
-        if (r === 'up') { w.cit.down = null; const p = this.pathPos(w); w.off = { x: w.g.position.x - p.x, z: w.g.position.z - p.z }; w.px = w.g.position.x; w.pz = w.g.position.z; w.rot = w.g.rotation.y; w.flee = 7; w.stop = 0; }
+        // back on their feet: anchored to the sidewalk where they stand (not where they were walking before), free of any
+        // controller that held them before they went down, nothing stale (goal, door, pose); then the game re-reads their state
+        if (r === 'up') { w.cit.down = null; w.px = w.g.position.x; w.pz = w.g.position.z; w.rot = w.g.rotation.y; this.release(w); w.goal = null; w.enter = null; w.pose = null; w.face = null; w.flee = 7; w.stop = 0; WH.up(w); }
         if (w.ko || Math.hypot(w.g.position.x - px, w.g.position.z - pz) < 220) continue; }
       if (w.ctl) { w.g.position.set(w.px, .14, w.pz); w.g.rotation.y = w.rot; w.phase += gaitRate(w.cur || 0) * dt; animateHuman(w.g, w.phase, w.cur || 0, dt, w.pose); continue; } // game.js steers them
       if (w.cop && w.flee > 0) w.flee = 0;
@@ -498,7 +500,7 @@ export const LANE = 2.4, PARK = 4.9;
 // cars are precinct units on patrol. release() hands the seat back when a car leaves the bubble.
 // Walkers ask the shared state whether a body may get up (held: unconscious, critical, dead and not yet collected) and
 // which bodies lie near the player but aren't drawn (bodies: streamed back in from their records).
-export const WH = { held: cit => false, bodies: (x, z, r) => [] };
+export const WH = { held: cit => false, bodies: (x, z, r) => [], up: w => {} }; // up: someone got back on their feet — the game decides what they do now
 export const TH = { driver: (x, z) => null, adoptPolice: (x, z) => null, release: c => { for (const id of c.seats || []) if (id != null && citizens[id] && citizens[id].inCar === c.id) citizens[id].inCar = null; } };
 export class Traffic {
   constructor(scene) { this.scene = scene; this.list = []; this.ids = 0; this.primed = false; this.last = null; }
