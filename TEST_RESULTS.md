@@ -110,6 +110,13 @@ All in the new `tests/phase3.cjs`; no existing test or assertion was changed.
 
 No per-frame work was added except the once-a-second orphan sweep (a scan of the near walkers) and the shooters' `combatOK` check.
 
+### 6. Published artifact: 1796700742-0656
+- Published from commit `c887415` with 6 game files changed (`js/coherence.js` new; `game.js`, `gangs.js`, `life.js`, `people.js`, `sim.js`).
+- Every served file's sha256 was read back with `list_files` and compared with the repo: **27/27 match**. `index.html` and the 5 `assets/*.js` are byte-identical to 1796673153-086e.
+- **NOT RUN:** a look at the published build in the artifact viewer. The engine loads from a CDN that this session's network does not reach
+  (recorded earlier), so it could not show gameplay. The startup path (`index.html`) did not change in this build.
+- Real-device play of this build: **NOT RUN** (the user's manual checklist, DEVELOPMENT_LOG.md).
+
 ## Earlier: startup crash fix (December 7, 2026)
 
 ### 1. Crash evidence: before and after (same container, same method)

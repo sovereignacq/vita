@@ -6,11 +6,11 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
 
 ---
 
-## @@VERSION@@ — Phase 3: NPC combat state, officer recovery, faction-aware witnesses, character coherence
-- **Date:** December 8, 2026, @@TIME@@ UTC
-- **Commits on `develop`:** @@COMMITS@@. **Rollback checkpoint:** `cab8856` (live build before this one, local tag
+## 1796700742-0656 — Phase 3: NPC combat state, officer recovery, faction-aware witnesses, character coherence
+- **Date:** December 8, 2026, 03:32 UTC
+- **Commits on `develop`:** `4d0f0c5` (game fixes and new tests), `e6e0e9f` (records and test diagnostics), `c887415` (legacy regression record; the published build). **Rollback checkpoint:** `cab8856` (live build before this one, local tag
   `checkpoint-v1796673153-086e`); local tag `checkpoint-pre-phase3` = `2675d3e` (records only, same game files as `cab8856`).
-- **Checkpoint of this build:** commit @@BUILD@@, local tag `checkpoint-v@@VERSION@@`.
+- **Checkpoint of this build:** commit `c887415`, local tag `checkpoint-v1796700742-0656`.
 - **Before this:** the user's real-device acceptance of 1796673153-086e passed all 17 checks (recorded in DEVELOPMENT_LOG.md;
   VITA-BUG-0060 stays Open for desktop GPU, other devices and long sessions).
 - **Fixed (reported by the user):**

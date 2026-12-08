@@ -17,13 +17,13 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 
 | Item | Value |
 |---|---|
-| Live artifact version | **1796673153-086e** (commit `cab8856`): crash fix VITA-BUG-0044 + guard fix VITA-BUG-0061 |
-| Previous versions | 1796671549-df56 (`b05318a`, crash fix); 1796620710-48f9 (`a88039f`, had the crash). Full list: `CHANGELOG.md` |
-| Current priority | **Waiting for the user's real-device acceptance test results on 1796673153-086e.** No new major phase until they arrive. VITA-BUG-0060 stays Open until real devices confirm reliable startup and gameplay |
-| Rollback checkpoint | live build `cab8856` (local tag `checkpoint-v1796673153-086e`); previous `b05318a` (`checkpoint-v1796671549-df56`); before the crash fix `a88039f` (`checkpoint-v1796620710-48f9`) |
+| Live artifact version | **1796700742-0656** (commit `c887415`): Phase 3, NPC combat state, officer recovery, faction-aware witnesses, character coherence (VITA-BUG-0062 to 0072, 0074) |
+| Previous versions | 1796673153-086e (`cab8856`, passed the user's 17 real-device checks); 1796671549-df56 (`b05318a`, crash fix); 1796620710-48f9 (`a88039f`, had the crash). Full list: `CHANGELOG.md` |
+| Current priority | **The user's manual acceptance of the Phase 3 build 1796700742-0656** (checklist in the latest session entry). Then VITA-BUG-0073. VITA-BUG-0060 stays Open for desktop GPU, other devices and long sessions |
+| Rollback checkpoint | live build `c887415` (local tag `checkpoint-v1796700742-0656`); previous live build `cab8856` (`checkpoint-v1796673153-086e`, the one to roll back to); `b05318a` (`checkpoint-v1796671549-df56`); before the crash fix `a88039f` (`checkpoint-v1796620710-48f9`) |
 | GitHub | `main` = production (the published build), `develop` = development; both pushed at the end of each session. Tags are local only (proxy 403) |
 | Open bugs | see `KNOWN_ISSUES.md` (Open section) |
-| Next steps | resume from the user's test results (see the latest session entry, "Resume point") → triage and fix → republish. Phase B only after acceptance |
+| Next steps | the user runs the Phase 3 manual checklist → triage any reports (new IDs from VITA-BUG-0076) → fix VITA-BUG-0073 → Phase B hardening |
 
 ---
 
@@ -119,7 +119,7 @@ Open, not fixed (out of scope):
   - scenarios 57/57; phase2 mobile 16/16;
   - phase2 desktop 61/61 on the third run: runs 1–2 each had a different intermittent failure; each check passed in the other runs;
   - startup 10/11, then T7 alone 3/3; old save from the live build `cab8856` loads intact;
-  - legacy scripts: see TEST_RESULTS.
+  - legacy diagnostic scripts 17/17 exited 0 with 0 page errors (they print diagnostics; few assertions).
 - Performance: gang setup +6 ms once at boot; witness decision about +1 µs; no new per-frame cost beyond a once-a-second sweep.
 
 **Failed attempts and corrections during the session** (all in the new test, `phase3.cjs`, not the game, except where noted):
@@ -136,6 +136,14 @@ Open, not fixed (out of scope):
 - VITA-BUG-0075 (one unexplained 0 m Continue in a portrait startup run; diagnostic added);
 - VITA-BUG-0060 (desktop GPU, other devices, long sessions);
 - the recruitment base rate by sex in `gangs.js` (reviewed and kept to preserve identities; ARCHITECTURE.md §8.4).
+
+**Published:** **1796700742-0656** on December 8, 2026, 03:32 UTC, from commit `c887415`.
+- Changed files: `js/coherence.js` (new), `js/game.js`, `js/gangs.js`, `js/life.js`, `js/people.js`, `js/sim.js`.
+- After publishing, all 27 served files' sha256 were compared with the repo: 27/27 match. `index.html` and the 5 assets are unchanged.
+- Rollback: republish commit `cab8856` (1796673153-086e).
+
+**Resume point (next session):** start from the user's results on the checklist below. Record each problem as a new bug from
+VITA-BUG-0076 on, with device, browser, orientation and steps.
 
 **Next steps:**
 1. The user's manual acceptance checklist for the Phase 3 build (in the session report and the Google Doc).
