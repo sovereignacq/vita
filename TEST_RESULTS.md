@@ -5,7 +5,112 @@ Rules for this record:
 - Changes to test scripts are listed separately from game fixes.
 - Every browser result comes from headless Chromium with software GL (swiftshader) in a container. There is no real GPU and no real phone (see "Environment limits").
 
-## Latest: startup crash fix (December 7, 2026)
+## Latest: Phase 3 — NPC intelligence, character coherence, combat state (December 7–8, 2026)
+
+All runs: this 4-core container, headless Chromium with software GL, one heavy suite at a time (no concurrent browser suites).
+
+### 1. New suites
+
+**`tests/phase3_core.mjs` (headless, real 2,600-person population and real gang assignment): 51/51 PASS** (48/48 three times before
+the three memory checks were added, 51/51 twice after). Sections:
+- faction: offender in the same set; attack on the member's own family; one of their own hurt by an outsider; rival set and unrelated
+  civilians; informants, individual variation (several personalities), insufficient perception (an event outside the field of view);
+- victims: membership alone does not decide whether a victim reports;
+- police: knockout → incapacitated → wakes → assessment → medical → off duty → back only when healed; an attacker never seen stays
+  unknown (no supernatural knowledge); waking without the service pistol → reported, cannot fight;
+- memory: a burst of gunfire does not push out who knocked them down (VITA-BUG-0072);
+- coherence: the generated city (no sworn officer in a set, no unexplained professional member, no under-age title, set sizes kept,
+  rosters kept, a spread of ordinary occupations); synthetic seeds 1–6 × 2,000 people (the same answer for the same person with any
+  heritage, sex or wealth; rare combinations still occur: corrupt officer 76/600, qualified-career member 54/650); determinism across
+  two separate boots (child processes, same hash);
+- save migration: an old save keeps every person; only the conflicting fields change, and each change is listed.
+
+**`tests/phase3.cjs` (browser, the real game): 27/27 PASS** (run 6, 487 s; log `tests/phase3-results-run6.log`). The world is stepped
+with the frame's own updates (`worldStep` + the gun loop), and **every NPC shot** is audited: the shooter must be in the world,
+conscious, fit, holding a gun they own, with the muzzle on their body. Over the whole run: 0 bad shots, 0 shots refused at the trigger,
+0 orphaned controllers, 0 page errors.
+1. An armed officer in a gunfight is knocked out: combat stops at once, the gun leaves the hand and stays in the inventory, nothing fires
+   while they are down.
+2. The officer comes to: recovery sequence (incapacitated → requesting assistance), assessment present, no re-arming, stays near the spot.
+3. The reported ghost: a chase backup shot down, treated, gets up: released, not frozen, never fires from the knockdown spot.
+4. A gang shooter moved, disarmed and streamed out mid-fight: shots only from the gun on their body; none after disarm or unload.
+5. A gang shooter shot down; the body is unloaded when the player leaves and restored where it lay (0.2 m), still down, not a combatant.
+6. Save and reload mid-fight: the hurt officer's duty phase, health and memories survive; no combat is restored; no shots after reload.
+
+### 2. Defects the new suites found in the game (fixed, re-verified)
+- **VITA-BUG-0072:** run 3 failed §6: after reload the officer no longer remembered being assaulted. Their file (16 memories) had been
+  filled by "heard shots fired". Fixed in `life.js` `note()`; §6 passes, and the saved file shows the assault kept with "×2" counts.
+- **VITA-BUG-0074:** while checking §5 a probe showed the body's recorded place is the shooter's position until the next frame. Fixed.
+
+### 3. Changes to test scripts (separate from game fixes)
+All in the new `tests/phase3.cjs`; no existing test or assertion was changed.
+- **Player injury and Condition held** (`Object.defineProperty`): NPC fire at the player still happens and every hit is counted, but a
+  player knock-down, arrest or collapse (each a 12+ hour time skip) cannot move the clock under the NPC scenarios. Found in run 2: the
+  game's `collapse()` (Condition 0.2) skipped 12 hours, so the officer under test had healed and returned to duty by §6.
+- **§3 chase membership:** who saw the assault is decided by perception (`Sim.crime` replaces the test's officer with the officers who
+  actually saw it), and a chase already under way is joined rather than restarted. The officer under test is whichever of the two is a
+  backup; an officer who did not see it radios in through the game's own `joinChase`. The check that both are in the chase, one as
+  backup, both armed, is unchanged in intent; its first form wrongly required officer A to be the lead.
+- **§5 walking away:** the player's own knockdown is stepped only by the real frame loop (`updatePlayer`), not by `worldStep`; under
+  fire the player was knocked down repeatedly and a teleport during a knockdown is undone by the knockdown physics. The test now waits
+  (bounded, 180 s) for the real frames to put the player on their feet and moves them in that tick. A first attempt waited 120 s of
+  simulated time for the shooting to stop; that let paramedics reach the body and changed the scenario, so it was dropped.
+- New `window.__vita` hooks for tests (game code, no gameplay effect): `gunStep`, `combatOK`, `integrity`, `injuredOfficer`, `gunNoise`,
+  `dropFromChase`, `joinChase`.
+- A diagnostic field (`file`: the officer's memories) was added to §6's output.
+- Existing suites, diagnostics only (no assertion or verdict changed):
+  - `tests/phase2.cjs`, "Assault with no witnesses": the output also lists who the other witnesses were (`who`).
+  - `tests/startup.cjs`, the movement check: on failure it also records what could hold the player (panel, knockdown, lock,
+    interior, fade, minigame, driving, speed).
+  - `tests/startup.cjs` was run with `VITA_OLD_ROOT` set to the live build `cab8856`, so the old-save scenario carries a save made by
+    the build players have now. Its default, `a2bd213`, is unchanged.
+
+### 4. Regression suites (after the Phase 3 changes; one at a time)
+
+| Suite | Result |
+|---|---|
+| `tests/population.mjs` | 25/25 PASS |
+| `tests/life_core.mjs` | 50/50 PASS |
+| `tests/phase2_core.mjs` | 31/31 PASS |
+| `tests/perf_life.mjs` | 4/4 PASS (route 10.6 ms; `LF.update` 28 µs per frame under 40 incidents; perception 0.34 ms with 60 observers; life state 268 KB) |
+| `tests/baseline_names.mjs` | 1,400 distinct names, 0 shared, 0 sex mismatches |
+| `tests/phase3_core.mjs` | 51/51 PASS |
+| `tests/scenarios.cjs` | 57/57 PASS (386 s) |
+| `tests/phase2.cjs mobile` | **16/16 PASS** (202 s) |
+| `tests/phase2.cjs desktop` | Run 1: 59/61; run 2: 60/61; **run 3: 61/61 PASS** (1,201 s). The two failing checks were different in each run and each passed in the other runs (classified as intermittent, below) |
+| `tests/startup.cjs` (all 11 scenarios; the old-save scenario used a save made by the **live build 1796673153-086e**, commit `cab8856`) | **10/11 PASS** in the full run; T7 (mobile portrait) failed once: after Continue, the touch drag moved the player 0 m (the new-character half of T7 passed, 17.9 m). T7 re-run alone: **3/3 PASS** (Continue moved 2.05 m, 2,868 m and 22.3 m; the 2,868 m run walked through a front door, where seamless interior entry switches to interior coordinates, as recorded earlier for T8). Logs: `tests/startup-results-phase3.log` |
+| Legacy diagnostic browser scripts (17) | @@LEGACY@@ |
+
+**Failures in the regression runs, classified:**
+- *phase2 desktop run 1, "Assault with no witnesses" (2 checks):* someone besides the victim perceived the punch, called it in,
+  and a unit came. Classified **intermittent (test environment)**, not a Phase 3 regression:
+  - the check passed in all 9 earlier recorded runs and in runs 2 and 3 here;
+  - in an isolated replay (`nowit_probe`), the same victim (#82) decided not to call and no one else perceived it;
+  - the most likely source is a passer-by spawning from a nearby door while the punch plays out in real frames (about 1 fps); the
+    scene is cleared only once, beforehand.
+  - Coherence did change which gang member the scenario picks (`citizens.find(c => c.gang …)`), and the new victim's decision
+    ("decided not to call the police") is the faction layer working.
+  - A diagnostic (`who`: the witnesses' ids, jobs and distance) was added to that check's output for any future occurrence.
+- *phase2 desktop run 2, "a police unit was sent to the address on file and drove there (en route, then on scene)":* the dispatched
+  patrol car started 7 m from the door, arrived before the first sample, and "en route" was never observed. **Intermittent
+  (test sampling)**: the same failure is recorded before Phase 3 (`p2/desk9.log`, Phase 2 development). It passed in runs 1 and 3.
+- *startup T7, Continue in portrait, 0 m:* **intermittent, cause not determined**. No page errors; stable frames; the saved state
+  matched. A diagnostic was added to the input check (on failure it records open panel, knockdown, lock, interior, fade, minigame,
+  driving and speed). This is not marked passed on the strength of the re-runs alone; it is listed in KNOWN_ISSUES (VITA-BUG-0075).
+
+### 5. Performance (headless, same machine, median of runs; before = `2675d3e`, after = Phase 3)
+
+| Measure | Before | After |
+|---|---|---|
+| Population generation (2,600) | 74–84 ms | 78–90 ms (noise) |
+| Gang assignment at boot (median of 5) | 7–8 ms | 14 ms (coherence checks; once per boot) |
+| One witness decision (`decide`) | 0.6–0.8 µs | 1.5–2.1 µs (faction layer; once per witness per event) |
+| One memory write (`note`) | 0.2–0.3 µs | 0.4–0.8 µs |
+| Node heap after the above | 39–49 MB | 41 MB |
+
+No per-frame work was added except the once-a-second orphan sweep (a scan of the near walkers) and the shooters' `combatOK` check.
+
+## Earlier: startup crash fix (December 7, 2026)
 
 ### 1. Crash evidence: before and after (same container, same method)
 

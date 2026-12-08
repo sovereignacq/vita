@@ -27,6 +27,134 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 
 ---
 
+## Session — December 7–8, 2026: real-device acceptance recorded; Phase 3 (NPC intelligence, character coherence, combat state)
+
+### Real-device acceptance of 1796673153-086e (reported by the user, December 7, 2026)
+The user ran manual acceptance checks on a real device against **1796673153-086e** (commit `cab8856`). All 17 passed:
+
+| # | Check | Result |
+|---|---|---|
+| 1 | The game loads past the loading screen | Pass |
+| 2 | The existing character loads | Pass |
+| 3 | Owned weapons are in the inventory | Pass |
+| 4 | Money and belongings are intact | Pass |
+| 5 | Stable for 10+ minutes of play | Pass |
+| 6 | Closing and reopening works | Pass |
+| 7 | Portrait layout | Pass |
+| 8 | Landscape layout | Pass |
+| 9 | Minigames fit the screen | Pass |
+| 10 | NPCs do not spawn in overlapping groups | Pass |
+| 11 | Witnesses react to assaults | Pass |
+| 12 | Police respond to witnessed crimes | Pass |
+| 13 | Police react when an officer is attacked | Pass |
+| 14 | The arrest prompt needs a nearby officer | Pass |
+| 15 | Paramedics treat unconscious NPCs | Pass |
+| 16 | Map locations are not duplicated | Pass |
+| 17 | Business signs load when approached | Pass |
+
+Device model, browser and OS version were not reported: **[missing]**. VITA-BUG-0060 was updated: the real-device pass is recorded, and the
+bug stays Open for what it did not cover (desktop with a real GPU, other devices and browsers, sessions of an hour or more).
+
+### Phase 3 — attempted, implemented, verified
+**Reported by the user during play (all four investigated from the code and reproduced or traced; none assumed):**
+1. Gang members reported crimes to police regardless of affiliation → **VITA-BUG-0064**. Root cause: the single decision table
+   (`life.js` `decide`) had no input for membership, loyalty, family or the sets involved.
+2. Gang members held incoherent legitimate careers (an analyst, a police officer) → **VITA-BUG-0065**. Root cause: `gangs.js`
+   recruited by residence, age and a hash without looking at occupation, and overwrote some jobs, including officers on precinct rosters.
+3. A knocked-out officer woke and walked away as if nothing had happened → **VITA-BUG-0063**. Root cause: no reaction to waking; a
+   25-second radio-then-door routine; the return-to-duty rule accepted "recovering"; no assessment or medical wait.
+4. **Critical:** an invisible weapon kept shooting from where an officer had lain → **VITA-BUG-0062**. Reproduced with a probe. Root
+   cause: a chase backup who was shot down kept its controller flag, and controlled walkers skip streaming, so it was never unloaded; the
+   fire gate checked only `w.ko`; `gunNoise` re-engaged officers who could not act; `npcShot` had a fallback firing point.
+
+**Found while investigating (proactive):**
+- VITA-BUG-0066 under-age job titles;
+- VITA-BUG-0067 gang members fired guns they did not own;
+- VITA-BUG-0068 confrontation controller left on a downed person;
+- VITA-BUG-0069 unfit officers picked for stops and gunfire;
+- VITA-BUG-0070 an officer always knew who hit them;
+- VITA-BUG-0071 an injured officer dropped from the active list;
+- VITA-BUG-0072 memories pushed out by repeated trivial ones (found by `phase3.cjs` run 3);
+- VITA-BUG-0074 a shot body's recorded place was the shooter's position for one frame.
+
+Open, not fixed (out of scope):
+- VITA-BUG-0073: a patrol car stays stopped with its lights on after its officer is knocked down in a chase.
+
+**Implemented** (details: `ARCHITECTURE.md` §8; per-bug entries: `KNOWN_ISSUES.md`):
+- `game.js`:
+  - one combat gate (`combatOK`) at start, every frame and at the trigger;
+  - stand-down keeps the gun item and removes the model;
+  - no fallback muzzle;
+  - `unclaim` for every controller exit;
+  - an orphan sweep once a second;
+  - perception-based attacker identification on knockouts;
+  - `injuredOfficer` street behaviour;
+  - test hooks.
+- `life.js`:
+  - duty phases, `assess()` on waking, `offDuty`;
+  - the faction layer for witnesses and victims;
+  - street gun items for some gang adults;
+  - memory retention.
+- `coherence.js` (new): validator, archetypes, migration.
+- `gangs.js`: recruitment consults `mayJoin`; refused picks are replaced, so set sizes are unchanged.
+- `sim.js`: old saves get a targeted migration.
+- `people.js`: clean get-up hook.
+
+**Save compatibility:**
+- Saves load unchanged; nothing is deleted.
+- The population is generated from the same seed. Gang membership is recomputed at every boot (it was never saved), and 52 of 82 members are the same people as before.
+- The other 30 seats went to new eligible people. The 30 who left were officers or analysts refused by the new rules, or people the old pass had turned into "between jobs".
+- A saved citizen keeps their name, home, relationships, inventory and memories.
+- Only conflicting fields are corrected:
+  - a roster job (officer, paramedic, nurse, medic) that the old gang pass had overwritten is restored;
+  - an under-age title becomes the junior title.
+- Each change is listed in `S.migrated` and in the console.
+- The new `duty` fields of injured officers are saved with the citizen.
+
+**Verified** (details and every test-script change: `TEST_RESULTS.md`, Phase 3):
+- `tests/phase3_core.mjs` 51/51. `tests/phase3.cjs` 27/27 in the browser: every NPC shot audited; 0 bad shots, 0 refused shots,
+  0 orphaned controllers, 0 page errors.
+- Regressions:
+  - population 25/25, life_core 50/50, phase2_core 31/31, perf_life 4/4, baseline names clean;
+  - scenarios 57/57; phase2 mobile 16/16;
+  - phase2 desktop 61/61 on the third run: runs 1–2 each had a different intermittent failure; each check passed in the other runs;
+  - startup 10/11, then T7 alone 3/3; old save from the live build `cab8856` loads intact;
+  - legacy scripts: see TEST_RESULTS.
+- Performance: gang setup +6 ms once at boot; witness decision about +1 µs; no new per-frame cost beyond a once-a-second sweep.
+
+**Failed attempts and corrections during the session** (all in the new test, `phase3.cjs`, not the game, except where noted):
+- Run 1 (22/27): NPC fire knocked the player down, and the hospital time skip healed the officer under test → player injury held.
+- Run 2 (23/27): the game's collapse (Condition 0.2) skipped 12 hours → Condition held too.
+- Run 3: my own edit broke `game.js` (a `//` comment mid-line); caught by the boot timeout, fixed, all modules syntax-checked.
+- Run 3 again (24/27): found VITA-BUG-0072 (a game defect: memory pushed out by repeated noise), fixed.
+- Runs 4–5: the player's knockdown is stepped only by real frames → the test waits for real frames.
+- Run 5: waiting in simulated time let paramedics arrive → dropped.
+- Run 6: 27/27.
+
+**Unresolved:**
+- VITA-BUG-0073 (patrol car left stopped);
+- VITA-BUG-0075 (one unexplained 0 m Continue in a portrait startup run; diagnostic added);
+- VITA-BUG-0060 (desktop GPU, other devices, long sessions);
+- the recruitment base rate by sex in `gangs.js` (reviewed and kept to preserve identities; ARCHITECTURE.md §8.4).
+
+**Next steps:**
+1. The user's manual acceptance checklist for the Phase 3 build (in the session report and the Google Doc).
+2. VITA-BUG-0073 (ROADMAP C5).
+3. Phase B hardening.
+
+### Manual acceptance checklist for the Phase 3 build (for the user, on a real device)
+1. Continue your existing character: same name, money, weapons, belongings, relationships. Nobody you know has changed name or face.
+2. Hit an officer from behind until they go down: they do not fire while down; no shots come from where they lie.
+3. Wait near them until they come to: they stay put on the radio (or back away from you), and do not walk back to patrol. If they never saw you, they do not name you.
+4. Fire a gun near a downed or recovering officer: they do not draw or fire.
+5. Start a chase, then put the backup officer down: after they get up, they leave (a door) or wait; no invisible gun keeps firing.
+6. Walk well away from a downed person and come back: the body is where it was, still down, not shooting.
+7. Save (or close the tab) in the middle of a fight, then Continue: nobody resumes shooting; a hurt officer is still hurt.
+8. Assault a gang member near their own set: they may not call the police; members of the same set act on their own (they do not all call).
+9. Assault an ordinary civilian in front of witnesses: police are still called as before.
+10. Look at gang members' jobs (talk to them): no police officers or analysts among active members; no under-age bartenders or bouncers.
+11. Play 10+ minutes in portrait and landscape: no freeze, minigames fit, signs load.
+
 ## Session — December 7, 2026 (evening): handover for real-device acceptance testing (no new development)
 
 **Status:** the user is running real-device manual acceptance tests on **1796673153-086e** (commit `cab8856`).

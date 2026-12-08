@@ -6,6 +6,34 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
 
 ---
 
+## @@VERSION@@ — Phase 3: NPC combat state, officer recovery, faction-aware witnesses, character coherence
+- **Date:** December 8, 2026, @@TIME@@ UTC
+- **Commits on `develop`:** @@COMMITS@@. **Rollback checkpoint:** `cab8856` (live build before this one, local tag
+  `checkpoint-v1796673153-086e`); local tag `checkpoint-pre-phase3` = `2675d3e` (records only, same game files as `cab8856`).
+- **Checkpoint of this build:** commit @@BUILD@@, local tag `checkpoint-v@@VERSION@@`.
+- **Before this:** the user's real-device acceptance of 1796673153-086e passed all 17 checks (recorded in DEVELOPMENT_LOG.md;
+  VITA-BUG-0060 stays Open for desktop GPU, other devices and long sessions).
+- **Fixed (reported by the user):**
+  - VITA-BUG-0062 (P1): ghost gunfire from a knocked-out officer's spot;
+  - VITA-BUG-0063 (P1): a knocked-out officer woke and walked away;
+  - VITA-BUG-0064: gang witnesses ignored affiliation;
+  - VITA-BUG-0065: incoherent gang careers.
+- **Fixed (found while investigating):** VITA-BUG-0066 to 0072 and 0074 (see KNOWN_ISSUES.md).
+- **Left open:** VITA-BUG-0073 (patrol car left stopped after its officer is downed).
+- **Implemented:**
+  - `combatOK` gate; controller release on every exit and an orphan sweep;
+  - officer duty phases with an assessment on waking; perception-based attacker identification;
+  - a faction layer on witness and victim decisions;
+  - street gun items for some gang adults; memories that matter are kept;
+  - `js/coherence.js` (validator, archetypes, save migration); recruitment through `mayJoin`.
+  - Details: ARCHITECTURE.md §8.
+- **Tests (new, separate from game fixes):** `tests/phase3_core.mjs` 51/51, `tests/phase3.cjs` 27/27 (every NPC shot audited).
+  Test-script choices are listed in TEST_RESULTS.md (Phase 3, §3).
+- **Regressions:** see TEST_RESULTS.md (Phase 3, §4).
+- **Save compatibility:** old saves load; no one is regenerated or deleted; only conflicting job titles and roster jobs are corrected,
+  and each change is listed in `S.migrated`.
+- **Published files:** `index.html`, 21 files in `js/` (new: `js/coherence.js`), 5 `assets/*.js` = 27 files.
+
 ## 1796673153-086e — Startup guard: correct "engine" vs "game files" message in the artifact viewer (VITA-BUG-0061)
 - **Date:** December 7, 2026, 19:52 UTC
 - **Commit:** `cab8856` on `develop`. **Rollback checkpoint:** `b05318a`, local tag `checkpoint-v1796671549-df56`.

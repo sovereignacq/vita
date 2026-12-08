@@ -24,6 +24,7 @@ Audit-era architecture notes: `VITA_PROTOTYPE_AUDIT.md` §2.
 | `life.js` | Shared life state: health lifecycle, inventories, incidents, perception (sight lines, hearing), decisions (Heat/Nerve/Pride/Conscience), reports, unit dispatch (police, EMS, medical examiner) | citizens, incidents, units |
 | `sim.js` | Player state `S`, the clock, money, jobs, crimes and cases, the day tick, save/load | `S`, citizens |
 | `nemesis.js`, `gangs.js`, `empire.js`, `guns.js` | Nemesis records, gang territory, the drug trade, firearms | `S`, citizens |
+| `coherence.js` | Character coherence (Phase 3): one deterministic validator for job / age / gang combinations, run before the population is final (`finalize`) and on old saves (`migrate`). Never reads heritage, sex, neighbourhood or income | citizens |
 | `interiors.js` | Interior generation, seamless entry | lots |
 | `story.js`, `audio.js` | Intro, calls, sound | — |
 | `game.js` | Boot, input (keyboard, mouse, touch, gamepad), camera, HUD and panels, interaction glue between all of the above | everything |
@@ -116,7 +117,11 @@ Statuses: Not Started · In Development · Partially Implemented · Implemented 
 | Inventory persistence | Verified Working | `phase2.cjs`, `startup.cjs` |
 | Fights and minigames (touch, keyboard, pad) | Verified Working | `phase2.cjs` desktop and phone |
 | Mobile layout (portrait, landscape) | Verified Working (emulated) | `phase2.cjs`, `startup.cjs`; no real device (VITA-BUG-0060) |
-| Gangs and territory | Implemented — Untested | Pre-git build-out; no dedicated test |
+| Gangs and territory | Implemented — Untested | Pre-git build-out; membership now passes `coherence.js` (`phase3_core.mjs`); territory itself has no dedicated test |
+| NPC combat lifecycle (who may fire; knockdown, recovery, despawn, reload) | Verified Working | `combatOK` gate; `phase3.cjs` (browser, every NPC shot audited), VITA-BUG-0062 |
+| Officer injury and recovery (duty phases) | Verified Working | `phase3_core.mjs`, `phase3.cjs` §1–2, §6 (VITA-BUG-0063) |
+| Faction-aware witness and victim decisions | Verified Working | `phase3_core.mjs` faction sections (VITA-BUG-0064) |
+| Character coherence validator and save migration | Verified Working | `phase3_core.mjs` coherence and migration sections (VITA-BUG-0065, 0066) |
 | Nemesis, identity and concealment | Implemented — Untested | Pre-git; partial coverage via scenarios |
 | Drug trade and empire | Known Issues | Off-screen raids (VITA-BUG-0050); no dedicated test |
 | Jobs, money, business ownership | Implemented — Untested | Pre-git; no dedicated test |
@@ -126,3 +131,55 @@ Statuses: Not Started · In Development · Partially Implemented · Implemented 
 | Character visual patch (clothes edges, hairline, coats) | Not Started | Pending from the pre-git task list |
 | De-block visuals (rounded buildings and cars, Drive models) | Partially Implemented | In progress before version control |
 | Evidence ledger, physical raids, officer escalation | Not Started | ROADMAP B2, C2, C4 |
+
+## 8. NPC combat, duty phases, faction decisions and character coherence (Phase 3, December 2026)
+
+All four parts extend the existing shared state (citizens, incidents, `S`); none keeps a private copy (Mesh Rule).
+
+### 8.1 One gate for every NPC attack (`game.js`)
+- `combatOK(w)`: the walker is in `walkers.list`, in the scene, not knocked down, alive, able to act (`LF.canAct`), not hurt on duty,
+  carries a gun item (`LF.sidearm`, read from the citizen's inventory) and the player is not inside an interior.
+- It is checked when combat starts (`startShooter`, `copEngage`, the gang reply in `gunNoise`), on every frame of `updateShooters`
+  (a failing shooter stands down: the gun model leaves the hand, the item stays in the inventory), and again inside `npcShot`.
+- `npcShot` fires only from the muzzle of the gun on the owner's body (within 1.6 m); there is no fallback position. A refused shot
+  increments `ghostShots` (should stay 0; `__vita.integrity()`).
+- Controllers: a walker under `ctl` is held by exactly one controller (the chase lead or backup, or a confront). `unclaim(w)` hands
+  a walker back to the street (re-anchored where they stand). `lifeFrame` sweeps once a second for a walker under `ctl` that no
+  controller holds, releases it and counts it in `orphanCtl`.
+- Getting up (`people.js` → `WH.up`) clears every combat and controller slot and re-reads the person's state.
+
+### 8.2 Officer duty phases (`life.js`)
+- `c.duty = { state: 'injured', phase, inc, suspect, since, at, assess, trail[] }` while an officer is hurt; `LF.dutyPhase(c)`.
+- Phases: incapacitated (knocked down) → on waking, `assess(c)` (injuries, mobility, weapon, can defend, attacker known / near,
+  officers near, need medical, need assistance) → requesting assistance or awaiting medical → receiving medical help (EMS treating)
+  → transported (hospital) or off duty injured (treated and released) → returning to duty (healthy, after 4 h) → on duty (after 1 h).
+- What the officer knows is what they perceived: `koOfficer` records the attacker only if the player was inside their field of view;
+  `assess` reads `attackerNear` from `host.around` (line of sight, 30 m). No supernatural knowledge.
+- On the street, `injuredOfficer(w)` keeps a waiting officer where they are (on the radio, backing away from a visible attacker)
+  and sends an off-duty-injured officer to the nearest door. They do not fire, chase or patrol.
+
+### 8.3 Faction layer on witness and victim decisions (`life.js`)
+- `decide(c, ev, p) = factionLayer(c, ev, p, decideBase(...))`: the existing decision table first, then affiliation adjusts it.
+- `affiliation(c, ev)` reads: membership and loyalty, informant status, trust in police (conscience, gang, hustling, jail, past
+  arrests), the victim's and offender's sets, family ties (`kinOf`), and whether this is on their set's ground.
+- Outcomes include: no call on one of their own or on family; help for family; informants pass it on quietly; an attack on their set
+  may be handled by the set (`I.setAlerted`); a corrupt officer with ties looks the other way; a stranger with very low trust in
+  police stays out of it. Individual dials still vary the result. The base table's perception rules (saw / heard) are unchanged.
+- Victims: `victimDecides` uses the same trust and loyalty values instead of a flat penalty for membership.
+
+### 8.4 Character coherence (`coherence.js`)
+- Hard constraints: minimum age per job (the junior title is used below it), workers have a workplace, sworn staff (officers,
+  guards, court and jail workers) are not active members, nobody is both a former and a current member.
+- Soft constraints: professionals (analyst, instructor, caseworker, nurse, paramedic, medic) as members; ties without a badge.
+- Exceptional archetypes, kept rare and deterministic (`u01(id, salt)`): corrupt officer (`ties`), member with a qualified career,
+  former member (`formerGang`).
+- `mayJoin(c, g)` is consulted while gangs recruit (`gangs.js`); a refused pick keeps its slot and is filled later from eligible
+  people, so set sizes stay the same. `finalize()` then checks everyone and corrects only the conflicting attribute (a title, or
+  membership with its colours); names, homes, relationships, inventories and memories are never touched.
+- Old saves: `Sim.applySave` builds the generated jobs map before applying the save, then `CO.migrate` restores roster jobs that the old
+  gang pass had overwritten and applies the same corrections. Each change is logged in `S.migrated`.
+- `coherence.js` never reads heritage, sex, neighbourhood or income (`phase3_core.mjs`: the same person with any heritage, sex or
+  wealth gets the same answer). Reviewed and kept, to preserve existing identities: the pre-existing recruitment draw in `gangs.js`
+  combines living in the set's territory, the set's age range (`fits`) and a per-person hash against a base rate that is higher for
+  men (0.20) than women (0.07). No single attribute decides membership; this is recorded so it can be revisited.
+

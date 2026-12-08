@@ -1,0 +1,148 @@
+[   0s] == fresh ==
+[ 209s] PASS T3/T2/T9 No save → new character (desktop)
+[ 209s]      ok  title reached — 8.2 s; stages engine@17 people@690 city@1101 surfaces@2195 streets@2242 population@2361 gangs@2457 maps@2485 ready@2540
+[ 209s]      ok  Continue disabled with no save
+[ 209s]      ok  entered the world
+[ 209s]      ok  keyboard input moves the player — 1.09 (idle 0.00) m
+[ 209s]      ok  stable — 10 frames/12 s, heap 321 MB, new errors 0
+[ 209s]      ok  new game saved
+[ 209s]      ok  no page errors
+[ 209s]    (209 s)
+[ 209s] == existing ==
+[ 391s]    saved a rich game and closed the tab: {"name":"Rae Okafor","money":4321.5,"t":480.5060000000011,"home":14357,"guns":["g19:12","m500:3"],"ammo":"{\"9mm\":37,\"12 ga\":9}","items":["it_test_watch"],"car":null,"cases":1,"record":0,"jobs":["crew@15369"],"rels":"
+[ 462s] PASS T1/T5/T11 Existing save: close → reopen → Continue (inventory, weapons, relationships, world state)
+[ 462s]      ok  save untouched by opening the game
+[ 462s]      ok  entered the world from the save
+[ 462s]      ok  loaded state equals the save — money 4321.5, guns g19:12 m500:3, items it_test_watch, rels 0:42/31/friend,1425:67/63/friend,241:64/54/friend,499:50/40/friend, cases 1
+[ 462s]      ok  keyboard input moves the player — 1.09 (idle 0.00) m
+[ 462s]      ok  stable — 10 frames/12 s, heap 329 MB
+[ 462s]      ok  no page errors
+[ 566s] PASS T4 Refresh during loading (3 stages), then Continue
+[ 566s]      ok  refreshed during "people" → loads to title again, save unchanged
+[ 566s]      ok  refreshed during "city" → loads to title again, save unchanged
+[ 566s]      ok  refreshed during "population" → loads to title again, save unchanged
+[ 566s]      ok  Continue after the interrupted loads: state equals the save
+[ 566s]      ok  input + stable — 1.08 (idle 0.00) m, 7 frames
+[ 566s]      ok  no page errors
+[ 902s] PASS T6 Repeated launches (5× title → Continue → world → close)
+[ 902s]      ok  launch 1 — title 8.2 s, ready 2729 ms, heap 316 MB, moved 1.09 (idle 0.00) m, 6 frames, save unchanged at title: true, guns 2, money 4321.5
+[ 902s]      ok  launch 2 — title 8.7 s, ready 2817 ms, heap 308 MB, moved 1.09 (idle 0.00) m, 6 frames, save unchanged at title: true, guns 2, money 4321.5
+[ 902s]      ok  launch 3 — title 8.6 s, ready 2658 ms, heap 319 MB, moved 1.28 (idle 0.00) m, 6 frames, save unchanged at title: true, guns 2, money 4321.5
+[ 902s]      ok  launch 4 — title 8.7 s, ready 2941 ms, heap 324 MB, moved 1.28 (idle 0.00) m, 6 frames, save unchanged at title: true, guns 2, money 4321.5
+[ 902s]      ok  launch 5 — title 8.6 s, ready 2792 ms, heap 322 MB, moved 1.27 (idle 0.00) m, 6 frames, save unchanged at title: true, guns 2, money 4321.5
+[ 902s]      ok  no page errors
+[ 902s]    (693 s)
+[ 902s] == oldsave ==
+[1073s]    previous build saved: {"name":"Sam Ortega","money":4321.5,"t":480.4950000000011,"home":14292,"guns":["g19:12","m500:3"],"ammo":"{\"9mm\":37,\"12 ga\":9}","items":["it_test_watch"],"car":null,"cases":1,"record":0,"jobs":["c
+[1146s] PASS T1b/T11b Save from an earlier build (old086e) → this build
+[1146s]      ok  Continue enters the world
+[1146s]      ok  state equals the old save — guns g19:12 m500:3, ammo {"9mm":37,"12 ga":9}, items it_test_watch
+[1146s]      ok  relationship kept — {"met":true,"aff":42,"trust":31,"rel":"friend","num":true}
+[1146s]      ok  keyboard input moves the player — 1.09 (idle 0.00) m
+[1146s]      ok  stable — 11 frames/12 s, heap 308 MB
+[1146s]      ok  no page errors (this build)
+[1146s]    (244 s)
+[1146s] == portrait ==
+[1316s] FAIL T7 Mobile portrait: new character, then reopen → Continue (touch stick)
+[1316s]      ok  title reached — 6.9 s
+[1316s]      ok  new character: touch input moves the player — 17.89 (idle 0.00) m
+[1316s]      ok  new character: stable — 59 frames, heap 373 MB
+[1316s]      ok  Continue: state equals the save
+[1316s]      BAD Continue: touch input moves the player — 0 (idle 0.00) m
+[1316s]      ok  Continue: stable — 64 frames
+[1316s]      ok  no page errors
+[1316s]    (170 s)
+[1316s] == landscape ==
+[1537s] PASS T8 Mobile landscape: new character, then reopen → Continue (touch stick)
+[1537s]      ok  title reached — 7.8 s
+[1537s]      ok  new character: touch input moves the player — 21.86 (idle 0.00) m
+[1537s]      ok  new character: stable — 31 frames, heap 359 MB
+[1537s]      ok  Continue: state equals the save
+[1537s]      ok  Continue: touch input moves the player — 22.26 (idle 0.00) m
+[1537s]      ok  Continue: stable — 34 frames
+[1537s]      ok  no page errors
+[1537s]    (221 s)
+[1537s] == constrained ==
+[1708s] PASS T12-4x Constrained: CPU 4× slower, JS heap capped at 512 MB (phone landscape)
+[1708s]      ok  title reached — 14.8 s (ready 9199 ms, longest task 3996 ms)
+[1708s]      ok  entered the world
+[1708s]      ok  touch input moves the player — 15.34 (idle 0.00) m
+[1708s]      ok  stable — 31 frames/15 s, heap 322 MB
+[1708s]      ok  no page errors
+[1884s] PASS T12-6x Constrained: CPU 6× slower, JS heap capped at 512 MB (phone landscape)
+[1884s]      ok  title reached — 20.2 s (ready 13481 ms, longest task 6007 ms)
+[1884s]      ok  entered the world
+[1884s]      ok  touch input moves the player — 14.99 (idle 0.00) m
+[1884s]      ok  stable — 44 frames/15 s, heap 351 MB
+[1884s]      ok  no page errors
+[1884s]    (347 s)
+[1884s] == safeguards ==
+[2133s] PASS SG Startup safeguards (damaged save, backup save, engine unavailable)
+[2133s]      ok  damaged save + backup: Continue loads the backup, state equals it
+[2133s]      ok  damaged save copied aside, not deleted
+[2133s]      ok  player told the backup was used
+[2133s]      ok  game playable after recovery — 1.47 (idle 0.00) m
+[2133s]      ok  damaged save, no backup: clear message, stays on title — couldn't be read (the save file is damaged (not readable JSON)). It has been kept, untouched, in case it can be recovered.
+[2133s]      ok  …and the damaged save is still there
+[2133s]      ok  engine unreachable: error with retry, not a frozen bar — Could not load the 3D engine / VITA loads three.js from cdn.jsdelivr.net. Check your connection (or any content blocker) and try again. Your saved game has not 
+[2133s]      ok  game file missing, engine fine: says game files, not the engine — Could not load the game files / Part of VITA did not download. Check your connection and try again. Your saved game has not been changed. / Failed to load js/ga
+[2133s]      ok  no page errors
+[2133s]    (249 s)
+
+==== startup summary ====
+PASS     T3/T2/T9   No save → new character (desktop)
+PASS     T1/T5/T11  Existing save: close → reopen → Continue (inventory, weapons, relationships, world state)
+PASS     T4         Refresh during loading (3 stages), then Continue
+PASS     T6         Repeated launches (5× title → Continue → world → close)
+PASS     T1b/T11b   Save from an earlier build (old086e) → this build
+FAIL     T7         Mobile portrait: new character, then reopen → Continue (touch stick)
+PASS     T8         Mobile landscape: new character, then reopen → Continue (touch stick)
+PASS     T12-4x     Constrained: CPU 4× slower, JS heap capped at 512 MB (phone landscape)
+PASS     T12-6x     Constrained: CPU 6× slower, JS heap capped at 512 MB (phone landscape)
+PASS     SG         Startup safeguards (damaged save, backup save, engine unavailable)
+EXIT 1
+== T7 re-run
+[   0s] == portrait ==
+[ 182s] PASS T7 Mobile portrait: new character, then reopen → Continue (touch stick)
+[ 182s]      ok  title reached — 9.1 s
+[ 182s]      ok  new character: touch input moves the player — 22.7 (idle 0.00) m
+[ 182s]      ok  new character: stable — 40 frames, heap 376 MB
+[ 182s]      ok  Continue: state equals the save
+[ 182s]      ok  Continue: touch input moves the player — 2.05 (idle 0.00) m
+[ 182s]      ok  Continue: stable — 42 frames
+[ 182s]      ok  no page errors
+[ 183s]    (183 s)
+
+==== startup summary ====
+PASS     T7         Mobile portrait: new character, then reopen → Continue (touch stick)
+EXIT 0
+== T7 re-run_2
+[   0s] == portrait ==
+[ 175s] PASS T7 Mobile portrait: new character, then reopen → Continue (touch stick)
+[ 175s]      ok  title reached — 7.1 s
+[ 175s]      ok  new character: touch input moves the player — 3.89 (idle 0.00) m
+[ 175s]      ok  new character: stable — 45 frames, heap 321 MB
+[ 175s]      ok  Continue: state equals the save
+[ 175s]      ok  Continue: touch input moves the player — 2868.4 (idle 0.00) m
+[ 175s]      ok  Continue: stable — 45 frames
+[ 175s]      ok  no page errors
+[ 175s]    (175 s)
+
+==== startup summary ====
+PASS     T7         Mobile portrait: new character, then reopen → Continue (touch stick)
+EXIT 0
+== T7 re-run_3
+[   0s] == portrait ==
+[ 194s] PASS T7 Mobile portrait: new character, then reopen → Continue (touch stick)
+[ 194s]      ok  title reached — 6.8 s
+[ 194s]      ok  new character: touch input moves the player — 22.26 (idle 0.00) m
+[ 194s]      ok  new character: stable — 34 frames, heap 342 MB
+[ 194s]      ok  Continue: state equals the save
+[ 194s]      ok  Continue: touch input moves the player — 22.3 (idle 0.00) m
+[ 194s]      ok  Continue: stable — 33 frames
+[ 194s]      ok  no page errors
+[ 194s]    (194 s)
+
+==== startup summary ====
+PASS     T7         Mobile portrait: new character, then reopen → Continue (touch stick)
+EXIT 0

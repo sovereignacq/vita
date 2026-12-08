@@ -10,7 +10,8 @@ Each phase keeps every existing test green and adds its own.
 |---|---|
 | **P0 startup crash (VITA-BUG-0044) + startup safeguards** | **Done**: published in 1796671549-df56; guard message fix (VITA-BUG-0061) in 1796673153-086e |
 | Master Development Log (Google Doc) + repo docs + GitHub sync | Done |
-| **Hold:** no new major development phase until the user's real-device acceptance results for 1796673153-086e arrive | Waiting for the user |
+| Real-device acceptance of 1796673153-086e (17 checks) | **Passed** (December 7, 2026; recorded in DEVELOPMENT_LOG.md) |
+| **Phase 3: NPC intelligence, character coherence, combat state stabilization** (VITA-BUG-0062 to 0074) | **Done** (December 8, 2026); see CHANGELOG.md |
 | **A2. Real-device check** on a phone (portrait and landscape) and on a desktop with a real GPU: frame time, loading time, minigame layout, save after closing the tab | Needs the user's device (VITA-BUG-0060) |
 
 ## Phase A — finish Phase 2 QA
@@ -35,6 +36,7 @@ Each phase keeps every existing test green and adds its own.
 | C2. Physical stash raids and pulled-over traffic stops | VITA-BUG-0050, 0051 | Not Started |
 | C3. Activity grammar + derived gang stance | — | Not Started |
 | C4. Officer escalation (draw, cover, warn, fire; children never targets; crew adults only) | VITA-BUG-0052 | Not Started |
+| C5. A unit recovers its patrol car after its officer is downed (or a tow) | VITA-BUG-0073 | Not Started |
 
 ## Phase D — character and presentation
 | Item | Status |

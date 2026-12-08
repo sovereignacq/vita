@@ -73,7 +73,11 @@ async function input(p, touch) {
     const cdp = await p.context().newCDPSession(p); const tp = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: r.x, y, id: 1 }] });
     await tp('touchStart', r.y); for (let k = 1; k <= 6; k++) { await tp('touchMove', r.y - k * 10); await p.waitForTimeout(80); }
     for (let k = 0; k < 18; k++) { await tp('touchMove', r.y - 60 - (k % 2)); await p.waitForTimeout(500); } await tp('touchEnd'); }
-  const b = await pos(p); const moved = Math.hypot(b.x - a.x, b.z - a.z); return { moved: +moved.toFixed(2) + ' (idle ' + idle.toFixed(2) + ')', ok: moved >= .25 && moved > idle * 5 };
+  const b = await pos(p); const moved = Math.hypot(b.x - a.x, b.z - a.z); const ok = moved >= .25 && moved > idle * 5;
+  // diagnostic only (does not change the verdict): what could have held the player still
+  const why = ok ? '' : ' ' + JSON.stringify(await p.evaluate(b => { const v = window.__vita, pl = v.player(), pn = document.getElementById('panel'), $ = id => document.getElementById(id);
+    return { panel: pn.classList.contains('hide') ? null : (pn.querySelector('h3') || {}).textContent, ko: !!pl.ko, lock: pl.lock, interior: !!(v.interior && v.interior()), fade: $('fade') && $('fade').classList.contains('on'), mg: $('mg') && !$('mg').classList.contains('hide'), driving: !!(v.driving && v.driving()), spd: pl.spd, at: [b.x, b.z] }; }, b).catch(e => String(e)));
+  return { moved: +moved.toFixed(2) + ' (idle ' + idle.toFixed(2) + ')' + why, ok };
 }
 // stability: frames keep coming for `sec` seconds (software GL is slow: at least a few frames), page answers, no errors
 async function stable(p, errs, sec = 12) {
