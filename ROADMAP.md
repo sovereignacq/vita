@@ -12,7 +12,7 @@ Each phase keeps every existing test green and adds its own.
 | Master Development Log (Google Doc) + repo docs + GitHub sync | Done |
 | Real-device acceptance of 1796673153-086e (17 checks) | **Passed** (December 7, 2026; recorded in DEVELOPMENT_LOG.md) |
 | **Phase 3: NPC intelligence, character coherence, combat state stabilization** (VITA-BUG-0062 to 0074) | **Done**: published in 1796700742-0656 (December 8, 2026); manual acceptance checklist with the user; see CHANGELOG.md |
-| **Phase 4: living world, immersion and simulation integrity** (VITA-BUG-0076 to 0093, 0073) | **Implemented and tested in software GL** (December 8, 2026); see CHANGELOG.md for the published version. Not done: off-screen simulation levels, family routines beyond home presence, services beyond barber/diner/college/Drift (ARCHITECTURE §9.9) |
+| **Phase 4: living world, immersion and simulation integrity** (VITA-BUG-0076 to 0095, 0073) | **Implemented and tested in software GL** (December 8, 2026); see CHANGELOG.md for the published version. Not done: off-screen simulation levels, family routines beyond home presence, services beyond barber/diner/college/Drift (ARCHITECTURE §9.9) |
 | **Real-device acceptance of Phase 4**: save after closing the app, Continue, pause menu, police, family from character creation, Drift, rooms, water, clothing | Needs the user's device (checklist in DEVELOPMENT_LOG.md, Phase 4 session) |
 | **A2. Real-device check** on a phone (portrait and landscape) and on a desktop with a real GPU: frame time, loading time, minigame layout, save after closing the tab | Needs the user's device (VITA-BUG-0060) |
 

@@ -143,6 +143,7 @@ Statuses: Not Started · In Development · Partially Implemented · Implemented 
 | Clothing drape | Implemented — Untested (visually inconclusive) | VITA-BUG-0092 |
 | Off-screen simulation levels; family routines | Partially Implemented | ARCHITECTURE §9.9 |
 | Developer diagnostics (save, NPC, business, household) | Implemented — Untested | Pause menu → Diagnostics |
+| GPU memory over a long session: NPC bodies and interior rooms freed when they leave | Verified Working (automated, before/after) | `phase4_leak.cjs`, `phase4_leak2.cjs`, `phase4_e2e.cjs` I (VITA-BUG-0094, 0095); a multi-hour session on a phone is not run |
 
 ## 8. NPC combat, duty phases, faction decisions and character coherence (Phase 3, December 2026)
 
@@ -198,7 +199,7 @@ All four parts extend the existing shared state (citizens, incidents, `S`); none
 
 ## 9. Saves, households, a living street and immersion (Phase 4, December 2026)
 
-Bug IDs: VITA-BUG-0076 to 0093 and 0073 (`KNOWN_ISSUES.md`, Phase 4). Tests: `TEST_RESULTS.md` (Phase 4).
+Bug IDs: VITA-BUG-0076 to 0095 and 0073 (`KNOWN_ISSUES.md`, Phase 4). Tests: `TEST_RESULTS.md` (Phase 4).
 
 ### 9.1 Save storage (`saves.js`, new)
 - One module decides how a save reaches the browser's storage and comes back. `Sim.save()` builds the JSON; `SV.writeMain` checks it with
@@ -288,6 +289,19 @@ anything else loads.
   - a door surround is an instanced mesh in front of the facade, so windows painted on the texture no longer show around doors;
   - water uses one shared canvas ripple normal map (`world.waterTex`), scrolled with time and the camera.
 - **Clothing** (`human.js`): the top garment's offset grows below the waist (it drapes), so tops no longer read as painted skin.
+- **Body lifetime** (`human.js` `disposeCitizen`, called through `people.js` `disposeBody`; VITA-BUG-0094):
+  - every body built by `makeCitizen` marks its own geometries (`userData.own`: `'skin'` for skinned layers, `'all'` for hats and buns);
+  - when a body leaves the world (`walkers.remove`), an interior's people are replaced, the intake preview is rebuilt, or the look editor
+    rebuilds the player, its own geometries and its skeleton (bone texture) are disposed;
+  - the uv, skinIndex and skinWeight attributes are shared by every body: they are taken off the geometry for the dispose and put back,
+    so their GL buffers are never deleted under another body;
+  - materials are not disposed: they are shared through `matCache` and bounded by the number of colours.
+- **Interior lifetime** (`game.js` `cachedInterior` / `cacheInterior`, `interiors.js` `disposeInterior`; VITA-BUG-0095):
+  - walk-in rooms (`'s' + id`, built when the player nears an open door) and loaded rooms (keyed by id) share one map, kept
+    most-recently-used first, bounded at 6 and 4;
+  - a room that falls out is freed: its people's bodies, then its own geometry, materials, canvas textures and light shadows; the unit box,
+    the colour-material cache and showroom cars stay (shared);
+  - the room the player is in, and the open walk-in room, are never dropped.
 
 ### 9.9 What is not built (stated, not hidden)
 - Off-screen simulation levels beyond the existing near/far split: far citizens are still derived from their schedule when needed, not
