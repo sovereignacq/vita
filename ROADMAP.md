@@ -46,6 +46,7 @@ Each phase keeps every existing test green and adds its own.
 | Off-screen simulation levels (stepped far citizens, not only schedule-derived) | Not Started |
 | Family routines (shared meals, errands together, children's schedules once the city has children) | Not Started |
 | Business services beyond the barber, diner, college and Drift (gym, clinic, bank…) reworked to the staffing model | Not Started |
+| Test improvement: the GPU memory checks (`phase4_leak.cjs`, `phase4_e2e.cjs` I) count every geometry the renderer has uploaded, so new streets seen for the first time read as growth. Assert on geometry no longer reachable from the scene instead (the measure `phase4_leakdiag.cjs` reports), and keep the current checks for comparison | Not Started |
 
 ## Phase D — character and presentation
 | Item | Status |
