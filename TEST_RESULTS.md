@@ -5,7 +5,165 @@ Rules for this record:
 - Changes to test scripts are listed separately from game fixes.
 - Every browser result comes from headless Chromium with software GL (swiftshader) in a container. There is no real GPU and no real phone (see "Environment limits").
 
-## Latest: Phase 3 — NPC intelligence, character coherence, combat state (December 7–8, 2026)
+## Latest: Phase 4 — living world, immersion and simulation integrity (December 8–9, 2026)
+
+All runs: this 4-core container, headless Chromium with software GL (about 1 fps), one heavy browser suite at a time. **Automated
+results only: none of this is real-device acceptance.** Logs are in the session scratchpad; the figures below are copied from them.
+
+### 1. New suites (Phase 4)
+
+| Suite | Result | What it covers |
+|---|---|---|
+| `tests/phase4_save.cjs` (browser) | **23/23 PASS** (run 3, 1,522 s; final files, 1,717 s) | new game saved at once (schema 3); Esc pause: time and player stop, menu shows name/date/last save/status; Resume; Save game; Save to a slot; abrupt tab close → reopen → Continue (money, time, place identical); Save and exit → title, Continue on, "you can close this page"; damaged save → newest backup loads and says so, damaged copy kept; Phase 3-format save loads with the migration recorded; New life asks first and keeps the old life; Load game lists both; loading the earlier life; Export code; empty browser explains why Continue is off; import into an empty browser plays the same life; storage blocked is explained; cleared saves are named; no page errors |
+| `tests/phase4_police.cjs` (browser) | **10/10 PASS** (run 4, 244 s; final files, 254 s) | A walking officer facing the assault, 7 m, day; B back turned, 6 m (the VITA-BUG-0078 case) and their statement says "saw, turned"; C night, 7 m; D 45 m with back turned does **not** know; E patrol-car driver sees it → brakes, lights → gets out and leads, seat empty (VITA-BUG-0079); F the officer is knocked out → chase ends, car stays stopped → reclaimed by a colleague out of sight, lights off (VITA-BUG-0073); no page errors |
+| `tests/phase4_family.mjs` (headless) | **38/38 PASS** | households from character creation; the Read preview undone exactly; partner + two kids at 41; no kids at 24; nobody placed when "on your own"; save/load; older saves never given invented relatives; a partner made in play kept and given the two-sided record; dating → moving in → engaged → married, saved |
+| `tests/phase4_world.mjs` (headless) | **17/17 PASS** | conversations (diminishing returns, cap, repeated joke, new day, memories kept, one memory per day of chat, small talk varies); staffing (one local hire, same person later, only a shop's own people); gang affiliations saved and restored exactly; older save keeps generated membership |
+| `tests/phase4_visual.cjs` (browser, screenshots) | **8/8 PASS** (361 s; final files, 377 s) | water from a shore; a house interior with bedroom, bathroom and second bedroom behind 7 inner walls; a project flat stays one room; a shop door; four people for clothing; Drift: car drives to you, waits 5 m away, you get in, dropped 15 m from the destination door on foot, fare charged |
+| `tests/phase4_visual2.cjs` (browser, screenshots) | **5/5 PASS** (209 s) | two house fronts and an apartment front (door against facade windows); three people close up for clothing |
+| `tests/phase4_e2e.cjs` (browser, end-to-end §18) | Final files, run 2: **27/28 PASS, 2 NOT RUN** (961 s). The one FAIL is I's "everything else within 25%" (non-body geometry 921 → 1,323): diagnosed as the city's own geometry uploaded as it is first drawn, no orphans (§3). Run 1 on the final files: 26/28, the same I FAIL plus A's Save-and-exit check, which looked for the title 3 s after a page reload that takes 7–15 s here (test fixed, §2; the save itself matched). Earlier runs: 19/25 (run 3), 26/27 (run 4), 27/28 (run 5) | A ordinary working day (sleep through the bed menu, shower, Drift to work, a shift paid, a meal bought, small talk, home, sleep, Save and exit → reopen → Continue); B follow one NPC with a home and a job to their destination, and their schedule puts them home at 3 AM; C barbershop: the staff have this shop as their recorded workplace, a paid haircut, the same person on re-entry, closed at 3 AM; D Drift driver assigned and released, $3 no-show fee; E a paid class with questions, marks and XP, saved; F the person you talked to remembers you after reopening, ten compliments worth far less than ten times one; H no two pedestrians within 0.35 m; I six moves across town: caches within their caps, everything else within 25%, population within caps, no page errors |
+| `tests/phase4_leak.cjs` (browser, before/after) | before **FAIL**, after **PASS**; on the final files: run 1 **FAIL** (+144 geometries), run 2 **PASS** (+56) — see §3 | the same route out and back three times; GPU geometry and textures (VITA-BUG-0094; table in §3) |
+| `tests/phase4_leakdiag.cjs` (browser, diagnostic, no verdict) | 6 laps on one route: geometries nothing can reach **0–19, not growing**; 12 moves into new streets (scenario I's route): **0–4**, not growing, while the total rose 809 → 1,245 (all of it still in the scene) | tracks every geometry uploaded after boot and where it was last seen; separates orphans (a leak) from geometry still in the scene |
+| `tests/phase4_leak2.cjs` (browser, before/after) | before **FAIL**, after **PASS** | the doors of 40 different open shops; how many walk-in rooms are cached, and GPU memory (VITA-BUG-0095; table in §3) |
+
+**Screenshots inspected** (by looking at each image, not by a pixel test):
+- water: rippled, reflective surface, reads as water;
+- house interior: walled bedroom and bathroom with doorways;
+- doors on a shop, two houses and an apartment: each door has its own surround, and no window crosses it;
+- Drift: the car on a real street while riding, and the drop-off on foot beside the car with the fare notice.
+- **Clothing: inconclusive.** Tops, trousers and skirts read as separate garments at street distance, but at this resolution the close-up
+  cannot confirm the "leotard" complaint is gone. VITA-BUG-0092 stays Fixed — Unverified visually.
+- The "car waiting at the curb" picture did not show the car (out of frame). The 5 m distance is measured, not seen.
+
+### 2. Test-script changes (separate from game fixes)
+- `phase4_police.cjs`:
+  - **victims:** people who don't square up are used as victims. In run 1 a square-up opened the brawl minigame, which waits for input and
+    swallowed later punches;
+  - **waiting:** each punch waits until the player is free. At about 1 fps the previous punch animation was still playing, and the game
+    ignores Q while it plays;
+  - **officers and patrol cars:** each patrol car's driver is left free for scene E, and the patrol-car search is longer and logs what it
+    saw;
+  - the player's own injury is held at 0, so an arrest can't skip hours (as before).
+- `phase4_save.cjs`:
+  - player position is read with `player()`, not as a property (run 1);
+  - the "cleared saves" check closes the game before clearing storage, because the game saves on close (run 1);
+  - page loads have a 4-minute limit, like the title wait (run 2 timed out at 30 s on a page load after 20 passes).
+- `life_core.mjs`: the hand-made state now has a name. Phase 4's save check rightly refuses to write a character with no name, and the old
+  fixture had none. This is the only change to an existing pre-Phase-4 test.
+- `phase4_e2e.cjs` (new this session; changes between its runs):
+  - before run 3 (earlier runs): the shift check clicks "Ask about work / clock in" before "Work it straight"; save/continue compares the clock within one
+    minute (the clock moves between save and read); F raises affection first (a stranger's compliment is rightly negative); socialise
+    falls back to a walker outside when the diner is empty; the barber lot type is `'barber'`;
+  - run 3 (19/25): C read the wrong staff field (`people[].role` instead of `interior.staff`); B looked for walkers while the player was
+    still inside the home (none are drawn then), so it now steps outside first; the ride wait went from 2 to 6 minutes of real time and
+    logs the ride state if it runs out; E compared skill *levels*, but one class adds XP and the level rises only when enough has built up,
+    so it now compares the course skill's XP and level;
+  - run 4 (26/27): check I ("nothing grows beyond 25% across town") failed on textures, 162 → 236. Investigated: the growth is storefront
+    name textures filling their LRU cache, which is capped at 240 by design (VITA-BUG-0044), plus the bone textures of the extra people in a
+    busier street. The repeated-route probe shows no leak. I now checks each part against its own limit: sign textures within the cap,
+    bodies counted separately, and everything else within 25%. This is stricter for real leaks; the run-4 failure stays on record here;
+  - run 6 (on the final build) stopped with an exception after the shift: the character's random job was a night shift (20:00 to 2 AM), the
+    nearest diner was closed, the player never got inside, and the test called the `order` action with no room (the game only offers it inside
+    an open venue). A now picks the nearest *open* diner, waiting until 8 AM if none is, and records a failure instead of crashing if it still
+    can't get in; the bedtime check counts one night from the day the player went to bed (it assumed a day shift);
+  - simplification, stated: A sets the clock to 36 minutes before the shift before calling the car (the clock goes back from 7:00 to 6:24
+    on the same day) so the ride and the shift fit the run.
+- `startup.cjs` SG (written for the Phase 3 save layout):
+  - "player told the backup was used" accepts Phase 4's wording ("…so the newest backup was loaded") as well as the old one, and now prints
+    the line it found;
+  - "damaged save, no backup" also removes the rolling generations (`vita_gen_0..2`), so the "no backup" setup is real again. In the full
+    run the game found a generation, loaded it and said so, which is the intended Phase 4 behaviour.
+- `phase4_leak2.cjs` (new) went through three designs before its result was used, all recorded:
+  - v1, one pass past 24 shops, GPU growth from door 8 to 24: before +163 geometries / +47 textures, after +73 / +14. It failed after the fix
+    too, because new streets streaming in for the first time count as well;
+  - v2, the same 24 doors twice, growth over the second pass: the **old build passed** (+35 / +9). The leak is one room per *different* shop,
+    so revisiting the same doors can't show it, and v2 was dropped;
+  - v3 (kept), 40 different shops, asserts the room count through a diagnostic hook (`__vita.interiorCount`, added to the game for this and for
+    the Diagnostics view) and reports GPU totals for the comparison.
+- `phase4_leakdiag.cjs` (new, diagnostic only, after `phase4_leak.cjs` failed once on the final files): the same route for 6 laps. It hooks the
+  renderer's registration of each geometry (its `dispose` listener), records where in the scene each one was last seen, and reports how many
+  are no longer reachable from the scene, the current room or the open walk-in room. It has no pass/fail; `phase4_leak.cjs` was not changed.
+- `phase4_e2e.cjs` A (final-files run 1): Save and exit saves and then reloads the page, so the title only comes back after a full boot. The
+  check looked 3 s after the click; on this machine the boot then took longer (title back after 7.6 s in run 2). It now waits for the title,
+  up to 60 s, and logs how long it took. The assertion (title shown, Continue enabled, same name, money, time and job record) is unchanged.
+- `phase4_leakdiag.cjs` `MODE=across`: scenario I's route (always new streets) for 12 steps, to diagnose I's failure.
+- `boot.cjs`: `VITA_ROOT` can serve another copy of the game (used for the before/after leak probe). Default unchanged.
+- Runs before the fixes: police 3/7 (run 1), 4/8 (run 2), 8/10 (run 3: the driving-officer bug, fixed in the game, VITA-BUG-0079);
+  save 21/23 (run 1), 20 then a page-load timeout (run 2).
+
+### 3. Performance (before vs after Phase 4)
+Measured back to back in the same container (a browser suite was running at the same time for both, so the noise is shared):
+
+| Measure | Before (checkpoint-pre-phase4) | After |
+|---|---|---|
+| `perf_life.mjs` cross-city route | 10.1 / 9.1 ms | 9.6 / 11.8 ms |
+| `LF.update` per frame (40 incidents) | 31 / 31 µs | 35 / 43 µs |
+| perception, one event, 60 observers | 0.34 / 0.30 ms | 0.33 / 0.38 ms |
+| life state JSON | 268 KB | 267–269 KB |
+| one `Sim.save()` (2,600 people, 300 with history) | 0.6 ms, 96 KB | 1.1–1.2 ms (checked and read back), 109 KB (+ gang list) |
+
+The new per-frame work is `walkers.separate()` (spatial hash over the walkers on screen, at most a few hundred pair checks). The water uses one
+shared 256 px canvas texture; door surrounds are one instanced mesh; no per-NPC textures were added.
+
+**GPU memory over a repeated route (`tests/phase4_leak.cjs`, VITA-BUG-0094).** The player walks the same 600 m of street out and back three
+times. `renderer.info.memory` after each leg (the "bodies" figure is the geometry the NPCs in the world use at that moment):
+
+| Build | Geometries, back at the start: lap 1 / 2 / 3 | Textures: lap 1 / 2 / 3 | Growth lap 1 → lap 3 |
+|---|---|---|---|
+| Before (commit `fae7bd1`, served with `VITA_ROOT`) | 1,574 / 1,913 / 2,216 (bodies 102 / 125 / 129) | 228 / 284 / 332 | **+642 geometries, +104 textures: FAIL** |
+| After (`2fe6f71`) | 1,079 / 1,167 / 1,178 (bodies 150 / 136 / 140) | 157 / 156 / 158 | +99 geometries, +1 texture: **PASS** |
+| Final files, run 1 (game files of `99ff497`, another start point) | 1,118 / 1,169 / 1,262 (bodies 146 / 124 / 122) | 200 / 204 / 209 | **+144 geometries, +9 textures: FAIL** |
+| Final files, run 2 (game files of `99ff497`, another start point) | 1,161 / 1,173 / 1,217 (bodies 124 / 122 / 143) | 167 / 170 / 168 | +56 geometries, +1 texture: **PASS** |
+
+**The run-1 failure.** The route starts wherever the new game puts the player, so each run walks a different street. Run 1's street was
+busier (18 people at the far end, against 3 in the first "after" run), and `renderer.info.memory` counts a geometry the first time it is
+drawn, so world geometry seen for the first time on a later lap also counts as growth. To tell that apart from a leak,
+`phase4_leakdiag.cjs` (§2) walked 6 laps on its own route: geometries no longer reachable from anything stayed at 0–19 (one set of a
+person's body parts that leaves and comes back with them, never accumulating), and the total went 1,132 → 1,143 from lap 1 to lap 6.
+**No orphaned geometry was found.** Run 1's own route could not be replayed (the start is not logged), so its +144 is not proven to be
+first-drawn world geometry; it is recorded as a failure, with this diagnosis. Run 2 passed. The screenshot after run 2 (a body built after
+many disposals) shows people drawn correctly.
+
+**Scenario I of `phase4_e2e.cjs` on the final files.** "Everything else stays within 25% + 40" failed: non-body geometry 808 → 1,225
+(limit 1,050); textures other than signs and bones fell (81 → 56). Run 5 (before 0095) was 1,032 → 1,338, 8 over. Scenario I walks
+into new streets at every step, and the renderer counts a geometry the first time it is drawn. `phase4_leakdiag.cjs MODE=across`
+walked the same kind of route for 12 steps: the total rose 809 → 1,245, and every one of those geometries was still in the scene;
+only 0–4 were unreachable at any step, one or two meshes of a car group at a time (consistent with the per-type car shapes kept in a cache),
+and they did not accumulate. **No orphaned geometry; the growth is the city's own geometry being uploaded as it is first seen.** It is
+bounded by the size of the city, and Phase 4 did not change it. The check is recorded as FAIL. Its assertion was not changed after the
+fact; replacing it with the reachability measure is proposed in ROADMAP (test improvement).
+
+The remaining geometry growth comes from the world (buildings and signs built the first time a street is seen). It levels off:
+non-body geometry +102, then +7. The screenshot after the fixed run shows a body built after many disposals, drawn correctly with clothes
+and skin, so the shared buffers survive. 0 page errors in both runs.
+
+**Walk-in rooms (`tests/phase4_leak2.cjs` v3, VITA-BUG-0095).** The player passes the doors of 40 different open shops, without entering:
+
+| Build | Rooms cached after 8 / 16 / 24 / 32 / 40 doors | All geometries / textures, door 16 → 40 | Result |
+|---|---|---|---|
+| Before (commit `56f1972`, includes the 0094 fix) | not measurable (no hook); one room was kept per shop | 1,602 → 1,834 (**+232**) / 253 → 357 (**+104**) | **FAIL** |
+| After (`99ff497`) | 6 / 6 / 6 / 6 / 6 walk-in, 0 loaded | 1,408 → 1,426 (+18) / 206 → 233 (+27, storefront names streaming in; other textures 66–71) | **PASS** |
+
+### 4. Regression suites (on the final game files, after VITA-BUG-0094 and 0095; one browser suite at a time)
+
+| Suite | Result |
+|---|---|
+| `tests/life_core.mjs` | **50/50 PASS** (fixture name added, §2) |
+| `tests/population.mjs` | **25/25 PASS** |
+| `tests/phase2_core.mjs` | **31/31 PASS** |
+| `tests/phase3_core.mjs` | **51/51 PASS** |
+| `tests/scenarios.cjs` | **57/57 PASS** (392 s). An earlier run on a pre-0094 build was 43/47: B could not find a patrol car (the search is random; 8/8 found in a probe of both builds) and E's punch did not land with the cause not captured. A diagnostic was added (§2) and every run since passed; classified as intermittent, E's cause unconfirmed |
+| `tests/phase3.cjs` | **27/27 PASS** (376 s) |
+| `tests/phase2.cjs desktop` | **61/61 PASS** (1,272 s) |
+| `tests/phase2.cjs mobile` | **16/16 PASS** (199 s) |
+| `tests/startup.cjs` (11 scenarios; the old-save scenario used a save written by the **live build 1796700742-0656**) | **11/11 PASS** on the final files. The session's machine restarted every 30–40 minutes, so the hour-long suite was run in four parts (fresh/existing/refresh/launches; oldsave/portrait; landscape/constrained; safeguards), each a real start of the game. An earlier full run (before 0095) was 10/11: SG failed on two checks written for the Phase 3 save layout (§2), fixed in the test, not the game |
+
+**Startup timings (this run, against the Phase 3 record in the section below):** desktop title 8.5 s (9.3 s), ready 2,639 ms (2,855 ms);
+phone portrait title 6.9 s (7.4 s), landscape 8.0 s (8.8 s); CPU 4× slower: title 15.5 s (19.1 s), longest task 4,373 ms (5,018 ms); CPU 6×
+slower: title 23.7 s (23.1 s), ready 16,170 ms (15,157 ms), longest task 7,537 ms (6,104 ms). Heap after entering the world 330–365 MB
+(322–354 MB). The 6× case is slower by about 1 s and its longest task by 1.4 s; the other cases are faster. Run-to-run noise on this machine
+is of the same size, so no change is claimed either way.
+
+## Earlier: Phase 3 — NPC intelligence, character coherence, combat state (December 7–8, 2026)
 
 All runs: this 4-core container, headless Chromium with software GL, one heavy suite at a time (no concurrent browser suites).
 

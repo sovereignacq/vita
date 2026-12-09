@@ -6,6 +6,46 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
 
 ---
 
+## 1796782298-e584 — Phase 4: saves you can trust, police who act on what they see, households, a living street, services played through
+- **Date:** December 9, 2026, 02:11 UTC
+- **Commits on `develop`:**
+  - game changes: `73d5953`, `8a9c763`, `7a05db8`, `2fe6f71`, `99ff497`;
+  - test scripts only: `cb08345`, `77e06a5`, `f6d946e`, `fae7bd1`, `56f1972`, `8bbf7f2`, `318ff85`, `c4baa52`, `6341c5d`;
+  - records: `bac15f9`, `df214d5`, and the records commit that adds this entry.
+  - Correction: the message of `8a9c763` names VITA-BUG-0078. The bug that commit fixes, dispatch taking the officer's own patrol car, is
+    **VITA-BUG-0079**. 0078 (an officer who only heard the fight) was fixed in `73d5953`. History is not rewritten; the mapping is recorded here.
+- **Rollback checkpoint:** the live build before this one, `c887415` (local tag `checkpoint-v1796700742-0656`); local tag `checkpoint-pre-phase4` =
+  `a640bae` (records only, same game files as `c887415`).
+- **Checkpoint of this build:** commit `6c72294`, local tag `checkpoint-v1796782298-e584` (the published game files are those of `99ff497`).
+- **Before this:** the user played 1796700742-0656 on a real device and reported the 15 observations in the Phase 4 brief. No pass/fail
+  result for the Phase 3 manual checklist was reported: [missing].
+- **Fixed (reported by the user):** VITA-BUG-0076 (code side only, In Progress), 0077, 0078, 0079, 0081, 0083 to 0093. See KNOWN_ISSUES.md (Phase 4).
+- **Fixed (found while investigating):** VITA-BUG-0080 (stale seat record); 0082 (gang affiliations regenerated at load); **0094** (NPC bodies
+  kept their geometry and bone texture on the GPU after leaving the world) and **0095** (walk-in rooms cached forever, loaded rooms dropped
+  without being freed); both found by the extended-session scenario.
+- **Also resolved:** VITA-BUG-0073 (open since Phase 3). **Reopened and resolved again:** VITA-BUG-0025 (new root causes 0078, 0079).
+- **Left open:** VITA-BUG-0076 real-device cause; VITA-BUG-0092 not confirmed by eye; VITA-BUG-0060 (real-device coverage).
+- **Implemented:**
+  - `js/saves.js` (checked saves, rolling generations, slots, archives, metadata, export and import) and a pause menu with diagnostics;
+  - perception for officers who heard a fight and turned; dispatch leaves an engaged patrol car alone;
+  - households from character creation, the two-sided partner and kin record, moving in, engagement and marriage;
+  - persistent gang affiliations and staffing, pedestrian separation, schedule-driven walker destinations;
+  - Drift rides driven by a real driver; conversations with diminishing returns and memory; college courses with questions and marks;
+  - rooms in homes, door surrounds, water surface, clothing drape;
+  - body disposal when an NPC leaves the world; bounded interior caches that free the rooms they drop.
+  - Details: ARCHITECTURE.md §9.
+- **Not built (stated):** off-screen simulation levels beyond near/far; family routines beyond being at home on schedule; services beyond
+  barber, diner, college and Drift (ARCHITECTURE §9.9, ROADMAP "Phase 4 follow-ups").
+- **Tests (new, separate from game fixes):** `phase4_save.cjs` 23/23, `phase4_police.cjs` 10/10, `phase4_family.mjs` 38/38,
+  `phase4_world.mjs` 17/17, `phase4_visual.cjs` 8/8, `phase4_visual2.cjs` 5/5, `phase4_e2e.cjs` 27/28 with 2 NOT RUN (the one FAIL is scenario I's whole-geometry check, diagnosed as first-drawn city geometry with no orphans; TEST_RESULTS §3), `phase4_leak.cjs` and
+  `phase4_leak2.cjs` (each: before FAIL, after PASS; `phase4_leak.cjs` on the final files: run 1 FAIL +144 geometries on a busier route, run 2 PASS; the diagnostic `phase4_leakdiag.cjs` found no orphaned geometry over 6 laps; TEST_RESULTS §3). Test-script changes: TEST_RESULTS.md (Phase 4, §2).
+- **Regressions:** TEST_RESULTS.md (Phase 4, §4).
+- **Save compatibility:** saves from 1796700742-0656 load (startup suite, old-save scenario, with a save written by the live build). Nobody is
+  regenerated or deleted; older saves are never given invented relatives; generated gang membership is kept the first time and saved from then on.
+- **Published files:** `index.html`, `js/game.js`, `js/gangs.js`, `js/human.js`, `js/interiors.js`, `js/life.js`, `js/people.js`, `js/saves.js` (new), `js/sim.js`, `js/world.js` (patch publish over 1796700742-0656; the other 18 files unchanged). After publishing, every live file's sha256 was compared with the tested files: all match, and the game files at the checkpoint equal those of `99ff497`, the commit the final regression runs used.
+
+---
+
 ## 1796700742-0656 — Phase 3: NPC combat state, officer recovery, faction-aware witnesses, character coherence
 - **Date:** December 8, 2026, 03:32 UTC
 - **Commits on `develop`:** `4d0f0c5` (game fixes and new tests), `e6e0e9f` (records and test diagnostics), `c887415` (legacy regression record; the published build). **Rollback checkpoint:** `cab8856` (live build before this one, local tag

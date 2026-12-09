@@ -34,6 +34,15 @@ Reported by the user after real-device play of 1796700742-0656 (the 15 observati
 investigating them. Details: `DEVELOPMENT_LOG.md` (Phase 4 session), `ARCHITECTURE.md` §9. Test evidence: `TEST_RESULTS.md` (Phase 4).
 "Verified" here means automated or input-driven tests in headless Chromium (software GL) or node. **None of it is real-device acceptance yet.**
 
+**Commits and published version.** All of these are in **1796782298-e584** (published December 9, 2026). Game commits:
+- `73d5953`: VITA-BUG-0076, 0077, 0078, 0073, 0081 to 0093 (one combined Phase 4 commit);
+- `8a9c763`: VITA-BUG-0079 (its message says 0078 by mistake; see CHANGELOG);
+- `7a05db8`: 0080;
+- `2fe6f71`: 0094;
+- `99ff497`: 0095.
+
+Test commits are listed in CHANGELOG.md.
+
 | ID | Sev | Player observation | Root cause | Resolution | Status |
 |---|---|---|---|---|---|
 | VITA-BUG-0076 | **P0** | After exiting, the save was not recognised and Continue was disabled (obs. 6) | **Not confirmed on the device.** Code-side causes found: a save lives only in the storage of the browser or app that made it (the artifact viewer, another browser or a private window each start empty), and cleared site data removes it; the title screen then greyed out Continue with no explanation; a failed write was only warned about once; there was no way to move a save | `js/saves.js`: a save is checked before it is stored and read back after; rolling generations (`vita_gen_0..2`) plus `vita_save_v2_prev`; manual slots; earlier lives archived instead of overwritten; a metadata record (`vita_save_meta`) so the title screen says why there is no save (empty storage, blocked storage, or "a save for X was written on … and is gone"); saves on `pagehide`/`visibilitychange`; export/import code (`VITA1:`) | **In Progress**: code side Fixed — Verified (`phase4_save.cjs` 23/23); the real-device cause still needs the user's check |

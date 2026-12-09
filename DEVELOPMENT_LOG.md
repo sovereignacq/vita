@@ -17,15 +17,149 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 
 | Item | Value |
 |---|---|
-| Live artifact version | **1796700742-0656** (commit `c887415`): Phase 3, NPC combat state, officer recovery, faction-aware witnesses, character coherence (VITA-BUG-0062 to 0072, 0074) |
-| Previous versions | 1796673153-086e (`cab8856`, passed the user's 17 real-device checks); 1796671549-df56 (`b05318a`, crash fix); 1796620710-48f9 (`a88039f`, had the crash). Full list: `CHANGELOG.md` |
-| Current priority | **The user's manual acceptance of the Phase 3 build 1796700742-0656** (checklist in the latest session entry). Then VITA-BUG-0073. VITA-BUG-0060 stays Open for desktop GPU, other devices and long sessions |
-| Rollback checkpoint | live build `c887415` (local tag `checkpoint-v1796700742-0656`); previous live build `cab8856` (`checkpoint-v1796673153-086e`, the one to roll back to); `b05318a` (`checkpoint-v1796671549-df56`); before the crash fix `a88039f` (`checkpoint-v1796620710-48f9`) |
+| Live artifact version | **1796782298-e584** (game files of `99ff497`): Phase 4, saves and pause menu, police perception, households, a living street, Drift, college, rooms, water, door surrounds, GPU memory fixes (VITA-BUG-0076 to 0095, 0073) |
+| Previous versions | 1796700742-0656 (`c887415`, Phase 3); 1796673153-086e (`cab8856`, passed the user's 17 real-device checks); 1796671549-df56 (`b05318a`, crash fix); 1796620710-48f9 (`a88039f`, had the crash). Full list: `CHANGELOG.md` |
+| Current priority | **The user's manual acceptance of the Phase 4 build 1796782298-e584** (20-item checklist in the latest session entry); the real-device cause of VITA-BUG-0076 and the clothing look (0092) need the user's report. VITA-BUG-0060 stays Open for desktop GPU, other devices and long sessions |
+| Rollback checkpoint | live build: commit `6c72294` (local tag `checkpoint-v1796782298-e584`); previous live build `c887415` (`checkpoint-v1796700742-0656`, the one to roll back to); `cab8856` (`checkpoint-v1796673153-086e`); `b05318a` (`checkpoint-v1796671549-df56`); before the crash fix `a88039f` (`checkpoint-v1796620710-48f9`) |
 | GitHub | `main` = production (the published build), `develop` = development; both pushed at the end of each session. Tags are local only (proxy 403) |
 | Open bugs | see `KNOWN_ISSUES.md` (Open section) |
-| Next steps | the user runs the Phase 3 manual checklist → triage any reports (new IDs from VITA-BUG-0076) → fix VITA-BUG-0073 → Phase B hardening |
+| Next steps | the user runs the Phase 4 checklist → triage reports (new IDs from VITA-BUG-0096) → Phase 4 follow-ups (off-screen simulation levels, family routines, remaining services) and the reachability-based GPU memory check (ROADMAP) |
 
 ---
+
+## Session — December 8–9, 2026: Phase 4 (living world, immersion and simulation integrity; character origins and households)
+
+### Input
+The user played 1796700742-0656 on a real device and reported 15 observations (Phase 4 brief plus the supplement on character
+origins, relationships, family and households):
+1. water looks like recoloured ground;
+2. NPCs stand on top of each other;
+3. a house uses a studio interior;
+4. windows intersect doors;
+5. clothes look like leotards;
+6. the save was not recognised after exit and Continue was disabled;
+7. NPCs wander aimlessly;
+8. a driving officer ignored a witnessed assault;
+9. a walking officer ignored a witnessed assault;
+10. rideshare teleports;
+11. there is no save or pause menu;
+12. education is automatic;
+13. conversations are repetitive and can be farmed;
+14. a barbershop employee's identity is inconsistent;
+15. the partner or family from character creation does not exist in play (dating, proposal, marriage and moving in to be tested).
+
+No pass/fail result for the Phase 3 manual checklist was reported with them: **[missing]**. The earlier real-device acceptance
+(17/17 on 1796673153-086e, December 7) stands as recorded above.
+
+### Checkpoint
+Local tag `checkpoint-pre-phase4` = `a640bae` (records only; same game files as the live build `c887415`).
+
+### Attempted, implemented, verified (in the brief's order)
+**4A: saves, pause menu, police, households.**
+- **Saves (VITA-BUG-0076, 0077):**
+  - built `js/saves.js` and the pause menu (ARCHITECTURE §9.1–9.2);
+  - `phase4_save.cjs` **23/23** (third run; runs 1–2 failed on test-script faults, listed in TEST_RESULTS);
+  - **the real-device cause is not confirmed**: the code now tells the player why Continue is off and offers an export code, so the user's
+    next report will show which case it is.
+- **Police (VITA-BUG-0078, 0079, 0073):** `phase4_police.cjs` **10/10**.
+  - Run 3 found that the driving officer *did* see the assault: their own call to dispatch took their car off the street. This was a second
+    root cause, fixed the same day as VITA-BUG-0079.
+  - VITA-BUG-0080, a stale seat record, was found alongside it.
+- **Household from character creation (VITA-BUG-0081):** `phase4_family.mjs` **38/38** (headless).
+  - The intake screens with family selected were **not** driven in a browser.
+  - Older saves are never given invented relatives: they get a question instead.
+
+**4B: living world.**
+- Persistent gang affiliations (VITA-BUG-0082).
+- Pedestrian separation (0083).
+- Persistent staffing (0084).
+- Schedule-driven walker destinations (0093).
+- **Not done:**
+  - off-screen simulation levels beyond the existing near/far split;
+  - family routines beyond "at home when the schedule says so" (ARCHITECTURE §9.9).
+
+**4C: services and relationships.**
+- Drift rides driven, not teleported (VITA-BUG-0086).
+- Conversations (0085).
+- College courses (0087).
+- Dating → moving in → engaged → married (0088).
+- Business services beyond barber, diner, college and Drift were **not** reworked.
+
+**4D: presentation.**
+- Rooms in homes (VITA-BUG-0089).
+- Door surrounds (0090).
+- Water (0091): rendered screenshots inspected and fixed.
+- Clothing drape (0092) is **not visually confirmed**.
+
+**4E: integration.**
+- `phase4_e2e.cjs` covers scenarios A–F, part of H, and I. Run 3 found a real leak (**VITA-BUG-0094**): NPC bodies that left the world kept
+  their geometry and bone texture on the GPU. It was fixed with `disposeCitizen()` and measured before and after with `phase4_leak.cjs` (on the
+  same route: +642 geometries and +104 textures before the fix, +99 and +1 after).
+- Run 5 (27/28) left a step in non-body geometry after 0094. Investigating it found a second leak (**VITA-BUG-0095**): walk-in rooms,
+  built whenever the player passes an open shop's door, were cached forever, and loaded rooms past four were dropped without being freed. Both
+  caches are now bounded and free what falls out. `phase4_leak2.cjs` (40 different shops): before +232 geometries and +104 textures from door
+  16 to 40, one room kept per shop; after +18 and +27, with 6 rooms cached throughout. Its first two designs could not tell the builds apart
+  (the second one even passed on the old build); both are recorded in TEST_RESULTS.
+- While the regression chain ran, I edited game files twice. Each time I stopped the suite that was running, because it may have loaded a mix of
+  old and new modules, discarded its result, and ran the whole chain again on the final files.
+- The other run 3 failures were test-side: the wrong staff field, following an NPC from inside the home, a short ride wait, and comparing skill
+  levels instead of XP. They are listed in TEST_RESULTS.
+- The regression suites and the performance comparison are in TEST_RESULTS.md (Phase 4).
+- **Final-files runs (game files of `99ff497`).** All pass: police 10/10, scenarios 57/57, phase3 27/27, phase2 61/61 desktop and 16/16
+  phone, save 23/23, visual 8/8 (screenshots inspected again), startup 11/11, headless 50/25/31/51/38/17.
+  - The machine running the tests restarted every 30–40 minutes, killing whatever was running. Each killed run was started again from
+    the beginning and its partial result discarded. The hour-long startup suite was run in four parts.
+  - `phase4_leak.cjs` failed once (+144 geometries on a busier route) and passed once (+56).
+  - `phase4_e2e.cjs` ended at 27/28 with 2 NOT RUN. Scenario I's "everything else within 25%" check fails: it counts every geometry the
+    renderer has uploaded, and walking into new streets uploads the city's own geometry the first time it is drawn.
+  - I wrote a diagnostic (`phase4_leakdiag.cjs`) that tracks each uploaded geometry and whether anything still reaches it. On a repeated
+    route (6 laps) and on scenario I's route (12 steps), orphaned geometry stayed at 0–19 and 0–4 and did not accumulate.
+  - No third leak was found, so no game change was made. The failing checks are recorded as FAIL with this diagnosis, and their
+    assertions were not changed after the fact. A reachability-based check is on the ROADMAP.
+
+**Developer diagnostics:** pause menu → Diagnostics has four tabs: save, NPC, business and household.
+
+### Unresolved
+- **VITA-BUG-0076, real-device cause.** Needs the user's check: the same browser or app, same profile, not private, site data not cleared.
+- **VITA-BUG-0092, clothing.** Needs the user's eye.
+- **Off-screen simulation levels, family routines, and the remaining business services.** On the ROADMAP under Phase 4 follow-ups.
+- **VITA-BUG-0060.** Real-device coverage is still partial.
+- **GPU memory checks.** `phase4_e2e.cjs` I fails and `phase4_leak.cjs` failed once, both diagnosed as first-drawn city geometry, not orphans (TEST_RESULTS §3). A multi-hour session on a phone was not run.
+
+### Published
+- **1796782298-e584**, December 9, 2026, 02:11 UTC.
+- Patch publish over 1796700742-0656 of `index.html` and 9 files in `js/` (`saves.js` is new). Nothing from `tests/`, `design/`,
+  `tools/` or the `.md` docs was published.
+- After publishing, every live file's sha256 was compared with the tested files, and all match. The game files equal those of `99ff497`,
+  which the final regression runs used.
+- Rollback checkpoint: commit `6c72294`, local tag `checkpoint-v1796782298-e584`. The build to roll back to is the previous live build,
+  `c887415` (`checkpoint-v1796700742-0656`).
+
+### Manual acceptance checklist for the Phase 4 build (on your device)
+Use the same browser or app each time, and not a private window.
+
+| # | Check | How |
+|---|---|---|
+| 1 | Save and exit, then Continue | Menu → Save and exit. Close the app completely, reopen it, then press Continue. You should be in the same place, with the same money and time. |
+| 2 | If Continue is greyed out | Read the line under it on the title screen and tell me what it says. It now names the reason. |
+| 3 | Pause menu | Press Esc or Menu. Time should stop, and Resume, Save game, Save to a slot, Load game, Export or import, and Save and exit should all be there. |
+| 4 | Export a save code | Menu → Export. Copy the code somewhere safe; it moves a life between browsers. |
+| 5 | Walking officer | Punch someone a few metres from an officer whose back is turned. The officer should turn and come after you. |
+| 6 | Driving officer | Punch someone in front of a patrol car. The car should brake with its lights on, and the officer should get out. |
+| 7 | Far officer | Do the same 40 m or more from an officer who is facing away. That officer should not come for you. |
+| 8 | Family from character creation | Start a new life with "With family" or "With a partner". At home, those people should be there and show up in the relationship list. |
+| 9 | Relationship steps | Date someone, ask them to move in, propose, then marry at the courthouse. After a reload, they should still be your spouse and live with you. |
+| 10 | Drift | Request a Drift. A car should drive up and wait. Get in; it drives you there, charges you, and drives off. |
+| 11 | College | Take a class. It should ask questions, and your marks should change how much you learn. |
+| 12 | Conversations | Talk to the same person many times. The gains should fall off, lines should vary, and they should end the chat. |
+| 13 | Barbershop | Visit twice. The same staff member should be there, and a haircut should charge you. At 3 AM the shop should be closed. |
+| 14 | Street life | Watch pedestrians for a minute. Nobody should stand inside anybody else, and people should walk somewhere and go in at doors. |
+| 15 | Home interior | A house should have a bedroom and bathroom behind walls with doorways. Walls should fold down when they block the view. |
+| 16 | Doors and windows | No window should cross a door on houses, apartments or shops. |
+| 17 | Water | It should look like water: ripples and reflections, not flat ground. |
+| 18 | Clothes | Tops should look like garments that hang, not painted on. Tell me if any still look like a leotard. |
+| 19 | Long session | Play for 30 minutes or more, crossing town and passing many open shops. It should stay as smooth as at the start, with no crash, reload or growing stutter. |
+| 20 | Earlier checks | Repeat any of the 17 checks from December 7 (loading, portrait and landscape, minigames, stability for 10+ minutes). |
 
 ## Session — December 7–8, 2026: real-device acceptance recorded; Phase 3 (NPC intelligence, character coherence, combat state)
 
