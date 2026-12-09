@@ -135,6 +135,9 @@ Local tag `checkpoint-pre-phase4` = `a640bae` (records only; same game files as 
   which the final regression runs used.
 - Rollback checkpoint: commit `6c72294`, local tag `checkpoint-v1796782298-e584`. The build to roll back to is the previous live build,
   `c887415` (`checkpoint-v1796700742-0656`).
+- Master Development Log (Google Doc) mirrored on December 9: dashboard, this session entry, the changelog entry and version table,
+  the open-bug table (VITA-BUG-0096 added), the bug tracker and registry rows, the Phase 4 testing record (§8, Phase 3 renamed
+  "Earlier"), architecture §9 and the roadmap follow-ups. Each edit was checked by reading the Doc back.
 
 ### Manual acceptance checklist for the Phase 4 build (on your device)
 Use the same browser or app each time, and not a private window.
