@@ -1,0 +1,74 @@
+{
+ "root": "/tmp/claude-0/s/538562594050/scratchpad/p4/old0656/",
+ "when": "2026-12-09T02:54:01.816Z",
+ "results": [
+  {
+   "id": "T12-4x",
+   "name": "Constrained: CPU 4× slower, JS heap capped at 512 MB (phone landscape)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "title reached",
+     "ok": true,
+     "detail": "23.1 s (ready 12627 ms, longest task 5765 ms)"
+    },
+    {
+     "what": "entered the world",
+     "ok": true
+    },
+    {
+     "what": "touch input moves the player",
+     "ok": true,
+     "detail": "20.45 (idle 0.00) m"
+    },
+    {
+     "what": "stable",
+     "ok": true,
+     "detail": "39 frames/15 s, heap 357 MB"
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ],
+   "titleSec": 23.1,
+   "readyMs": 12627,
+   "longestTaskMs": 5765
+  },
+  {
+   "id": "T12-6x",
+   "name": "Constrained: CPU 6× slower, JS heap capped at 512 MB (phone landscape)",
+   "result": "PASS",
+   "checks": [
+    {
+     "what": "title reached",
+     "ok": true,
+     "detail": "28.4 s (ready 18844 ms, longest task 8604 ms)"
+    },
+    {
+     "what": "entered the world",
+     "ok": true
+    },
+    {
+     "what": "touch input moves the player",
+     "ok": true,
+     "detail": "15.38 (idle 0.00) m"
+    },
+    {
+     "what": "stable",
+     "ok": true,
+     "detail": "21 frames/15 s, heap 346 MB"
+    },
+    {
+     "what": "no page errors",
+     "ok": true,
+     "detail": ""
+    }
+   ],
+   "titleSec": 28.4,
+   "readyMs": 18844,
+   "longestTaskMs": 8604
+  }
+ ]
+}
