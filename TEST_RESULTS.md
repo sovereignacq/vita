@@ -114,6 +114,10 @@ times. `renderer.info.memory` after each leg (the "bodies" figure is the geometr
 | Final files, run 1 (game files of `99ff497`, another start point) | 1,118 / 1,169 / 1,262 (bodies 146 / 124 / 122) | 200 / 204 / 209 | **+144 geometries, +9 textures: FAIL** |
 | Final files, run 2 (game files of `99ff497`, another start point) | 1,161 / 1,173 / 1,217 (bodies 124 / 122 / 143) | 167 / 170 / 168 | +56 geometries, +1 texture: **PASS** |
 
+In the `2fe6f71` run, the remaining geometry growth came from the world (buildings and signs built the first time a street is seen). It levels off:
+non-body geometry +102, then +7. The screenshot after the fixed run shows a body built after many disposals, drawn correctly with clothes
+and skin, so the shared buffers survive. 0 page errors in both runs.
+
 **The run-1 failure.** The route starts wherever the new game puts the player, so each run walks a different street. Run 1's street was
 busier (18 people at the far end, against 3 in the first "after" run), and `renderer.info.memory` counts a geometry the first time it is
 drawn, so world geometry seen for the first time on a later lap also counts as growth. To tell that apart from a leak,
@@ -131,10 +135,6 @@ only 0–4 were unreachable at any step, one or two meshes of a car group at a t
 and they did not accumulate. **No orphaned geometry; the growth is the city's own geometry being uploaded as it is first seen.** It is
 bounded by the size of the city, and Phase 4 did not change it. The check is recorded as FAIL. Its assertion was not changed after the
 fact; replacing it with the reachability measure is proposed in ROADMAP (test improvement).
-
-The remaining geometry growth comes from the world (buildings and signs built the first time a street is seen). It levels off:
-non-body geometry +102, then +7. The screenshot after the fixed run shows a body built after many disposals, drawn correctly with clothes
-and skin, so the shared buffers survive. 0 page errors in both runs.
 
 **Walk-in rooms (`tests/phase4_leak2.cjs` v3, VITA-BUG-0095).** The player passes the doors of 40 different open shops, without entering:
 
@@ -157,11 +157,19 @@ and skin, so the shared buffers survive. 0 page errors in both runs.
 | `tests/phase2.cjs mobile` | **16/16 PASS** (199 s) |
 | `tests/startup.cjs` (11 scenarios; the old-save scenario used a save written by the **live build 1796700742-0656**) | **11/11 PASS** on the final files. The session's machine restarted every 30–40 minutes, so the hour-long suite was run in four parts (fresh/existing/refresh/launches; oldsave/portrait; landscape/constrained; safeguards), each a real start of the game. An earlier full run (before 0095) was 10/11: SG failed on two checks written for the Phase 3 save layout (§2), fixed in the test, not the game |
 
-**Startup timings (this run, against the Phase 3 record in the section below):** desktop title 8.5 s (9.3 s), ready 2,639 ms (2,855 ms);
-phone portrait title 6.9 s (7.4 s), landscape 8.0 s (8.8 s); CPU 4× slower: title 15.5 s (19.1 s), longest task 4,373 ms (5,018 ms); CPU 6×
-slower: title 23.7 s (23.1 s), ready 16,170 ms (15,157 ms), longest task 7,537 ms (6,104 ms). Heap after entering the world 330–365 MB
-(322–354 MB). The 6× case is slower by about 1 s and its longest task by 1.4 s; the other cases are faster. Run-to-run noise on this machine
-is of the same size, so no change is claimed either way.
+**Startup timings, before vs after on the same machine.** The machine changed during the session, so the comparison was redone with both builds
+back to back on the final host (`startup.cjs` with `VITA_ROOT` pointing at the live build 1796700742-0656's files):
+
+| Case | Live build 1796700742-0656 | This build | Difference |
+|---|---|---|---|
+| Desktop: title / ready / heap | 12.7 s / 3,917 ms / 308 MB | 13.1 s / 3,845 ms / 323 MB | within noise; every loading stage within about 100 ms |
+| CPU 4× slower: title / ready / longest task (two pairs) | 22.3 and 23.1 s / 12,796 and 12,627 ms / 6,003 and 5,765 ms | 22.4 and 23.9 s / 12,882 and 13,115 ms / 6,030 and 6,107 ms | within noise (+0.1 to +0.8 s) |
+| CPU 6× slower: title / ready / longest task (two pairs) | 28.5 and 28.4 s / 18,757 and 18,844 ms / 8,302 and 8,604 ms | 34.1 and 30.4 s / 22,741 and 19,765 ms / 10,959 and 9,149 ms | **slower in both pairs**: title +5.6 and +2.0 s, longest task +2.7 and +0.5 s |
+
+The earlier host (build with 0094 only, against the Phase 3 record) showed the same shape: equal or faster everywhere except at 6×
+(title 23.7 vs 23.1 s, longest task 7,537 vs 6,104 ms). The 6× case is slower in every comparison, so it is recorded as **VITA-BUG-0096**
+(P3, Open): not investigated in this session, and the stage timings at normal speed do not show where the time goes. Every 6× run still
+reached the title, entered the world and passed its checks. Heap after entering the world 308–352 MB (both builds).
 
 ## Earlier: Phase 3 — NPC intelligence, character coherence, combat state (December 7–8, 2026)
 

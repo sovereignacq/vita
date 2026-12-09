@@ -23,7 +23,7 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 | Rollback checkpoint | live build: commit `6c72294` (local tag `checkpoint-v1796782298-e584`); previous live build `c887415` (`checkpoint-v1796700742-0656`, the one to roll back to); `cab8856` (`checkpoint-v1796673153-086e`); `b05318a` (`checkpoint-v1796671549-df56`); before the crash fix `a88039f` (`checkpoint-v1796620710-48f9`) |
 | GitHub | `main` = production (the published build), `develop` = development; both pushed at the end of each session. Tags are local only (proxy 403) |
 | Open bugs | see `KNOWN_ISSUES.md` (Open section) |
-| Next steps | the user runs the Phase 4 checklist → triage reports (new IDs from VITA-BUG-0096) → Phase 4 follow-ups (off-screen simulation levels, family routines, remaining services) and the reachability-based GPU memory check (ROADMAP) |
+| Next steps | the user runs the Phase 4 checklist → triage reports (new IDs from VITA-BUG-0097) → Phase 4 follow-ups (off-screen simulation levels, family routines, remaining services) and the reachability-based GPU memory check (ROADMAP) |
 
 ---
 
@@ -125,6 +125,7 @@ Local tag `checkpoint-pre-phase4` = `a640bae` (records only; same game files as 
 - **Off-screen simulation levels, family routines, and the remaining business services.** On the ROADMAP under Phase 4 follow-ups.
 - **VITA-BUG-0060.** Real-device coverage is still partial.
 - **GPU memory checks.** `phase4_e2e.cjs` I fails and `phase4_leak.cjs` failed once, both diagnosed as first-drawn city geometry, not orphans (TEST_RESULTS §3). A multi-hour session on a phone was not run.
+- **VITA-BUG-0096 (new, P3, Open).** Startup at 6× CPU throttling is slower than the live build in every comparison (title +0.6 to +5.6 s, longest task +0.5 to +2.7 s). Desktop and 4× are unchanged. Cause not investigated (TEST_RESULTS §4).
 
 ### Published
 - **1796782298-e584**, December 9, 2026, 02:11 UTC.

@@ -24,7 +24,7 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
   kept their geometry and bone texture on the GPU after leaving the world) and **0095** (walk-in rooms cached forever, loaded rooms dropped
   without being freed); both found by the extended-session scenario.
 - **Also resolved:** VITA-BUG-0073 (open since Phase 3). **Reopened and resolved again:** VITA-BUG-0025 (new root causes 0078, 0079).
-- **Left open:** VITA-BUG-0076 real-device cause; VITA-BUG-0092 not confirmed by eye; VITA-BUG-0060 (real-device coverage).
+- **Left open:** VITA-BUG-0076 real-device cause; VITA-BUG-0092 not confirmed by eye; VITA-BUG-0060 (real-device coverage); **VITA-BUG-0096** (new: startup at 6× CPU throttling slower than the live build by 0.6–5.6 s; desktop and 4× unchanged; cause not investigated). Found after publishing, by the same-host timing comparison; not critical (every 6× run passes its startup checks).
 - **Implemented:**
   - `js/saves.js` (checked saves, rolling generations, slots, archives, metadata, export and import) and a pause menu with diagnostics;
   - perception for officers who heard a fight and turned; dispatch leaves an engaged patrol car alone;
@@ -170,4 +170,6 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
 | 1796595803-6cfd | 2026-12-06 22:23 | `a2bd213` — Phase 1 |
 | 1796620710-48f9 | 2026-12-07 05:18 | `24a90ac` / `a88039f` — Phase 2 (had VITA-BUG-0044) |
 | 1796671549-df56 | 2026-12-07 19:25 | `b05318a` — crash fix |
-| 1796673153-086e | 2026-12-07 19:52 | `cab8856` — engine probe fix (live) |
+| 1796673153-086e | 2026-12-07 19:52 | `cab8856` — engine probe fix (passed the user's 17 real-device checks) |
+| 1796700742-0656 | 2026-12-08 03:32 | `c887415` — Phase 3 (row added December 9; it was missing) |
+| 1796782298-e584 | 2026-12-09 02:11 | `6c72294` (game files of `99ff497`) — Phase 4 (live) |
