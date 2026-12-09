@@ -7,7 +7,7 @@
 //   tracked                          geometries registered since boot and not disposed
 //   unreachable                      tracked geometries not in the scene, the current interior or the open walk-in room now
 //   unreachable by last-seen group   so cached rooms (bounded) can be told apart from orphans (a leak)
-// Usage: LAPS=6 node tests/phase4_leakdiag.cjs
+// Usage: LAPS=6 node tests/phase4_leakdiag.cjs   |   MODE=across MOVES=12 node tests/phase4_leakdiag.cjs (scenario I's route, always new streets)
 const boot = require('./boot.cjs');
 const t0 = Date.now(); const log = (...a) => console.log(`[${((Date.now() - t0) / 1000) | 0}s]`, ...a);
 const LAPS = +process.env.LAPS || 6;
@@ -36,6 +36,11 @@ const LAPS = +process.env.LAPS || 6;
   });
   await settle(5000); const start = await p.evaluate(() => { const pl = window.__vita.player(); return { x: pl.x, z: pl.z }; });
   log('start', JSON.stringify(start), JSON.stringify(await p.evaluate(() => window.__diag.report())));
+  if (process.env.MODE === 'across') { // scenario I's route (phase4_e2e.cjs): keep moving into new parts of town, +140 m east and ±60 m each step
+    const MOVES = +process.env.MOVES || 12;
+    for (let k = 0; k < MOVES; k++) { await p.evaluate(k => { const v = window.__vita, pl = v.player(); pl.x += 140; pl.z += (k % 2 ? 60 : -60); pl.g.position.set(pl.x, 0, pl.z); }, k); await settle(6000);
+      log(`move ${k + 1}`, JSON.stringify(await p.evaluate(() => window.__diag.report()))); }
+    log('page errors', errs.length, errs.slice(0, 3).join(' | ').slice(0, 600)); await b.close(); process.exit(0); }
   for (let lap = 0; lap < LAPS; lap++) for (const dir of [1, -1]) {
     for (let k = 0; k < 4; k++) { await p.evaluate(([dir, k, s]) => { const pl = window.__vita.player(); pl.x = s.x + (dir > 0 ? (k + 1) : (3 - k)) * 150; pl.z = s.z; pl.g.position.set(pl.x, 0, pl.z); }, [dir, k, start]); await settle(5000); }
     log(`lap ${lap + 1} ${dir > 0 ? 'out' : 'back'}`, JSON.stringify(await p.evaluate(() => window.__diag.report())));

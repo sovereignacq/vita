@@ -61,7 +61,10 @@ const checks = []; const check = (sc, what, ok, detail = '') => { checks.push({ 
   const A1 = await ev(() => window._snap()); check('A', 'return home and sleep (in bed at 10:30 PM, up at 7 the next morning)', clicked && A1.day === bedDay + 1 && Math.floor((A1.t % 1440) / 60) === 7, { clicked, day0: A0.day, bedDay, day: A1.day, h: (A1.t % 1440) / 60 });
   // save and exit through the pause menu, reopen, continue
   await page.keyboard.press('Escape'); await settle(800); clicked = await click('Save and exit'); await settle(3000);
-  const titleOk = await ev(() => !document.getElementById('title').classList.contains('hide') && !document.getElementById('bCont').disabled);
+  // Save and exit saves, then reloads the page: the title comes back after a full boot (11-15 s here), so wait for it (bounded)
+  const tEx = Date.now(); let titleOk = false;
+  while (!titleOk && Date.now() - tEx < 60000) { try { titleOk = await ev(() => !document.getElementById('title').classList.contains('hide') && !document.getElementById('bCont').disabled); } catch (e) {} if (!titleOk) await settle(1000); }
+  log('A. title back after Save and exit in', ((Date.now() - tEx) / 1000 + 3).toFixed(1), 's', titleOk);
   const A2 = await ev(() => { const d = JSON.parse(localStorage.getItem('vita_save_v2')); return { money: Math.round(d.S.money * 100) / 100, t: d.S.t }; });
   await page.close(); page = await boot.reopen(ctx, errs); await page.click('#bCont'); await settle(4000);
   const A3 = await ev(() => window._snap ? window._snap() : (() => { const v = window.__vita, S = v.S; return { name: S.name, money: Math.round(S.money * 100) / 100, t: S.t, jobs: S.jobs.map(j => ({ id: j.id, att: j.att, lastPaid: j.lastPaid })), friend: v.P.citizens[window._friend ?? 0] && null }; })());
