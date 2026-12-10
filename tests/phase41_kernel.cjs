@@ -177,7 +177,7 @@ S.K9 = async () => { await ev(() => window.__qa.clean()); const A = await api();
     check(`K9 ${label}: chosen ×30 comes back after the reason clears`, r && full(r), { r, base: base.perFrame }); };
   // 0. walking at home keeps ×30
   const inHome = await ev(() => { const v = window.__vita, S = v.S; const L = v.M.lots[S.home >= 0 ? S.home : S.couch]; if (!L) return false; v.enterLot(L); window.__qa.speedBtn(30); return !!v.interior(); }); await frames(2);
-  if (!inHome) check('K9 at home: ×30 kept', null, 'no home'); else { const r = await rate(5); check('K9 at home: ×30 kept (no cap)', full(r), { r, base: base.perFrame }); }
+  if (!inHome) check('K9 at home: ×30 kept', null, 'no home'); else { /* DEC-006: a cap from before clears after 3 s of street time; let it pass first (≈45 frames at software-GL rates) */ { const t0 = await ev(() => window.__qa.sim()); const st = Date.now(); while (Date.now() - st < 180000) { await frames(5); const t1 = await ev(() => window.__qa.sim()); if (t0 == null || t1 - t0 > 3.5) break; } } const r = await rate(5); check('K9 at home: ×30 kept (no cap)', full(r), { r, base: base.perFrame }); }
   await ev(() => { const v = window.__vita; if (v.interior()) v.exitLot(); window.__qa.speedBtn(30); }); await frames(2);
   // 1. driving
   const dr = await ev(() => { const v = window.__vita; v.giveCar(); v.enterOwn(); return !!v.driving(); }); await frames(2);
