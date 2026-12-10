@@ -1,0 +1,218 @@
+// Phase 4.1A persistence in the real game (headless Chromium, software GL), driven through its own UI: round trip of a rich
+// life, failed writes on every exit path (failures are INJECTED by wrapping Storage.prototype.setItem), two tabs on one life,
+// import (malformed, valid, trial and commit), a save made inside a building, a save made by a newer version, and a phone
+// viewport (390×844, touch) pasting a long code and importing a file.
+// Usage: VITA_THREE_DIR=…/node_modules/three/ node tests/phase41_save.cjs
+//   QA_FROM=<step> resumes from that step (steps: roundtrip failexit twotabs import inside newer mobile); results of every step
+//   are appended to QA_RESULTS (jsonl), and the summary at the end covers the latest result of each check of every step,
+//   with steps that never ran listed as NOT RUN. Exit 1 on any failure.
+const fs = require('fs');
+const boot = require('./boot.cjs');
+const { chromium } = require('playwright');
+const STEPS = ['roundtrip', 'failexit', 'twotabs', 'import', 'inside', 'newer', 'mobile'];
+const RES = process.env.QA_RESULTS || '/tmp/claude-0/s/106474429993/scratchpad/qa41_results.jsonl';
+const CODEF = process.env.QA_CODE || '/tmp/claude-0/s/106474429993/scratchpad/qa41_code.txt';
+const FROM = process.env.QA_FROM || null; if (FROM && !STEPS.includes(FROM)) { console.error('unknown QA_FROM ' + FROM); process.exit(2); }
+if (!FROM) { try { fs.unlinkSync(RES); } catch (e) {} }
+const t0 = Date.now(); const log = (...a) => console.log(`[${new Date().toISOString().slice(11, 19)} +${((Date.now() - t0) / 1000).toFixed(0)}s]`, ...a);
+let STEP = null;
+const check = (what, ok, detail = '') => { ok = !!ok; fs.appendFileSync(RES, JSON.stringify({ step: STEP, what, ok, detail: String(detail).slice(0, 600), at: Date.now() }) + '\n'); log((ok ? 'PASS ' : 'FAIL ') + `[${STEP}] ` + what + (detail ? ' — ' + String(detail).slice(0, 400) : '')); return ok; };
+
+// ---------- helpers ----------
+const INJECT = () => { const orig = Storage.prototype.setItem; window.__qaFail = null; window.__qaFailN = 0;
+  Storage.prototype.setItem = function (k, v) { if (window.__qaFail && new RegExp(window.__qaFail).test(k)) { window.__qaFailN++; throw new DOMException('INJECTED failure for ' + k, 'QuotaExceededError'); } return orig.call(this, k, v); }; };
+let B = null;
+async function newCtx(opts = {}) { const ctx = await B.newContext({ viewport: opts.viewport || { width: 1100, height: 700 }, ...(opts.ctx || {}) }); await ctx.addInitScript(INJECT); return ctx; }
+async function openTitle(ctx, errs) { const p = await ctx.newPage(); await boot.wireOnly(p, errs); await p.goto('http://localhost:8765/index.html', { timeout: 240000 }); await p.waitForSelector('#title:not(.hide)', { timeout: 300000 }); await p.waitForTimeout(1500); return p; }
+const tapOrClick = async (p, sel, touch) => touch ? p.tap(sel, { timeout: 60000 }) : p.click(sel, { timeout: 60000 });
+async function newGame(p, o = {}) { await p.click('#bNew'); await p.waitForTimeout(800);
+  if (await p.$('#panel:not(.hide)')) { await clickOpt(p, 'Start a new life'); await p.waitForTimeout(800); }
+  await p.fill('#fName', o.name || 'Jordan Hale');
+  if (o.household) { await p.click(`#ipane .chip[data-k=household][data-v=${o.household}]`); await p.waitForTimeout(300); if (o.household === 'partner') await p.click('#ipane .chip[data-k=hh_pstatus][data-v=married]'); }
+  await p.click('#iNext'); await p.click('#iNext');
+  for (let i = 0; i < 3; i++) await (await p.$$('#ipane .chip[data-k=trait]'))[i].click();
+  await p.click('#iNext'); await p.click('#iNext'); await p.click('#iNext'); await p.waitForTimeout(2500);
+  for (let i = 0; i < 3; i++) { const bs = await p.$$('#call:not(.hide) #callBtns button'); if (bs.length) await bs[bs.length - 1].click({ timeout: 60000 }); await p.waitForTimeout(400); }
+  await p.waitForFunction(() => window.__vita && window.__vita.S, null, { timeout: 240000 });
+  await p.evaluate(() => { const v = window.__vita; v.S.tut = v.S.tut || {}; v.S.tut.done = true; }); }
+const clickOpt = async (p, label) => { const bs = await p.$$('#panel:not(.hide) .opts button'); for (const b of bs) { const t = (await b.textContent()).trim(); if (t.startsWith(label)) { await b.click({ timeout: 60000 }); return true; } } return false; };
+const optLabels = p => p.$$eval('#panel:not(.hide) .opts button', bs => bs.map(b => b.textContent.trim()));
+const panelTitle = p => p.evaluate(() => document.querySelector('#panel:not(.hide) h3')?.textContent || null);
+const panelText = p => p.evaluate(() => document.querySelector('#panel:not(.hide)')?.textContent || '');
+async function pause(p) { for (let i = 0; i < 4; i++) { if ((await panelTitle(p)) === 'Paused') return true; if (await p.$('#panel:not(.hide)')) { await p.evaluate(() => window.__vita.closePanel()); await p.waitForTimeout(400); } await p.keyboard.press('Escape'); await p.waitForTimeout(900); } return (await panelTitle(p)) === 'Paused'; }
+const mainRaw = p => p.evaluate(() => localStorage.getItem('vita_save_v2'));
+const playing = p => p.evaluate(() => !!(window.__vita && window.__vita.S) && document.getElementById('title').classList.contains('hide'));
+async function continueGame(p) { await p.waitForFunction(() => !document.getElementById('bCont').disabled, null, { timeout: 60000 }); await p.click('#bCont'); await p.waitForFunction(() => window.__vita && window.__vita.S && document.getElementById('title').classList.contains('hide'), null, { timeout: 300000 }); await p.waitForTimeout(2500); }
+const rich = p => p.evaluate(() => { const v = window.__vita, S = v.S, C = v.P.citizens, pl = v.player();
+  const aff = v.GG.affiliations(); const partner = S.partner >= 0 ? C[S.partner] : null;
+  return { name: S.name, t: Math.round(S.t), money: Math.round(S.money), x: Math.round(pl.x), z: Math.round(pl.z), home: S.home, items: JSON.stringify((S.items || []).map(i => i.id + ':' + i.name)), groceries: S.groceries, guns: JSON.stringify(S.guns || null),
+    partner: partner ? [partner.id, partner.name, partner.status, partner.partner, Math.round(partner.aff || 0)].join('|') : null, contacts: JSON.stringify(S.contacts), kin: JSON.stringify(S.kin), members: JSON.stringify(S.house && S.house.members),
+    memberHomes: JSON.stringify((S.house && S.house.members || []).map(id => C[id].home)), gangs: JSON.stringify(aff), lifeId: S.lifeId }; });
+const diffs = (a, b) => Object.keys(a).filter(k => a[k] !== b[k]).map(k => `${k}: ${String(a[k]).slice(0, 80)} ≠ ${String(b[k]).slice(0, 80)}`);
+const marker = p => p.evaluate(() => { window.__qaMark = Math.random(); return window.__qaMark; });
+const sameDoc = (p, m) => p.evaluate(m => window.__qaMark === m, m).catch(() => false);
+
+// ---------- steps ----------
+const S = {};
+S.roundtrip = async () => { const errs = []; const ctx = await newCtx(); const p = await openTitle(ctx, errs);
+  await newGame(p, { household: 'partner' }); log('new game with a partner household');
+  // change everything the brief names, through the state the game itself saves
+  await p.evaluate(() => { const v = window.__vita, S = v.S, C = v.P.citizens; v.setSpeed(1); S.money += 4321; S.t += 125; S.groceries = (S.groceries || 0) + 4;
+    (S.items ||= []).push({ id: 'qa' + Math.round(S.t), kind: 'watch', name: 'Watch (bought)', value: 120, owner: 'player', t: S.t });
+    const p = S.partner >= 0 ? C[S.partner] : null; if (p) p.aff = 77;
+    const other = C.find(c => c.alive && !c.gang && !c.ties && !c.formerGang && c.age > 25 && !S.contacts.includes(c.id)); if (other) { other.ties = 1; other.touched = true; }
+    const pl = v.player(); pl.x += 3; pl.z += 2; });
+  await p.waitForTimeout(1500);
+  check('partner household made by the intake (a partner lives with you)', await p.evaluate(() => { const S = window.__vita.S; return S.partner >= 0 && S.house.members.includes(S.partner); }));
+  if (!(await pause(p))) throw new Error('pause menu did not open');
+  await clickOpt(p, 'Save and exit'); await p.waitForSelector('#title:not(.hide)', { timeout: 300000 }); await p.waitForTimeout(1500);
+  const note = await p.textContent('#saveNote'); check('Save and exit → title says it saved and the page can be closed', /You can close this page/.test(note), note);
+  const saved = await p.evaluate(() => JSON.parse(localStorage.getItem('vita_save_v2')));
+  await p.close({ runBeforeUnload: false });
+  const q = await openTitle(ctx, errs); await continueGame(q);
+  const got = await rich(q);
+  // compare with the stored record (the state at Save and exit) — the comparison is made on what the game shows after Continue
+  const want = await q.evaluate(d => { const C = window.__vita.P.citizens; const S = d.S; const partner = S.partner >= 0 ? (d.cit.find(c => c.id === S.partner) || {}) : null;
+    return { name: S.name, t: Math.round(S.t), money: Math.round(S.money), x: Math.round(S.pos ? S.pos.x : NaN), z: Math.round(S.pos ? S.pos.z : NaN), home: S.home, items: JSON.stringify((S.items || []).map(i => i.id + ':' + i.name)), groceries: S.groceries, guns: JSON.stringify(S.guns || null),
+      partner: partner ? [S.partner, partner.name, partner.status, partner.partner, Math.round(partner.aff || 0)].join('|') : null, contacts: JSON.stringify(S.contacts), kin: JSON.stringify(S.kin), members: JSON.stringify(S.house && S.house.members),
+      memberHomes: JSON.stringify((S.house && S.house.members || []).map(id => (d.cit.find(c => c.id === id) || C[id]).home)), gangs: JSON.stringify(d.gangs), lifeId: S.lifeId }; }, saved);
+  const dd = diffs(want, got).filter(s => !/^t: /.test(s) || Math.abs(want.t - got.t) > 2);
+  check('reopen → Continue: money, time, position, inventory, partner, relationships, household, gang affiliations as saved', !dd.length, dd.join('; ') || `money ${got.money}, partner ${got.partner}, members ${got.members}`);
+  check('…including the edits made before saving (money +4321, watch, partner affection 77, ties)', got.money === want.money && /Watch \(bought\)/.test(got.items) && /\|77$/.test(got.partner || '') && JSON.parse(got.gangs).some(a => a[3] === 1 && !a[1]), got.partner);
+  const pe = errs.filter(e => e.startsWith('PAGEERR')); check('no page errors', !pe.length, pe.slice(0, 2).join(' | ').slice(0, 300)); await ctx.close(); };
+
+S.failexit = async () => { const errs = []; const ctx = await newCtx(); const p = await openTitle(ctx, errs); await newGame(p); log('new game');
+  await pause(p); await clickOpt(p, 'Save game'); await p.waitForTimeout(800); await clickOpt(p, 'Resume'); await p.waitForTimeout(500);
+  const main0 = await mainRaw(p); const prev0 = await p.evaluate(() => localStorage.getItem('vita_save_v2_prev'));
+  await p.evaluate(() => { window.__vita.S.money += 777; window.__qaFail = '^vita_save_v2(_prev)?$'; }); log('INJECTED: every write of vita_save_v2 and vita_save_v2_prev now throws QuotaExceededError');
+  const mk = await marker(p);
+  const expectFail = async (path) => { await p.waitForTimeout(2500); const ttl = await panelTitle(p), opts = await optLabels(p).catch(() => []);
+    const same = await sameDoc(p, mk), m = await mainRaw(p).catch(() => null);
+    check(`${path}: failure panel shown (Stay / Export / Leave without saving)`, ttl === "Couldn't save" && opts.some(o => o.startsWith('Stay')) && opts.some(o => o.startsWith('Export')) && opts.some(o => o.startsWith('Leave without saving')), `${ttl} | ${opts.join(' / ')}`);
+    check(`${path}: the page did not reload; previous save intact`, same && m === main0, `same page ${same}, main intact ${m === main0}`);
+    if (ttl === "Couldn't save") { await clickOpt(p, 'Stay'); await p.waitForTimeout(600); } };
+  await pause(p); await clickOpt(p, 'Return to title'); await expectFail('Return to title');
+  await pause(p); await clickOpt(p, 'Save and exit'); await expectFail('Save and exit');
+  await pause(p); await clickOpt(p, 'Load game'); await p.waitForTimeout(800); const okRow = await clickOpt(p, 'Backup: ');
+  await p.waitForTimeout(800); const lt = await panelTitle(p); await clickOpt(p, 'Load'); check('Load game: the backup row and the confirmation exist', okRow && /^Load /.test(lt || ''), `${okRow} ${lt}`); await expectFail('Load game');
+  await pause(p); await clickOpt(p, 'Settings'); await p.waitForTimeout(1500); const sq = await p.$('#sQuit'); if (sq) await sq.click({ timeout: 60000 }); check('Settings → Save & quit button found', !!sq); await expectFail('Settings → Save & quit');
+  // Export while storage fails: the code is the game in memory (money includes the unsaved +777), nothing reloads
+  await pause(p); await clickOpt(p, 'Export or import'); await p.waitForTimeout(1000);
+  const code = await p.$eval('#svCode', t => t.value).catch(() => ''); const mem = await p.evaluate(() => Math.round(window.__vita.S.money));
+  let exMoney = null; try { exMoney = Math.round(JSON.parse(code.slice(6)).S.money); } catch (e) {}
+  check('Export with failing storage: the code is the current in-memory game', code.startsWith('VITA1:{') && exMoney === mem, `export money ${exMoney}, in memory ${mem}`);
+  check('Export: no reload, previous save intact', (await sameDoc(p, mk)) && (await mainRaw(p)) === main0);
+  // Import while storage fails for the main save: staging works, the guarded exit refuses to leave without saving
+  await p.fill('#svIn', code); await clickOpt(p, 'Load the pasted code'); await p.waitForTimeout(1500); const it = await panelTitle(p); await clickOpt(p, 'Load it');
+  check('Import: the confirmation "Load …?" is shown first', /^Load /.test(it || ''), it); await expectFail('Import');
+  // Leave without saving: the explicit choice reloads; the last good save is what remains
+  await pause(p); await clickOpt(p, 'Return to title'); await p.waitForTimeout(2000); await clickOpt(p, 'Leave without saving');
+  await p.waitForSelector('#title:not(.hide)', { timeout: 300000 }); await p.waitForTimeout(2000);
+  const note = await p.textContent('#saveNote'); check('Leave without saving → title says so; the last good save is unchanged', /Left without saving/.test(note) && (await mainRaw(p)) === main0, note);
+  check('the backup (PREV) is unchanged by the failed attempts', (await p.evaluate(() => localStorage.getItem('vita_save_v2_prev'))) === prev0);
+  const pe = errs.filter(e => e.startsWith('PAGEERR')); check('no page errors', !pe.length, pe.slice(0, 2).join(' | ').slice(0, 300)); await ctx.close(); };
+
+S.twotabs = async () => { const errs = []; const ctx = await newCtx(); const A = await openTitle(ctx, errs); await newGame(A); log('tab A: new game');
+  await pause(A); await clickOpt(A, 'Save game'); await A.waitForTimeout(800); await clickOpt(A, 'Resume');
+  const Bp = await openTitle(ctx, errs); await continueGame(Bp); log('tab B: Continue');
+  const bMoney = await Bp.evaluate(() => { window.__vita.S.money += 5555; return Math.round(window.__vita.S.money); });
+  await pause(Bp); await clickOpt(Bp, 'Save game'); await Bp.waitForTimeout(1500); const afterB = await mainRaw(Bp);
+  check('tab B saved its progress', JSON.parse(afterB).S.money === bMoney || Math.round(JSON.parse(afterB).S.money) === bMoney, Math.round(JSON.parse(afterB).S.money));
+  await A.bringToFront(); await A.waitForTimeout(4000); const early = await panelTitle(A);
+  log('tab A panel after B saved (storage event): ' + early);
+  await A.evaluate(() => { window.__vita.S.money = 1; }); if (early !== 'This window is out of date') { await pause(A); await clickOpt(A, 'Save game'); await A.waitForTimeout(1500); }
+  const ttl = await panelTitle(A); const res = await A.evaluate(() => { const ok = window.__vita.Sim.save(); return { ok, code: window.__vita.Sim.lastSaveResult && window.__vita.Sim.lastSaveResult.code }; });
+  check('tab A is refused (conflict) and shows the out-of-date panel', ttl === 'This window is out of date' && !res.ok && res.code === 'conflict', `${ttl} ${JSON.stringify(res)}`);
+  check('the main save still holds tab B\'s progress', (await mainRaw(A)) === afterB);
+  const opts = await optLabels(A); check('the out-of-date panel offers: load the newer save / keep as an earlier life / export / stay', ['Load the newer', 'Keep this window', 'Export', 'Stay'].every(s => opts.some(o => o.startsWith(s))), opts.join(' / '));
+  await A.close({ runBeforeUnload: true }); await Bp.close({ runBeforeUnload: false }); await new Promise(r => setTimeout(r, 1500));
+  const C = await openTitle(ctx, errs); await continueGame(C); const cm = await C.evaluate(() => Math.round(window.__vita.S.money));
+  check('closing tab A (pagehide save) did not overwrite; a new tab Continue loads tab B\'s progress', cm === bMoney, `${cm} vs ${bMoney}`);
+  const pe = errs.filter(e => e.startsWith('PAGEERR')); check('no page errors', !pe.length, pe.slice(0, 2).join(' | ').slice(0, 300)); await ctx.close(); };
+
+S.import = async () => { const errs = []; const ctx = await newCtx(); const p = await openTitle(ctx, errs); await newGame(p); log('new game (Jordan Hale)');
+  await pause(p); await clickOpt(p, 'Export or import'); await p.waitForTimeout(1000); const code = await p.$eval('#svCode', t => t.value);
+  const d = JSON.parse(code.slice(6)); d.S.name = 'Riley Import'; d.S.money = 4242; d.S.lifeId = 'qaimportlife1'; const icode = 'VITA1:' + JSON.stringify(d); fs.writeFileSync(CODEF, icode);
+  await clickOpt(p, 'Back'); await pause(p); await clickOpt(p, 'Save and exit'); await p.waitForSelector('#title:not(.hide)', { timeout: 300000 }); await p.waitForTimeout(1500);
+  const main0 = await mainRaw(p);
+  await p.click('#bImport'); await p.waitForTimeout(800); await p.fill('#svIn', 'VITA1:{"S":{"name":"x","look":1}}'); await clickOpt(p, 'Load the pasted code'); await p.waitForTimeout(1500);
+  const txt = await panelText(p); check('malformed code: validation error shown, with the path', /Couldn't import/.test(txt) && /S\.look|must be/.test(txt), txt.slice(0, 200));
+  check('malformed code: main unchanged, nothing staged', (await mainRaw(p)) === main0 && !(await p.evaluate(() => localStorage.getItem('vita_import_staged'))));
+  await clickOpt(p, 'OK'); await p.waitForTimeout(800); if ((await panelTitle(p)) !== 'Export or import') { await p.click('#bImport').catch(() => {}); await p.waitForTimeout(800); }
+  await p.fill('#svIn', icode); await clickOpt(p, 'Load the pasted code'); log('valid code submitted: expect reload → trial → commit');
+  await p.waitForFunction(() => document.querySelector('#panel:not(.hide) h3')?.textContent === 'Imported' || /could not be started|isn't saved yet/.test(document.querySelector('#panel:not(.hide)')?.textContent || ''), null, { timeout: 300000 }).catch(() => {});
+  await p.waitForTimeout(1500); const it = await panelTitle(p), itx = await panelText(p);
+  const st = await p.evaluate(() => ({ name: window.__vita && window.__vita.S && window.__vita.S.name, main: JSON.parse(localStorage.getItem('vita_save_v2')).S.name, staged: !!localStorage.getItem('vita_import_staged'), arch: Object.keys(localStorage).filter(k => k.startsWith('vita_archive_')).map(k => JSON.parse(localStorage.getItem(k)).S.name) }));
+  check('valid code: trial load started the game, then it was committed ("Imported")', it === 'Imported' && st.name === 'Riley Import' && st.main === 'Riley Import' && !st.staged, `${it} ${JSON.stringify(st)}`);
+  check('…the previous life is kept as an earlier life and the panel says so', st.arch.includes('Jordan Hale') && /Jordan Hale's life is kept/.test(itx), itx.slice(0, 200));
+  await p.close({ runBeforeUnload: false }); const q = await openTitle(ctx, errs); await continueGame(q);
+  const g = await q.evaluate(() => ({ name: window.__vita.S.name, money: Math.round(window.__vita.S.money) }));
+  check('reload → Continue loads the import', g.name === 'Riley Import' && g.money === 4242, JSON.stringify(g));
+  await pause(q); await clickOpt(q, 'Load game'); await q.waitForTimeout(1000); const html = await panelText(q);
+  check('Load game lists the previous life under Earlier lives', /Earlier lives/.test(html) && /Earlier life: Jordan Hale/.test(html), html.slice(0, 300));
+  const pe = errs.filter(e => e.startsWith('PAGEERR')); check('no page errors', !pe.length, pe.slice(0, 2).join(' | ').slice(0, 300)); await ctx.close(); };
+
+S.inside = async () => { const errs = []; const ctx = await newCtx(); const p = await openTitle(ctx, errs); await newGame(p); log('new game');
+  const lot = await p.evaluate(() => { const v = window.__vita, S = v.S; let L = S.home >= 0 ? v.M.lots[S.home] : null; if (!L) L = v.M.lots.find(l => l.kind === 'biz' && v.M.openNow(l, v.Sim.hourOf())); v.enterLot(L); return L.id; });
+  await p.waitForTimeout(5000); const ins = await p.evaluate(() => ({ inside: window.__vita.S.inside, I: !!window.__vita.interior() }));
+  check('entered a building through the game\'s own enterLot', ins.I && ins.inside === lot, JSON.stringify(ins) + ' lot ' + lot);
+  await pause(p); await clickOpt(p, 'Save game'); await p.waitForTimeout(1000); const rec = await p.evaluate(() => JSON.parse(localStorage.getItem('vita_save_v2')).S.inside);
+  check('the save records the building', rec === lot, rec); await p.close({ runBeforeUnload: false });
+  const q = await openTitle(ctx, errs); await continueGame(q); await q.waitForTimeout(4000);
+  const after = await q.evaluate(() => { const I = window.__vita.interior(); return { lot: I && I.lot && I.lot.id, inside: window.__vita.S.inside }; });
+  check('reopen → Continue puts you back inside the same building', after.lot === lot && after.inside === lot, JSON.stringify(after));
+  const pe = errs.filter(e => e.startsWith('PAGEERR')); check('no page errors', !pe.length, pe.slice(0, 2).join(' | ').slice(0, 300)); await ctx.close(); };
+
+S.newer = async () => { const errs = []; const ctx = await newCtx(); const p = await openTitle(ctx, errs); await newGame(p); log('new game');
+  await pause(p); await clickOpt(p, 'Save and exit'); await p.waitForSelector('#title:not(.hide)', { timeout: 300000 });
+  const v4 = await p.evaluate(() => { const d = JSON.parse(localStorage.getItem('vita_save_v2')); d.schema = 4; d.S.fromTheFuture = true; const t = JSON.stringify(d); localStorage.setItem('vita_save_v2', t); return t; });
+  await p.reload(); await p.waitForSelector('#title:not(.hide)', { timeout: 300000 }); await p.waitForTimeout(1500);
+  const note = await p.textContent('#saveNote'); check('title note: made by a newer version, kept unchanged', /newer version of VITA/.test(note), note);
+  const cont = await p.$eval('#bCont', e => !e.disabled); if (cont) { await p.click('#bCont'); await p.waitForTimeout(3000); }
+  const ttl = await panelTitle(p), txt = await panelText(p);
+  check('Continue refuses with the reason', cont && ttl === 'Made by a newer version of VITA' && /has not been changed/.test(txt), `${cont} ${ttl}`);
+  check('nothing overwritten (main byte-identical), not playing', (await mainRaw(p)) === v4 && !(await playing(p)));
+  await clickOpt(p, 'Load game'); await p.waitForTimeout(1000); const dis = await p.evaluate(() => [...document.querySelectorAll('#panel [data-r]')].filter(b => b.disabled).map(b => b.textContent));
+  check('Load game shows it disabled, with the reason', dis.some(t => /newer version/.test(t)), dis.join(' | '));
+  await p.waitForTimeout(500); check('still unchanged after browsing', (await mainRaw(p)) === v4);
+  const pe = errs.filter(e => e.startsWith('PAGEERR')); check('no page errors', !pe.length, pe.slice(0, 2).join(' | ').slice(0, 300)); await ctx.close(); };
+
+S.mobile = async () => { let code = null; try { code = fs.readFileSync(CODEF, 'utf8'); } catch (e) {}
+  if (!code) { const errs0 = []; const c0 = await newCtx(); const p0 = await openTitle(c0, errs0); await newGame(p0); const raw = JSON.parse(await mainRaw(p0)); delete raw.rev; delete raw.sid; raw.S.name = 'Riley Import'; raw.S.money = 4242; code = 'VITA1:' + JSON.stringify(raw); await c0.close(); }
+  const want = JSON.parse(code.slice(6)).S.name; const MOB = { viewport: { width: 390, height: 844 }, ctx: { isMobile: true, hasTouch: true, deviceScaleFactor: 3 } };
+  { const errs = []; const ctx = await newCtx(MOB); const p = await openTitle(ctx, errs); log('phone viewport: empty browser, title');
+    const pasted = '﻿ ' + code.replace(/(.{76})/g, '$1\r\n').replace(/(.{900})/g, '$1​') + '\n';
+    await p.tap('#bImport'); await p.waitForTimeout(1000); await p.fill('#svIn', pasted);
+    const len = await p.$eval('#svIn', t => t.value.length); check(`phone: the textarea took the whole long code (${(code.length / 1024).toFixed(0)} KB + line breaks)`, len === pasted.length, `${len} vs ${pasted.length}`);
+    const b = (await p.$$('#panel:not(.hide) .opts button')); let tapped = false; for (const x of b) if ((await x.textContent()).trim().startsWith('Load the pasted code')) { await x.tap(); tapped = true; break; }
+    await p.waitForFunction(() => document.querySelector('#panel:not(.hide) h3')?.textContent === 'Imported', null, { timeout: 300000 }).catch(() => {});
+    const r = await p.evaluate(() => ({ name: window.__vita && window.__vita.S && window.__vita.S.name, main: localStorage.getItem('vita_save_v2') && JSON.parse(localStorage.getItem('vita_save_v2')).S.name, ttl: document.querySelector('#panel:not(.hide) h3')?.textContent }));
+    check('phone: pasted code (CR/LF, BOM, zero-width added) imports and is committed', tapped && r.name === want && r.main === want && r.ttl === 'Imported', JSON.stringify(r));
+    const pe = errs.filter(e => e.startsWith('PAGEERR')); check('phone paste: no page errors', !pe.length, pe.slice(0, 2).join(' | ').slice(0, 300)); await ctx.close(); }
+  { const errs = []; const ctx = await newCtx(MOB); const p = await openTitle(ctx, errs); log('phone viewport: file import');
+    await p.tap('#bImport'); await p.waitForTimeout(1000);
+    const btn = (await p.$$('#panel:not(.hide) .opts button')); let fb = null; for (const x of btn) if ((await x.textContent()).trim().startsWith('Load from a file')) fb = x;
+    check('phone: "Load from a file" is offered', !!fb);
+    if (fb) { let chooser = null; try { [chooser] = await Promise.all([p.waitForEvent('filechooser', { timeout: 30000 }), fb.tap()]); } catch (e) { log('no file chooser: ' + e.message); }
+      check('phone: tapping it opens a file chooser', !!chooser);
+      if (chooser) { await chooser.setFiles({ name: 'vita-riley-import.txt', mimeType: 'text/plain', buffer: Buffer.from(code) });
+        await p.waitForFunction(() => document.querySelector('#panel:not(.hide) h3')?.textContent === 'Imported', null, { timeout: 300000 }).catch(() => {});
+        const r = await p.evaluate(() => ({ name: window.__vita && window.__vita.S && window.__vita.S.name, main: localStorage.getItem('vita_save_v2') && JSON.parse(localStorage.getItem('vita_save_v2')).S.name }));
+        check('phone: a file import goes through the same pipeline and is committed', r.name === want && r.main === want, JSON.stringify(r)); } }
+    const pe = errs.filter(e => e.startsWith('PAGEERR')); check('phone file: no page errors', !pe.length, pe.slice(0, 2).join(' | ').slice(0, 300)); await ctx.close(); } };
+
+(async () => {
+  B = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  let on = !FROM;
+  for (const name of STEPS) { if (!on && name === FROM) on = true; if (!on) continue; STEP = name; log('=== step ' + name + ' ===');
+    try { await S[name](); } catch (e) { check('step finished without a script error', false, 'SCRIPT ERROR: ' + (e && e.stack || e).toString().slice(0, 500)); }
+    fs.appendFileSync(RES, JSON.stringify({ step: name, done: true, at: Date.now() }) + '\n'); }
+  await B.close();
+  // summary over every step (latest result per check); steps never run are NOT RUN
+  const lines = fs.readFileSync(RES, 'utf8').trim().split('\n').map(l => JSON.parse(l)); const last = new Map(); const ran = new Set();
+  for (const l of lines) { if (l.done) { ran.add(l.step); continue; } last.set(l.step + '|' + l.what, l); }
+  const all = [...last.values()], pass = all.filter(c => c.ok).length, fail = all.filter(c => !c.ok);
+  console.log(`\nSUMMARY: ${pass} passed, ${fail.length} failed; steps run: ${[...ran].join(', ') || 'none'}; NOT RUN: ${STEPS.filter(s => !ran.has(s)).join(', ') || 'none'}`);
+  for (const f of fail) console.log(`  FAIL [${f.step}] ${f.what} — ${f.detail}`);
+  process.exit(fail.length || STEPS.some(s => !ran.has(s)) ? 1 : 0);
+})().catch(e => { log('FAIL (script) ' + (e && e.stack || e)); process.exit(2); });

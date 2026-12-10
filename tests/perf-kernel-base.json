@@ -1,0 +1,43 @@
+{
+ "root": "repo",
+ "at": "2026-12-10T02:03:19.608Z",
+ "boot": {
+  "readyMs": 2742,
+  "longTasks": 186,
+  "longestTask": 6388,
+  "heapMB": 10
+ },
+ "save": {
+  "ms": {
+   "mean": 1.11,
+   "p50": 1.1,
+   "max": 1.7
+  },
+  "bytes": 55855,
+  "storeKeys": 4,
+  "storeChars": 157170
+ },
+ "parseCheck": {
+  "p50": 0.1,
+  "max": 0.3
+ },
+ "worldStep": {
+  "n": 60,
+  "mean": 2.34,
+  "p50": 1,
+  "p95": 19.7,
+  "max": 36.6
+ },
+ "frames": {
+  "n": 16,
+  "mean": 1313.49,
+  "p50": 1316.6,
+  "p95": 1416.7,
+  "max": 1416.7
+ },
+ "heapCycle": {
+  "before": 9.5,
+  "after": 9.5
+ },
+ "errors": []
+}
