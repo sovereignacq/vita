@@ -137,6 +137,56 @@ Each line is marked **[documented]** (browser specifications or vendor documenta
 - **Migration:** none needed; old saves gain `lifeId` and a revision the first time they are saved again, and a pre-update copy is kept when an older schema is loaded.
 - **Rollback:** reverting the 4.1A commits restores the previous code; saves written in between still load in the live build (schema 3; extra fields ignored). Rollback checkpoint: `checkpoint-v1796782298-e584` (`6c72294`).
 
+## DEC-006 — Simulation kernel: pause holds, one shared simStep, time domains (Phase 4.1B)
+
+Status: **Accepted for implementation by the primary session (within the Phase 4.1B authorization).** Two product questions are open for Christian (below); defaults chosen until he decides.
+
+**Problem.**
+- VITA-BUG-0097: pause and speed 0 freeze only part of the world.
+- VITA-BUG-0102: closing any panel clears the pause.
+- VITA-BUG-0098: the browser tests drive `worldStep`, which is not the loop the game runs.
+- VITA-BUG-0120: in the shipped game a warrant is never served inside non-seamless interiors.
+- VITA-BUG-0123: wall-clock `setTimeout` effects run during pause.
+- VITA-BUG-0101: case evidence is written at about 20 sites in five modules.
+
+**Evidence.**
+- Read-only investigation by systems-architect, December 10, 2026: 15 listed differences between `frameInner` and `worldStep`, three time domains, and about 109 `closePanel` sites.
+- The primary session re-checked the warrant gap: `js/game.js` 1933/1969 vs 2123.
+
+**Alternatives considered.**
+1. *Patch each leak* (gate walkers, traffic and police on `menuPause`, fix `closePanel`). Rejected: it leaves two loops that drift apart again, and the same defect class recurs (CLAUDE.md: a recurring class triggers an architectural fix).
+2. *Fixed-timestep engine rewrite* (accumulator, interpolation, every system on game time). Rejected for now: it touches every module and changes how the world looks at ×6/×30 (walkers would race). Too much regression risk for a foundation step.
+3. **Selected: named pause holds plus one `simStep(realDt, view)`** called by the frame and by `worldStep`. The street tier runs at ×1 at every speed; the clock and the far tier scale. Wall-clock effects become `later()` timers on simulation time. `Sim.addEvidence` is the single evidence writer.
+
+**Design.**
+- Pause holds `menu`, `minigame`, `skip`, `user` (speed 0) and `test`, managed with `Pause.hold`, `release` and `frozen`. `closePanel` no longer touches pause.
+- `simStep` order: clock, then far tier, then street tier (`!interior || seamless`), then rules (every step, in every interior).
+- `worldStep` splits dt into chunks of at most .066 s, ignores only the `test` hold, and uses the same view helper as the frame.
+- Drawn life units step with street dt, so police no longer race at ×30.
+- `js/invariants.js` holds checks run by tests or on demand, never every frame in production.
+
+**Dependencies.**
+- 4.1A persistence is unaffected; only additive save fields are added (the evidence `ledger`).
+- VITA-BUG-0099 and 0100 (one body and whereabouts per citizen) are reported by the invariant checks, not fixed here.
+
+**Migration.** No schema change. Old cases without a `ledger` work unchanged.
+
+**Performance.**
+- `simStep` adds one function call per frame.
+- Substeps are needed only when dt > 1/30 s (software GL).
+- Invariants are off in production.
+- Measured before and after with `tests/perf_kernel.cjs`.
+
+**Limits.**
+- The street is not simulated faster at ×6/×30. That is today's visible behaviour, recorded as a limitation.
+- The far tier of citizens is still the timetable model; full off-screen simulation is Phase 4.1C or later, out of scope.
+
+**Rollback.** Revert the 4.1B commits on `develop`. Saves stay compatible both ways, because the fields are additive.
+
+**Open for Christian.**
+1. Should the game drop to ×1 automatically during a chase, a shooting or an on-screen emergency? Default: no automatic cap.
+2. Should the phone or the big map pause the game? Default: no, as today.
+
 ## Proposed for Phase 4.1 (not in effect; awaiting authorization)
 
 ### DEC-P01 — One simulation step for the game and the tests
