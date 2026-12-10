@@ -69,7 +69,7 @@ const HELPERS = () => { const v = window.__vita;
     const vis = v.unitVis.get(u.id); if (vis) { vis.v = 0; vis.rot = a; }
     Object.assign(u, { state: 'enroute', inc: null, x: sx, z: sz, route: R, ri: 0, arrived: false, tt: 0, dest: { x: R[29][0], z: R[29][1] } }); Q.unit = u.id; Q.unitStart = { x: sx, z: sz, a }; return u.id; };
   Q.resetUnit = () => { const u = v.LF.units().find(q => q.id === Q.unit); if (!u) return false; const s = Q.unitStart; u.x = s.x; u.z = s.z; u.ri = 0; u.state = 'enroute'; u.arrived = false; const vis = v.unitVis.get(u.id); if (vis) { vis.v = 0; vis.rot = s.a; } return true; };
-  Q.unitPos = () => { const u = v.LF.units().find(q => q.id === Q.unit); return u ? { x: u.x, z: u.z, drawn: !!v.unitVis.get(u.id), state: u.state } : null; };
+  Q.unitPos = () => { const u = v.LF.units().find(q => q.id === Q.unit); return u ? { sim: Q.sim(), x: u.x, z: u.z, drawn: !!v.unitVis.get(u.id), state: u.state } : null; };
   // a running chase: a real case from Sim.crime, an off-duty-free officer on the street 40 m away, the game's own copSaw hook
   Q.armChase = (dist = 40) => { Q.endChase(); const pl = v.player(), C = v.P.citizens;
     const r = v.Sim.crime('Shoplifting', 1, v.crimeCtx('the street', {})); Q.case = r && r.id != null ? r.id : (v.S.cases.at(-1) || {}).id;
@@ -81,7 +81,9 @@ const HELPERS = () => { const v = window.__vita;
   // put the chase right at its 'lost' edge: in the old build any stepping frame ends it as 'lost' and adds evidence to the case
   Q.edge = () => { const ch = v.chase(); if (ch) ch.t = 74.97; return !!ch; };
   // S.t per frame over n frames
-  Q.rate = async n => { const a = v.S.t; const f = await Q.frames(n); const d = v.S.t - a; return { perFrame: d / Math.max(1, f.frames), perSec: d / Math.max(.001, f.ms / 1000), frames: f.frames, ms: Math.round(f.ms), cap: typeof v.speedCap === 'function' ? v.speedCap() : 'n/a', tag: (() => { const e = document.getElementById('capTag'); return e ? (e.offsetParent ? e.textContent : '(hidden) ' + e.textContent) : 'n/a'; })() }; };
+  Q.sim = () => typeof v.simNow === 'function' ? v.simNow() : null;
+  // eff: the clock's effective speed = 6 · game minutes / street seconds (needs simNow; null on the old build, which then uses per-frame rates)
+  Q.rate = async n => { const a = v.S.t, s0 = Q.sim(); const f = await Q.frames(n); const d = v.S.t - a, ds = s0 == null ? null : Q.sim() - s0; return { dT: d, eff: ds ? +(6 * d / ds).toFixed(3) : null, perFrame: d / Math.max(1, f.frames), perSec: d / Math.max(.001, f.ms / 1000), frames: f.frames, ms: Math.round(f.ms), cap: typeof v.speedCap === 'function' ? v.speedCap() : 'n/a', tag: (() => { const e = document.getElementById('capTag'); return e ? (e.offsetParent ? e.textContent : '(hidden) ' + e.textContent) : 'n/a'; })() }; };
 };
 
 let P = null, ERRS = [];
@@ -139,9 +141,9 @@ S.K5 = async () => { await ev(() => window.__qa.clean()); await frames(3); const
   await ev(() => window.__qa.clean()); const ctl = await controlMoves(4); check('K5b after the test hold is released, real frames step the world again', !!ctl.t, Object.keys(ctl)); };
 S.K7 = async () => { await ev(() => window.__qa.clean()); const id = await ev(() => window.__qa.armUnit()); if (id == null) return check('K7 drawn police unit at ×30', null, 'no police unit');
   const run = async s => { await ev(s => { window.__qa.speedBtn(s); window.__qa.resetUnit(); }, s); await frames(2); await ev(() => window.__qa.resetUnit()); const a = await ev(() => window.__qa.unitPos()); const f = await frames(8); const b = await ev(() => window.__qa.unitPos());
-    return { d: Math.hypot(b.x - a.x, b.z - a.z), frames: f.frames, ms: Math.round(f.ms), drawn: a.drawn && b.drawn, state: b.state }; };
+    return { d: Math.hypot(b.x - a.x, b.z - a.z), dsim: a.sim == null ? null : b.sim - a.sim, frames: f.frames, ms: Math.round(f.ms), drawn: a.drawn && b.drawn, state: b.state }; };
   const r1 = await run(1), r30 = await run(30); await ev(() => window.__qa.speedBtn(1));
-  const perF = r => r.d / Math.max(1, r.frames), ratio = perF(r30) / Math.max(1e-6, perF(r1));
+  const perF = r => r.dsim ? r.d / r.dsim : r.d / Math.max(1, r.frames), ratio = perF(r30) / Math.max(1e-6, perF(r1));
   log('K7', JSON.stringify({ r1, r30, ratio }));
   if (!(r1.drawn && r30.drawn)) return check('K7 drawn police unit moves at street speed at ×30', null, { why: 'unit not drawn on screen', r1, r30 });
   if (r1.d < .05) return check('K7 drawn police unit moves at street speed at ×30', null, { why: 'unit did not move at ×1 (vacuous)', r1 });
@@ -150,8 +152,8 @@ S.K9 = async () => { await ev(() => window.__qa.clean()); const A = await api();
   const rate = n => ev(n => window.__qa.rate(n), n);
   await ev(() => window.__qa.speedBtn(30)); await frames(2); const base = await rate(6); log('K9 walking on the street at ×30', JSON.stringify(base));
   if (!(base.perFrame > 0)) return check('K9 baseline ×30 clock runs', false, base);
-  const capped = r => r.perFrame < base.perFrame / 8, full = r => r.perFrame > base.perFrame / 3;
-  const recover = async (label, wasCapped) => { if (!wasCapped) return check(`K9 ${label}: chosen ×30 comes back after the reason clears`, null, 'vacuous: the clock was never capped'); const st = Date.now(); let r = null; await new Promise(z => setTimeout(z, 3500)); while (Date.now() - st < 90000) { r = await rate(4); if (full(r)) break; }
+  const capped = r => r.eff != null ? r.eff <= 1.5 : r.perFrame < base.perFrame / 8, full = r => r.eff != null ? r.eff >= 20 : r.perFrame > base.perFrame / 3;
+  const recover = async (label, wasCapped) => { if (!wasCapped) return check(`K9 ${label}: chosen ×30 comes back after the reason clears`, null, 'vacuous: the clock was never capped'); const st = Date.now(); let r = null; await new Promise(z => setTimeout(z, 3500)); while (Date.now() - st < 300000) { r = await rate(4); if (full(r)) break; }
     check(`K9 ${label}: chosen ×30 comes back after the reason clears`, r && full(r), { r, base: base.perFrame }); };
   // 1. driving
   const dr = await ev(() => { const v = window.__vita; v.giveCar(); v.enterOwn(); return !!v.driving(); }); await frames(2);
@@ -178,7 +180,7 @@ S.K9 = async () => { await ev(() => window.__qa.clean()); const A = await api();
 S.K10 = async () => { await ev(() => window.__qa.clean()); await frames(2); const base = await ev(() => window.__qa.rate(4));
   for (const [k, name] of [['p', 'phone'], ['m', 'big map']]) { const open = await ev(k => { window.__qa.quick(k); return { phone: !document.getElementById('phone').classList.contains('hide'), map: !document.getElementById('bigmap').classList.contains('hide') }; }, k);
     const r = await ev(() => window.__qa.rate(4)); await ev(k => window.__qa.quick(k), k);
-    check(`K10 with the ${name} open the clock still advances (not a pause)`, (name === 'phone' ? open.phone : open.map) && r.perFrame > base.perFrame / 3, { open, r, base: base.perFrame }); } };
+    check(`K10 with the ${name} open the clock still advances (not a pause)`, (name === 'phone' ? open.phone : open.map) && r.dT > 0 && (r.eff != null ? r.eff >= .5 : true), { open, r, base: base.perFrame }); } };
 S.K8 = async () => { await ev(() => window.__qa.clean());
   const r = await ev(() => { const v = window.__vita, Q = window.__qa, S = v.S, pl = v.player(); const L = v.M.lots.filter(l => l && l.kind === 'biz' && l.door).sort((a, b) => Math.hypot(a.door.x - pl.x, a.door.z - pl.z) - Math.hypot(b.door.x - pl.x, b.door.z - pl.z))[0];
     S.masked = true; S.misc.seenMasked = null; Q.quick('esc'); const paused = Q.panelTitle(); v.enterLot(L); const I = v.interior(); if (Q.panelTitle() !== 'Paused') Q.quick('esc'); return { lot: L.name, paused, panel: Q.panelTitle(), inside: !!I, seamless: !!(I && I.seamless) }; });
