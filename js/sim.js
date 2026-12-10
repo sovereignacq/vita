@@ -393,24 +393,86 @@ function storyProgression(day) {
 }
 
 // ---------- Save ----------
-export function save() { try { const cit = citizens.filter(c => c.met || c.status !== 'single' || !c.alive || c.grudge || c.touched).map(c => ({ id: c.id, touched: c.touched, health: c.health, inv: c.inv, down: c.down, duty: c.duty, deadDay: c.deadDay, hurt: c.hurt, hurtT: c.hurtT, hurtN: c.hurtN, injured: c.injured, shot: c.shot, aff: c.aff, trust: c.trust, met: c.met, num: c.num, mem: c.mem, status: c.status, partner: c.partner, alive: c.alive, grudge: c.grudge, home: c.home, work: c.work, job: c.job, spark: c.spark, datingYou: c.datingYou, owed: c.owed, owesYou: c.owesYou, owesDue: c.owesDue, helpDay: c.helpDay, rel: c.rel, knowTraits: c.knowTraits, knowsFame: c.knowsFame, age: c.age, jailed: c.jailed, role: c.role, name: c.name, kin: c.kin, kinRel: c.kinRel, talkLog: c.talkLog, engagedDay: c.engagedDay, shift: c.hiredAt != null ? c.shift : undefined, hiredAt: c.hiredAt }));
-  const out = JSON.stringify({ schema: SV.SCHEMA, savedAt: Date.now(), S, cit, stolen: parked.filter(p => p.stolen).map(p => p.id), gangs: affiliations() });
-  const r = SV.writeMain(out, checkSave, { name: S.name, gameT: S.t }); if (!r.ok) throw new Error(r.why); saveWarned = false; lastSaveError = null; return true; } catch (e) {
-  // a failed write (storage full, private mode, blocked) is never silent: the player is told once, and the pause menu shows the reason
-  lastSaveError = String(e && e.message || e); try { SV.noteError(lastSaveError); } catch (e3) {}
-  if (!saveWarned) { saveWarned = true; try { hooks.notify && hooks.notify("Couldn't save: " + lastSaveError + ". Progress since the last save won't be kept until it can save again (pause menu → Export keeps a copy).", 'warn'); } catch (e2) {} } return false; } }
-export let lastSaveError = null;
+// serialize: the whole game as one record (the in-memory state; export uses it too, so an export never depends on storage)
+export function serialize() { if (typeof S.lifeId !== 'string') S.lifeId = SV.newId();
+  const cit = citizens.filter(c => c.met || c.status !== 'single' || !c.alive || c.grudge || c.touched).map(c => ({ id: c.id, touched: c.touched, health: c.health, inv: c.inv, down: c.down, duty: c.duty, deadDay: c.deadDay, hurt: c.hurt, hurtT: c.hurtT, hurtN: c.hurtN, injured: c.injured, shot: c.shot, aff: c.aff, trust: c.trust, met: c.met, num: c.num, mem: c.mem, status: c.status, partner: c.partner, alive: c.alive, grudge: c.grudge, home: c.home, work: c.work, job: c.job, spark: c.spark, datingYou: c.datingYou, owed: c.owed, owesYou: c.owesYou, owesDue: c.owesDue, helpDay: c.helpDay, rel: c.rel, knowTraits: c.knowTraits, knowsFame: c.knowsFame, age: c.age, jailed: c.jailed, role: c.role, name: c.name, kin: c.kin, kinRel: c.kinRel, talkLog: c.talkLog, engagedDay: c.engagedDay, shift: c.hiredAt != null ? c.shift : undefined, hiredAt: c.hiredAt }));
+  return JSON.stringify({ schema: SV.SCHEMA, savedAt: Date.now(), S, cit, stolen: parked.filter(p => p.stolen).map(p => p.id), gangs: affiliations() }); }
+// save: commit through saves.js. Returns true/false; lastSaveResult = { ok, code, why } says exactly what happened.
+export function save() { let r; try { r = SV.writeMain(serialize(), checkWrite, { name: S.name, gameT: S.t, lifeId: S.lifeId }); } catch (e) { r = { ok: false, code: 'broken', why: String(e && e.message || e) }; try { SV.noteError(r.why, r.code); } catch (e2) {} }
+  lastSaveResult = r; if (r.ok) { saveWarned = false; lastSaveError = null; return true; }
+  // a failed write (storage full, private mode, blocked, another window) is never silent: the player is told once, and the pause menu shows the reason
+  lastSaveError = r.why;
+  if (!saveWarned) { saveWarned = true; try { hooks.notify && hooks.notify("Couldn't save: " + lastSaveError + ". Progress since the last save won't be kept until it can save again (pause menu → Export keeps a copy).", 'warn'); } catch (e2) {} } return false; }
+export let lastSaveError = null, lastSaveResult = null;
+const checkWrite = raw => checkSave(raw, true);
 let saveWarned = false;
-// Loading a save never deletes or rewrites it. A save that can't be read is copied aside (vita_save_v2_unreadable) and the previous
-// good save (vita_save_v2_prev, kept on every write) is offered instead; lastLoadError says what went wrong, in words for the player.
-export let lastLoadError = null;
+// Loading never deletes or rewrites a save. A save that can't be read is copied aside (verified, saves.js keepUnreadable) and
+// the newest good automatic save is offered instead; lastLoadError says what went wrong in words for the player, and
+// lastLoadResult = { ok, code, why, key, hash, rev } (codes: none, recovered, unrecoverable, corrupt, newer-schema, migration,
+// unavailable, denied, apply). A save made by a newer version of VITA is never loaded, migrated or overwritten.
+export let lastLoadError = null, lastLoadResult = null;
 const SAVE_KEY = SV.MAIN;
-export function checkSave(raw) { // -> { ok, d, why }
-  if (!raw) return { ok: false, why: 'empty' }; let d; try { d = JSON.parse(raw); } catch (e) { return { ok: false, why: 'the save file is damaged (not readable JSON)' }; }
-  const S = d && d.S; if (!S || typeof S !== 'object') return { ok: false, why: 'the save has no character in it' };
-  if (typeof S.name !== 'string' || !S.look || typeof S.t !== 'number' || !isFinite(S.t)) return { ok: false, why: 'the character record is incomplete' };
-  if (d.cit != null && !Array.isArray(d.cit)) return { ok: false, why: 'the people record is damaged' };
-  return { ok: true, d };
+
+// Structural validation of everything the load path reads (applySave, migrate, gangs restoreAffiliations, coherence migrate,
+// householdMigrate, and game.js beginPlay: N.migrate, GN.bind, ST.begin, migrateLots, the spawn point, the car, the rooms).
+// Present fields must have the type the game uses; unknown extra fields are allowed (a later build may add some). Required:
+// the fields every save since the first build has had. partial (the write path only): just name, look and t must be present,
+// as before Phase 4.1A, so a test harness with a reduced state can still save; types are checked the same. Never mutates d.
+// -> { ok, d, code: 'empty'|'json'|'structure'|'newer-schema', why, errors: [up to 10 paths] }
+const TY = { s: v => typeof v === 'string', n: v => typeof v === 'number' && isFinite(v), i: v => Number.isInteger(v), b: v => typeof v === 'boolean', a: v => Array.isArray(v), o: v => v !== null && typeof v === 'object' && !Array.isArray(v) };
+const TYW = { s: 'text', n: 'a number', i: 'a whole number', b: 'true/false', a: 'a list', o: 'a record' };
+// field → allowed types ('_' = may be null). S fields not listed are not used at load and may be anything.
+const S_REQ = { name: 's', look: 'o', t: 'n', money: 'n', needs: 'o', stats: 'o', skills: 'o', jobs: 'a', traits: 'a', contacts: 'a' };
+const S_OPT = { v: 'n', age: 'n', want: 's_', circumstance: 's_', livelihood: 's_', household: 's_', debt: 'n', debts: 'a', home: 'i', lease: 's_', rentDay: 'n', lateDays: 'n', couch: 'i_', couchNights: 'n',
+  statTrained: 'o', skillXp: 'o', skillPeak: 'o', skillUsed: 'o', fame: 'n', notoriety: 'n', followers: 'n', handle: 's_', posts: 'a', feed: 'a', ledger: 'a', partner: 'i_', cases: 'a', record: 'a', nemeses: 'a', grudges: 'o',
+  masked: 'bn', injury: 'n', ill: 'n', intox: 'n', groceries: 'n', coat: 'bn', car: 'o_', pos: 'o_', inside: 'i_', bills: 'a', banned: 'a', lastDay: 'n', gps: 'o_', worked: 'o', invites: 'a', waitingArrest: 'bn_', born: 'n', misc: 'o',
+  kin: 'a', house: 'o_', life: 'o_', items: 'a', mail: 'a', guns: 'a', ammo: 'o', lic: 'o', gunSel: 'i_', edu: 'o_', emp: 'o_', tut: 'o_', wants: 'a', statLog: 'a', castings: 'a', bookings: 'a', ent: 'o', hot: 'o_', warrant: 'o_', lotPins: 'o', mapv: 'n', biz: 'a', migrated: 'a', lifeId: 's' };
+const CIT = { touched: 'bn_', health: 'o_', inv: 'a_', down: 'o_', duty: 'o_', deadDay: 'n_', hurt: 'n_', hurtT: 'n_', hurtN: 'n_', injured: 'bn_', shot: 'n_', aff: 'n_', trust: 'n_', met: 'bn_', num: 'bn_', mem: 'a_', status: 's_', partner: 'i_', alive: 'bn_', grudge: 'n_',
+  home: 'i_', work: 'i_', job: 's_', spark: 'n_', datingYou: 'bn_', owed: 'n_', owesYou: 'n_', owesDue: 'n_', helpDay: 'n_', rel: 's_', knowTraits: 'n_', knowsFame: 'bn_', age: 'n_', jailed: 'bn_', role: 's_', name: 's_', kin: 'a_', kinRel: 's_', talkLog: 'o_', engagedDay: 'n_', shift: 'n_', hiredAt: 'i_' };
+const OBJ_LISTS = ['jobs', 'debts', 'cases', 'record', 'ledger', 'feed', 'bills', 'invites', 'castings', 'bookings', 'mail', 'items', 'guns', 'biz', 'kin'];
+export function checkSave(raw, partial) {
+  if (raw == null || raw === '') return { ok: false, code: 'empty', why: 'empty', errors: [] }; let d;
+  try { d = JSON.parse(raw); } catch (e) { return { ok: false, code: 'json', why: 'the save file is damaged (not readable JSON)', errors: [] }; }
+  const errs = [], bad = (path, want) => { if (errs.length < 10) errs.push(path + ' must be ' + want); };
+  const is = (v, spec) => (v === null && spec.includes('_')) || [...spec].some(c => c !== '_' && TY[c](v));
+  const field = (o, k, spec, path) => { if (o[k] !== undefined && !is(o[k], spec)) bad(path + k, spec.replace('_', '').split('').map(c => TYW[c]).join(' or ') + (spec.includes('_') ? ' (or empty)' : '')); };
+  if (!TY.o(d)) return { ok: false, code: 'structure', why: 'the save has no character in it', errors: ['the save must be a record'] };
+  field(d, 'schema', 'i', ''); if (Number.isInteger(d.schema) && d.schema > SV.SCHEMA) return { ok: false, code: 'newer-schema', d, why: 'it was made by a newer version of VITA (save format ' + d.schema + '; this version reads up to ' + SV.SCHEMA + ')', errors: [] };
+  const S = d.S; if (!TY.o(S)) return { ok: false, code: 'structure', why: 'the save has no character in it', errors: ['S must be a record'] };
+  field(d, 'savedAt', 'n_', ''); field(d, 'rev', 'i', ''); field(d, 'sid', 's', ''); field(d, 'cit', 'a_', ''); field(d, 'stolen', 'a_', ''); field(d, 'gangs', 'a_', '');
+  if (Number.isInteger(d.schema) && d.schema < 2) bad('schema', 'at least 2');
+  for (const k in S_REQ) { if (S[k] === undefined) { if (!partial || k === 'name' || k === 'look' || k === 't') bad('S.' + k, 'present'); } else field(S, k, S_REQ[k], 'S.'); }
+  for (const k in S_OPT) field(S, k, S_OPT[k], 'S.');
+  const nC = citizens.length, nL = M.lots.length, cid = v => Number.isInteger(v) && v >= 0 && (!nC || v < nC), lot = v => Number.isInteger(v) && (v < 0 || !nL || v < nL);
+  const eachNum = (o, path, nul) => { if (TY.o(o)) for (const k in o) if (!(TY.n(o[k]) || (nul && o[k] == null))) bad(path + '.' + k, 'a number'); };
+  for (const k of ['needs', 'stats', 'skills', 'skillXp']) eachNum(S[k], 'S.' + k); for (const k of ['skillPeak', 'statTrained', 'skillUsed']) eachNum(S[k], 'S.' + k, true);
+  for (const k of OBJ_LISTS) if (TY.a(S[k])) S[k].forEach((x, i) => { if (!TY.o(x)) bad(`S.${k}[${i}]`, 'a record'); });
+  if (TY.o(S.look)) { field(S.look, 'build', 'n', 'S.look.'); field(S.look, 'height', 'n', 'S.look.'); }
+  if (TY.a(S.traits)) S.traits.forEach((x, i) => { if (!TY.s(x)) bad(`S.traits[${i}]`, 'text'); });
+  if (TY.a(S.contacts)) S.contacts.forEach((x, i) => { if (!cid(x)) bad(`S.contacts[${i}]`, 'a person in this city'); });
+  if (TY.a(S.nemeses)) S.nemeses.forEach((x, i) => { if (!Number.isInteger(x)) bad(`S.nemeses[${i}]`, 'a whole number'); });
+  if (TY.a(S.kin)) S.kin.forEach((x, i) => { if (TY.o(x) && !cid(x.id)) bad(`S.kin[${i}].id`, 'a person in this city'); });
+  if (Number.isInteger(S.partner) && S.partner >= 0 && !cid(S.partner)) bad('S.partner', 'a person in this city');
+  for (const k of ['home', 'couch', 'inside']) if (Number.isInteger(S[k]) && !lot(S[k])) bad('S.' + k, 'a place in this city');
+  if (TY.o(S.pos)) { field(S.pos, 'x', 'n', 'S.pos.'); field(S.pos, 'z', 'n', 'S.pos.'); if (S.pos.x === undefined || S.pos.z === undefined) bad('S.pos', 'a point (x, z)'); }
+  if (TY.o(S.house)) { field(S.house, 'members', 'a', 'S.house.'); field(S.house, 'lot', 'i_', 'S.house.'); if (TY.a(S.house.members)) S.house.members.forEach((x, i) => { if (!cid(x)) bad(`S.house.members[${i}]`, 'a person in this city'); }); }
+  if (TY.a(S.jobs)) S.jobs.forEach((j, i) => { if (TY.o(j)) { field(j, 'off', 'a', `S.jobs[${i}].`); field(j, 'venue', 'i_', `S.jobs[${i}].`); field(j, 'start', 'n', `S.jobs[${i}].`); field(j, 'level', 'n', `S.jobs[${i}].`); field(j, 'id', 's', `S.jobs[${i}].`); } });
+  if (TY.a(S.biz)) S.biz.forEach((b, i) => { if (TY.o(b) && !(Number.isInteger(b.lot) && lot(b.lot) && b.lot >= 0)) bad(`S.biz[${i}].lot`, 'a place in this city'); });
+  if (TY.o(S.lotPins)) for (const k in S.lotPins) if (!TY.o(S.lotPins[k])) bad('S.lotPins.' + k, 'a record');
+  if (TY.o(S.grudges)) for (const k in S.grudges) { const r = S.grudges[k]; if (!TY.o(r)) { bad('S.grudges.' + k, 'a record'); continue; } field(r, 'inc', 'a', `S.grudges.${k}.`); field(r, 'why', 'a', `S.grudges.${k}.`); field(r, 'allies', 'a', `S.grudges.${k}.`); field(r, 'hits', 'o', `S.grudges.${k}.`); }
+  if (TY.o(S.life)) { const L = S.life; for (const k of ['inc', 'pend', 'active', 'log']) field(L, k, 'a', 'S.life.'); field(L, 'units', 'a_', 'S.life.'); field(L, 'props', 'o', 'S.life.');
+    if (TY.a(L.units)) L.units.forEach((u, i) => { if (!TY.o(u)) bad(`S.life.units[${i}]`, 'a record'); }); if (TY.a(L.inc)) L.inc.forEach((u, i) => { if (!TY.o(u)) bad(`S.life.inc[${i}]`, 'a record'); }); }
+  if (TY.o(S.edu)) { field(S.edu, 'courses', 'o', 'S.edu.'); field(S.edu, 'certs', 'a', 'S.edu.'); }
+  if (TY.o(S.emp)) { field(S.emp, 'stashes', 'a', 'S.emp.'); field(S.emp, 'crew', 'a', 'S.emp.'); }
+  if (TY.o(S.tut)) field(S.tut, 'step', 'n', 'S.tut.');
+  if (TY.o(S.car)) { field(S.car, 'x', 'n_', 'S.car.'); field(S.car, 'z', 'n_', 'S.car.'); field(S.car, 'rot', 'n_', 'S.car.'); if (S.car.spec == null) bad('S.car.spec', 'present'); }
+  if (TY.a(d.cit)) d.cit.forEach((c, i) => { if (!TY.o(c)) return bad(`cit[${i}]`, 'a record'); if (!(Number.isInteger(c.id) && c.id >= 0)) bad(`cit[${i}].id`, 'a whole number');
+    if (Object.prototype.hasOwnProperty.call(c, '__proto__')) bad(`cit[${i}]`, 'free of the field "__proto__"');
+    for (const k in CIT) field(c, k, CIT[k], `cit[${i}].`); if (TY.a(c.kin)) c.kin.forEach((q, j) => { if (!TY.o(q) || !Number.isInteger(q.id)) bad(`cit[${i}].kin[${j}]`, 'a record with a person'); }); });
+  if (TY.a(d.stolen)) d.stolen.forEach((x, i) => { if (!(Number.isInteger(x) && x >= 0)) bad(`stolen[${i}]`, 'a whole number'); });
+  if (TY.a(d.gangs)) d.gangs.forEach((x, i) => { if (!TY.a(x) || !Number.isInteger(x[0])) bad(`gangs[${i}]`, 'a list starting with a person'); });
+  if (errs.length) return { ok: false, code: 'structure', why: 'the save is incomplete or damaged (' + errs[0] + (errs.length > 1 ? ', and ' + (errs.length - 1) + ' more' : '') + ')', errors: errs };
+  return { ok: true, d, code: 'none', errors: [] };
 }
 // Phase 3 save migration: the saved fields go back on as before; then only people whose saved file breaks a coherence rule
 // get the one conflicting field corrected (coherence.js migrate). The list of changes is kept in S.migrated for the record.
@@ -422,13 +484,35 @@ function applySave(d) { let skipped = 0; const gen = new Map(), ids = [];
   try { lastMigration = CO.migrate(citizens, ids, gen, { restoreLook: lastCoherence?.restoreLook }); if (lastMigration.length && d.S) { d.S.migrated = (d.S.migrated || []).concat({ v: 'phase3', t: d.S.t, changes: lastMigration.slice(0, 60) }); console.info('[VITA save] coherence migration: ' + lastMigration.length + ' file(s) corrected'); } } catch (e) { console.warn('[VITA save] migration skipped: ' + e.message); }
   try { householdMigrate(d.S); } catch (e) { console.warn('[VITA save] household record skipped: ' + e.message); }
   for (const id of d.stolen || []) if (parked[id]) parked[id].stolen = true; if (skipped) console.warn('[VITA save] ' + skipped + ' saved people no longer exist in this city build; kept the rest'); return d.S; }
-export function load(key) { lastLoadError = null; const st = SV.storage(); if (!st.ok && !SV.any()) { lastLoadError = 'This browser is blocking storage, so the save can\'t be read (' + st.why + ').'; return null; }
-  if (key) { const r = checkSave(SV.read(key)); if (!r.ok) { lastLoadError = 'That save couldn\'t be read (' + r.why + ').'; return null; } return applySave(migrate(r.d)); }
-  const raw = SV.read(SAVE_KEY); const r = checkSave(raw); if (r.ok) return applySave(migrate(r.d));
-  if (raw) try { if (!localStorage.getItem(SAVE_KEY + '_unreadable')) localStorage.setItem(SAVE_KEY + '_unreadable', raw); } catch (e) {}
-  const p = SV.newestAuto(checkSave); // the backup, then the rolling generations, newest first
-  if (p) { lastLoadError = raw ? 'Your latest save couldn\'t be read (' + r.why + '), so the newest backup was loaded. The unreadable copy was kept.' : 'The current save was missing, so the newest backup was loaded.'; return applySave(migrate(p.r.d)); }
-  if (!raw) return null; lastLoadError = 'Your save couldn\'t be read (' + r.why + '). It has been kept, untouched, in case it can be recovered.'; return null; }
+const NEWER = 'This save was made by a newer version of VITA, so this version can\'t load it. It has not been loaded and has not been changed. Other saves are under Load game.';
+// load(): Continue (saves.js pickContinue chooses the record). load(key): one stored record (Load game, the import trial).
+export function load(key) { lastLoadError = null; lastLoadResult = null;
+  const out = (code, why, x) => { lastLoadError = why; lastLoadResult = { ok: false, code, why, ...x }; return null; };
+  const st = SV.storage(); if (!st.ok && !SV.any()) return out(st.code, st.code === 'denied' || st.code === 'unavailable' ? 'This browser is blocking storage, so the save can\'t be read (' + st.why + ').' : 'The browser\'s storage isn\'t working, so the save can\'t be read (' + st.why + ').');
+  if (key) { const raw = SV.read(key), r = checkSave(raw); if (!r.ok) return out(r.code === 'newer-schema' ? 'newer-schema' : 'corrupt', r.code === 'newer-schema' ? NEWER : 'That save couldn\'t be read (' + r.why + ').', { key, errors: r.errors });
+    return finish(key, raw, r.d, null, 'none', key === SV.STAGED); }
+  const raw = SV.read(SAVE_KEY), r = raw != null ? checkSave(raw) : null;
+  if (r && r.code === 'newer-schema') return out('newer-schema', NEWER, { key: SAVE_KEY });
+  const p = SV.pickContinue(checkSave); // the most recent committed automatic save (main, backup, rolling generations)
+  if (raw != null && !r.ok) { const k = SV.keepUnreadable(raw), kept = k.ok ? 'The unreadable copy was kept (Load game → Recovery).' : 'The unreadable copy could not be set aside (' + k.why + '); it stays where it is, and the game will not save over it.';
+    if (!p) return out('unrecoverable', 'Your save couldn\'t be read (' + r.why + '). ' + kept, { key: SAVE_KEY, kept: k.ok });
+    return finish(p.key, p.raw, p.r.d, 'Your latest save couldn\'t be read (' + r.why + '), so the newest backup was loaded. ' + kept, 'recovered'); }
+  if (!p) return out(raw == null ? 'none' : 'unrecoverable', raw == null ? null : 'The latest save failed to start earlier in this session and there is no other backup to load.');
+  if (p.key !== SAVE_KEY) { let note = 'The current save was missing, so the newest backup was loaded.';
+    if (raw != null && SV.skips().includes(SV.hash(raw))) { const k = SV.keepUnreadable(raw); note = 'Your latest save failed to start, so the newest backup was loaded. ' + (k.ok ? 'The save that failed was kept (Load game → Recovery).' : 'The save that failed could not be copied aside (' + k.why + ').'); }
+    else if (raw != null) note = 'A backup was more recent than the current save (it may have been written by another version of VITA), so the backup was loaded. The other save becomes the backup when you next save.';
+    return finish(p.key, p.raw, p.r.d, note, 'recovered'); }
+  return finish(p.key, p.raw, p.r.d, null, 'none'); }
+function finish(key, raw, d, note, code, trial) { const v = d.schema || 2, h = SV.hash(raw), rev = Number.isInteger(d.rev) ? d.rev : 0;
+  try { migrate(d); } catch (e) { lastLoadError = 'That save couldn\'t be brought up to date (' + String(e && e.message || e).slice(0, 100) + '). Nothing was changed.'; lastLoadResult = { ok: false, code: 'migration', why: lastLoadError, key, hash: h }; return null; }
+  lastLoadResult = { ok: false, code: 'apply', why: 'the save failed while it was being applied', key, hash: h, rev }; // replaced below when applying succeeds
+  const s = applySave(d);
+  if (v < SV.SCHEMA && !trial) SV.notePremig(raw, v, d.savedAt); // the record as it was is kept before the first commit replaces it
+  SV.adopt({ key, raw, rev, trial: !!trial });
+  lastLoadError = note; lastLoadResult = { ok: true, code, why: note, key, hash: h, rev }; return s; }
 export function hasSave() { return SV.any(); }
 // save schema: 2 = every save before Phase 4 (no schema field); 3 = Phase 4 (savedAt, schema). Migrations only add what is missing.
-function migrate(d) { const v = d.schema || 2; if (v < 3) { d.S.misc = d.S.misc || {}; (d.S.migrated ||= []).push({ v: 'schema2to3', t: d.S.t }); } d.schema = SV.SCHEMA; return d; }
+// A newer save is never migrated (it is refused before this point; the check here is a second guard).
+function migrate(d) { const v = d.schema || 2; if (v > SV.SCHEMA) throw new Error('save format ' + v + ' is newer than this version');
+  if (v < 3) { d.S.misc = d.S.misc || {}; (d.S.migrated ||= []).push({ v: 'schema2to3', t: d.S.t }); }
+  if (typeof d.S.lifeId !== 'string') d.S.lifeId = SV.newId(); d.schema = SV.SCHEMA; return d; }

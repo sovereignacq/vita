@@ -1,80 +1,226 @@
-// Save storage for the browser prototype (Phase 4, VITA-BUG-0076).
-// One place decides how a save reaches the browser's storage and how it comes back:
-// - a save is checked before it is stored (it must parse back into a complete character) and read back after;
-// - the main save keeps its old key (vita_save_v2) so every earlier save still loads;
-// - rolling generations: the save being replaced becomes a backup at most every 10 real minutes, three kept (vita_gen_0..2),
-//   plus the long-standing vita_save_v2_prev;
-// - manual slots (vita_slot_1..3) and archives of a life the player replaced by starting a new one (vita_archive_<time>);
-// - a small metadata record (vita_save_meta) says what was saved, when, and the last error, so the title screen can explain
-//   a missing save instead of only greying out Continue;
-// - nothing here deletes a main save, a slot or an archive. When storage is full, the oldest rolling generation goes first,
-//   then the old backup; if it still does not fit, the save is refused and the player is told.
+// Save storage for the browser prototype (Phase 4, VITA-BUG-0076; Phase 4.1A persistence foundation, DEC-005).
+// One place decides how a save reaches the browser's storage and how it comes back.
+// - Every record is checked before it is stored (sim.js checkSave: the whole structure the load path uses) and read back after.
+// - The main save keeps its old key (vita_save_v2), so every earlier save still loads. A record written here starts with
+//   {"rev":N,"sid":"…", …}: rev is a commit number (the highest in this browser + 1), sid the page session that wrote it.
+//   Both are additive: an older build ignores them.
+// - Commit protocol (writeMain): validate → read the current main → refuse if another window committed a newer revision
+//   (this window becomes "stale" and never writes the main save again until it reloads) or if the main save was made by a
+//   newer version of VITA → copy the current main to vita_save_v2_prev (the previous commit, always) and every 10 real
+//   minutes into the rolling generations (vita_gen_0..2) → write the new main, read it back → update the advisory record
+//   (vita_save_meta). Interrupted at any step, the main save is either the old or the new record and PREV holds the old one.
+// - A full store: only redundant copies (rolling generations older than PREV) may be removed, oldest first, and only when
+//   removing all of them could free enough room. PREV, slots, archives, unreadable copies and before-update copies are never
+//   removed automatically. Slots, archives and other copies are deleted only through remove(), after the player confirms.
+// - Archives (earlier lives) are capped at ARCH_MAX; at the cap the player chooses what to export or delete.
+// - An unreadable main save is copied aside with a verified write (vita_save_v2_unreadable, up to two different ones).
+// - Import is staged (vita_import_staged), tried for real by the game, and committed only after it started.
 // Storage in the artifact viewer is the browser's own, per app/browser and per profile: a save made in one does not exist in
-// another. Export/import (a text code) is the way to move or keep a save outside one browser.
+// another. Export/import (a text code or a file) is the way to move or keep a save outside one browser.
+// localStorage is read at call time (never captured at import), so headless tests can install their own.
 export const SCHEMA = 3;
-export const MAIN = 'vita_save_v2', PREV = 'vita_save_v2_prev', META = 'vita_save_meta';
-const GEN = 'vita_gen_', SLOT = 'vita_slot_', ARCH = 'vita_archive_', GENS = 3, SLOTS = 3, GEN_EVERY = 600000;
+export const MAIN = 'vita_save_v2', PREV = 'vita_save_v2_prev', META = 'vita_save_meta', UNREAD = 'vita_save_v2_unreadable', STAGED = 'vita_import_staged';
+const GEN = 'vita_gen_', SLOT = 'vita_slot_', ARCH = 'vita_archive_', PREMIG = 'vita_premig_', REVKEY = 'vita_rev', GENS = 3, SLOTS = 3, GEN_EVERY = 600000;
+export const ARCH_MAX = 6, UNREAD_MAX = 2;
 
-const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
-const del = k => { try { localStorage.removeItem(k); } catch (e) {} };
-const keys = () => { try { const out = []; for (let i = 0; i < localStorage.length; i++) out.push(localStorage.key(i)); return out; } catch (e) { return []; } };
+const LS = () => globalThis.localStorage;
+const get = k => { try { const v = LS().getItem(k); return v == null ? null : v; } catch (e) { return null; } };
+const del = k => { try { LS().removeItem(k); } catch (e) {} };
+const keys = () => { try { const ls = LS(), out = []; for (let i = 0; i < ls.length; i++) out.push(ls.key(i)); return out.filter(k => typeof k === 'string'); } catch (e) { return []; } };
+const isQuota = e => !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014);
+// what each failure means for the player (one sentence; the UI adds what to do)
+export const WHY = {
+  quota: 'the browser\'s storage for this page is full. Free space under Load game (delete an earlier life or slot you no longer need), or export this game',
+  denied: 'this browser is blocking storage for the game',
+  unavailable: 'this browser gives the game no storage here',
+  broken: 'the browser\'s storage is not working (it does not keep what is written)',
+  readback: 'the browser did not keep the save it was given',
+  conflict: 'this life was saved in another window after this one loaded it, so this window is out of date',
+  'newer-schema': 'the save in this browser was made by a newer version of VITA; it is not loaded and not changed',
+  trial: 'the imported save is still being tried; it is saved once it has started',
+  'archive-full': 'there are already ' + ARCH_MAX + ' earlier lives kept in this browser',
+};
+const fail = (code, why, extra) => ({ ok: false, code, why: why || WHY[code] || code, ...extra });
+const errCode = e => isQuota(e) ? 'quota' : e && e.name === 'SecurityError' ? 'denied' : 'broken';
 
-export function storage() { // -> { ok, why }
-  try { localStorage.setItem('vita_probe', '1'); const ok = localStorage.getItem('vita_probe') === '1'; localStorage.removeItem('vita_probe'); return ok ? { ok: true } : { ok: false, why: 'storage does not keep what is written' }; }
-  catch (e) { return { ok: false, why: e && e.name === 'QuotaExceededError' ? 'storage is full' : 'this browser is blocking storage for the game' }; } }
+// a short random id (session, life)
+export function newId() { try { const a = new Uint32Array(2); globalThis.crypto.getRandomValues(a); return a[0].toString(36) + a[1].toString(36); } catch (e) { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36); } }
+// content hash (FNV-1a, 32 bit): names unreadable copies and the records a failed start skips
+export function hash(s) { s = String(s); let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36) + s.length.toString(36); }
+// the commit envelope at the front of a record, read without parsing the whole save
+const ENV = /^\{"rev":(\d+),"sid":"([A-Za-z0-9]*)",/;
+function env(text) { const m = text ? ENV.exec(text.slice(0, 64)) : null; return m ? { rev: +m[1], sid: m[2] } : { rev: 0, sid: null }; }
 
+export function storage() { // -> { ok, code, why }: none | unavailable | denied | quota | broken
+  let ls; try { ls = globalThis.localStorage; } catch (e) { return fail('denied'); }
+  if (!ls || typeof ls.setItem !== 'function') return fail('unavailable');
+  try { ls.setItem('vita_probe', '1'); const ok = ls.getItem('vita_probe') === '1'; try { ls.removeItem('vita_probe'); } catch (e) {} return ok ? { ok: true, code: 'none' } : fail('broken'); }
+  catch (e) { return fail(errCode(e), errCode(e) === 'quota' ? 'the browser\'s storage for this page is full' : null); } }
+
+// The page session: which commit this window is based on, and whether another window has moved past it.
+const session = { sid: newId(), base: 0, active: false, stale: null, trial: false, claim: null, premig: null, lastText: null, genAt: 0 };
+export const sessionInfo = () => ({ sid: session.sid, base: session.base, active: session.active, stale: session.stale, trial: session.trial });
+export const isStale = () => !!session.stale;
+
+// advisory record (never needed to load): last good save, last error, what the main save holds
 let meta = null;
-export function getMeta() { if (meta) return meta; try { meta = JSON.parse(get(META) || 'null') || {}; } catch (e) { meta = {}; } return meta; }
-function putMeta() { try { localStorage.setItem(META, JSON.stringify(meta)); } catch (e) {} }
-export function noteError(why) { getMeta(); meta.lastErr = { at: Date.now(), why }; putMeta(); }
+export function getMeta() { try { meta = JSON.parse(get(META) || 'null') || {}; } catch (e) { meta = {}; } if (!meta || typeof meta !== 'object' || Array.isArray(meta)) meta = {}; return meta; }
+function putMeta() { try { LS().setItem(META, JSON.stringify(meta)); return true; } catch (e) { return false; } }
+export function noteError(why, code) { getMeta(); meta.lastErr = { at: Date.now(), why, code: code || null }; putMeta(); }
 
-// write one key; on a full store make room from rolling generations only, then the old backup
-function put(k, text) {
-  const room = [...genKeys().sort((a, b) => (genTime(a) - genTime(b))), PREV].filter(x => x !== k && get(x) != null);
-  for (;;) { try { localStorage.setItem(k, text); return get(k) === text ? null : 'the browser did not keep the save it was given'; }
-    catch (e) { const full = e && (e.name === 'QuotaExceededError' || e.code === 22); if (!full) return 'this browser is blocking storage for the game'; const drop = room.shift(); if (!drop) return 'the browser\'s storage for this page is full'; del(drop); } } }
+let CHK = null; // sim.js checkSave, remembered from the last call that passed it
+const valid = raw => { if (raw == null) return false; if (CHK) return CHK(raw).ok; try { const d = JSON.parse(raw); return !!(d && d.S && typeof d.S === 'object'); } catch (e) { return false; } };
+const savedAtOf = raw => { try { return +JSON.parse(raw).savedAt || 0; } catch (e) { return 0; } };
 const genKeys = () => keys().filter(k => k.startsWith(GEN));
-const genTime = k => { try { return JSON.parse(get(k)).savedAt || 0; } catch (e) { return 0; } };
+const archKeys = () => keys().filter(k => k.startsWith(ARCH));
+const unreadKeys = () => keys().filter(k => k === UNREAD || k.startsWith(UNREAD + '_'));
 
-// -> { ok, why }. text is the whole save; check is sim.js checkSave
-let genAt = 0;
-export function writeMain(text, check, info) {
-  if (!check(text).ok) return { ok: false, why: 'the game could not build a complete save (nothing was overwritten)' };
-  const now = Date.now(); const cur = get(MAIN);
-  if (cur && cur !== text && now - genAt > GEN_EVERY && check(cur).ok) { genAt = now; // the save being replaced becomes a backup
-    const ring = Array.from({ length: GENS }, (_, i) => GEN + i); const free = ring.find(k => get(k) == null) || ring.sort((a, b) => genTime(a) - genTime(b))[0];
-    put(free, cur); put(PREV, cur); }
-  const err = put(MAIN, text);
-  getMeta(); if (err) { meta.lastErr = { at: now, why: err }; putMeta(); return { ok: false, why: err }; }
-  meta.main = { ...info, savedAt: now, bytes: text.length, schema: SCHEMA }; meta.lastOk = now; meta.lastErr = null; putMeta(); return { ok: true }; }
+// Rolling generations that are redundant: older than (or the same as) a valid PREV. Without a valid PREV the newest valid
+// generation is the last recovery copy and is kept. Oldest first.
+function evictable(k) { const prev = get(PREV), prevOk = valid(prev), prevAt = prevOk ? savedAtOf(prev) : 0;
+  const gs = genKeys().filter(g => g !== k).map(g => { const raw = get(g); return { key: g, raw, size: g.length + (raw ? raw.length : 0), at: raw ? savedAtOf(raw) : 0, ok: valid(raw) }; }).sort((a, b) => a.at - b.at);
+  if (prevOk) return gs.filter(g => !g.ok || g.at <= prevAt || g.raw === prev);
+  const newest = gs.filter(g => g.ok).pop(); return gs.filter(g => g !== newest); }
+// Write one key and read it back. On a full store: work out first whether removing every redundant generation could make
+// room (needed ≈ new length − current length of this key, in characters); if not, nothing is deleted and the write fails.
+// -> null on success, or { code, why, evicted }
+let lastEvicted = [];
+function put(k, text, evict = true) { let plan = null; lastEvicted = [];
+  for (;;) { try { LS().setItem(k, text); }
+    catch (e) { const code = errCode(e); if (code !== 'quota' || !evict) return fail(code);
+      if (!plan) { plan = evictable(k); const need = Math.max(1, text.length - (get(k) || '').length), can = plan.reduce((s, x) => s + x.size, 0); if (can < need) return fail('quota'); }
+      const x = plan.shift(); if (!x) return fail('quota', null, { evicted: lastEvicted }); del(x.key); lastEvicted.push(x.key); continue; }
+    if (lastEvicted.length) { getMeta(); meta.evicted = { at: Date.now(), keys: lastEvicted.slice() }; putMeta(); }
+    return get(k) === text ? null : fail('readback'); } }
 
-// every stored save the player could go back to, newest first within each kind
-export function list(check) {
-  const one = (key, kind, label) => { const raw = get(key); if (raw == null) return null; const r = check(raw);
-    if (!r.ok) return { key, kind, label, ok: false, why: r.why, bytes: raw.length };
-    const d = r.d; return { key, kind, label, ok: true, name: d.S.name, gameT: d.S.t, savedAt: d.savedAt || null, schema: d.schema || 2, bytes: raw.length }; };
-  const out = [one(MAIN, 'main', 'Current save'), one(PREV, 'backup', 'Backup')];
-  for (const k of genKeys()) out.push(one(k, 'backup', 'Older backup'));
-  for (let i = 1; i <= SLOTS; i++) out.push(one(SLOT + i, 'slot', 'Slot ' + i) || { key: SLOT + i, kind: 'slot', label: 'Slot ' + i, empty: true });
-  for (const k of keys().filter(k => k.startsWith(ARCH))) out.push(one(k, 'archive', 'Earlier life'));
-  return out.filter(Boolean).sort((a, b) => ({ main: 0, slot: 1, backup: 2, archive: 3 })[a.kind] - ({ main: 0, slot: 1, backup: 2, archive: 3 })[b.kind] || (b.savedAt || 0) - (a.savedAt || 0)); }
+// ---------- Commit ----------
+// -> { ok, code, why, rev }. text is the whole save from sim.js serialize(); check is sim.js checkSave.
+export function writeMain(text, check, info = {}) { CHK = check; const now = Date.now();
+  const done = r => { if (!r.ok) noteError(r.why, r.code); return r; };
+  if (session.stale) return done(fail('conflict'));
+  if (session.trial) return done(fail('trial'));
+  const r = check(text); if (!r.ok) return done(fail('invalid', 'the game could not build a complete save (' + r.why + '); nothing was overwritten'));
+  if (r.d.rev !== undefined || r.d.sid !== undefined) { const { rev: _r, sid: _s, ...bare } = r.d; text = JSON.stringify(bare); } // a stored record being re-committed (promote, import)
+  if (text[0] !== '{') return done(fail('invalid'));
+  const cur = get(MAIN); let curOk = false;
+  if (cur != null) {
+    if (cur === session.lastText) curOk = true; // what this window committed last: known good
+    else { const c = check(cur), claimed = session.claim && session.claim === hash(cur);
+      if (c.ok) { curOk = true; const e = { rev: Number.isInteger(c.d.rev) ? c.d.rev : 0, sid: typeof c.d.sid === 'string' ? c.d.sid : null };
+        if (!claimed && e.sid && e.sid !== session.sid && e.rev > session.base) { session.stale = { rev: e.rev, savedAt: c.d.savedAt || null, name: c.d.S.name }; return done(fail('conflict')); } }
+      else if (c.code === 'newer-schema') { if (!claimed) return done(fail('newer-schema')); }
+      else { const k = keepUnreadable(cur); if (!k.ok) return done(fail(k.code === 'quota' ? 'quota' : k.code, 'the damaged save already in storage could not be set aside first (' + k.why + '); nothing was overwritten')); } } }
+  // a save in an older format is kept once, as it was, before anything replaces it
+  if (session.premig && !session.premig.done) { const p = session.premig; if (get(p.key) !== p.raw) { const e = put(p.key, p.raw); if (e) return done(fail(e.code, 'the copy of your save from before the update could not be kept (' + e.why + '); nothing was overwritten')); } p.done = true; }
+  if (curOk) { const e = put(PREV, cur); if (e) return done(fail(e.code, 'the backup of the previous save could not be written (' + e.why + '); nothing was overwritten'));
+    if (now - session.genAt > GEN_EVERY) { session.genAt = now; const ring = Array.from({ length: GENS }, (_, i) => GEN + i); const free = ring.find(k => get(k) == null) || ring.sort((a, b) => savedAtOf(get(a)) - savedAtOf(get(b)))[0]; put(free, cur, false); } }
+  const revNo = Math.max(+get(REVKEY) || 0, env(cur).rev, session.base) + 1;
+  const out = '{"rev":' + revNo + ',"sid":"' + session.sid + '",' + text.slice(1);
+  const e = put(MAIN, out);
+  if (e) { if (e.code === 'readback' && cur != null) { try { LS().setItem(MAIN, cur); } catch (er) {} } return done(fail(e.code, e.why)); }
+  try { LS().setItem(REVKEY, String(revNo)); } catch (er) {}
+  session.lastText = out; session.base = revNo; session.claim = null; session.active = true;
+  getMeta(); meta.main = { ...info, savedAt: now, bytes: out.length, schema: SCHEMA, rev: revNo }; meta.lastOk = now; meta.rev = revNo; meta.lastErr = null;
+  const metaOk = putMeta(); askPersist();
+  return { ok: true, code: 'none', rev: revNo, metaOk }; }
+// ask the browser once to keep this page's storage (best-effort; the answer is recorded)
+function askPersist() { try { if (meta.persistAsked) return; const st = globalThis.navigator && navigator.storage; if (!st || !st.persist) return; meta.persistAsked = Date.now(); putMeta();
+  st.persist().then(v => { getMeta(); meta.persisted = !!v; putMeta(); }, () => {}); } catch (e) {} }
 
-export function any() { return [MAIN, PREV, ...genKeys(), ...keys().filter(k => k.startsWith(SLOT) || k.startsWith(ARCH))].some(k => get(k) != null); }
+// A load tells the session what it is based on. Loading anything but the main save means this window will replace the main
+// save on purpose (the player chose it): that exact main record is "claimed", so it is not taken for another window's work.
+export function adopt(o) { const cur = get(MAIN); session.active = true; session.stale = null; session.trial = !!o.trial;
+  session.base = Math.max(o.rev || 0, o.key === MAIN ? 0 : env(cur).rev); session.lastText = o.key === MAIN ? o.raw : null;
+  session.claim = o.key !== MAIN && cur != null ? hash(cur) : null; }
+// a save in an older format is copied once (vita_premig_<schema>_<time>) before the first commit replaces it
+export function notePremig(raw, schema, savedAt) { session.premig = { key: PREMIG + schema + '_' + (savedAt || hash(raw)), raw, done: false }; }
+// another window wrote the main save (storage event, or this window became visible again)
+export function observe(text = get(MAIN)) { if (!session.active || session.stale || text == null || text === session.lastText) return session.stale;
+  const e = env(text); if (e.sid && e.sid !== session.sid && e.rev > session.base) { let name = null, savedAt = null; try { const d = JSON.parse(text); name = d.S && d.S.name; savedAt = d.savedAt; } catch (er) {} session.stale = { rev: e.rev, savedAt, name }; }
+  return session.stale; }
+
+// ---------- What is stored ----------
+const GROUP = { main: 0, backup: 0, slot: 1, archive: 2, recovery: 3 };
+// every stored save the player could go back to, grouped (this life, slots, earlier lives, recovery), newest first in each
+export function list(check) { CHK = check;
+  const one = (key, kind, label, role) => { const raw = get(key); if (raw == null) return null; const r = check(raw), d = r.d;
+    const base = { key, kind, role: role || kind, label, group: GROUP[kind], bytes: raw.length, deletable: kind === 'slot' || kind === 'archive' || kind === 'recovery' || role === 'older' || role === 'premig' };
+    const S = d && d.S && typeof d.S === 'object' ? d.S : {}, info = { name: typeof S.name === 'string' ? S.name : null, gameT: typeof S.t === 'number' ? S.t : null, savedAt: d && +d.savedAt || null, schema: d ? d.schema || 2 : null, rev: d && Number.isInteger(d.rev) ? d.rev : 0, lifeId: typeof S.lifeId === 'string' ? S.lifeId : null };
+    return r.ok ? { ...base, ...info, ok: true } : { ...base, ...(r.code === 'newer-schema' ? info : {}), ok: false, code: r.code, why: r.why }; };
+  const out = [one(MAIN, 'main', 'Current save'), one(PREV, 'backup', 'Backup', 'prev')];
+  for (const k of genKeys()) out.push(one(k, 'backup', 'Older backup', 'older'));
+  for (const k of keys().filter(k => k.startsWith(PREMIG))) out.push(one(k, 'backup', 'Before update', 'premig'));
+  for (let i = 1; i <= SLOTS; i++) out.push(one(SLOT + i, 'slot', 'Slot ' + i) || { key: SLOT + i, kind: 'slot', role: 'slot', group: 1, label: 'Slot ' + i, empty: true });
+  for (const k of archKeys()) out.push(one(k, 'archive', 'Earlier life'));
+  for (const k of unreadKeys()) out.push(one(k, 'recovery', 'Unreadable copy', 'unreadable'));
+  { const s = one(STAGED, 'recovery', 'Import not started yet', 'staged'); if (s) out.push(s); }
+  const rank = x => x.role === 'main' ? 0 : x.role === 'prev' ? 1 : 2;
+  return out.filter(Boolean).sort((a, b) => a.group - b.group || rank(a) - rank(b) || (b.savedAt || 0) - (a.savedAt || 0)); }
+
+export function any() { return [MAIN, PREV, ...genKeys(), ...keys().filter(k => k.startsWith(SLOT) || k.startsWith(ARCH) || k.startsWith(PREMIG))].some(k => get(k) != null); }
+export function anyStored() { return any() || unreadKeys().length > 0 || get(STAGED) != null; }
 export const read = k => get(k);
-// the newest readable save of all the automatic ones (main, backup, generations)
-export function newestAuto(check) { const c = [MAIN, PREV, ...genKeys()].map(k => ({ k, raw: get(k) })).filter(x => x.raw != null).map(x => ({ ...x, r: check(x.raw) })).filter(x => x.r.ok);
-  c.sort((a, b) => (b.r.d.savedAt || 0) - (a.r.d.savedAt || 0) || (a.k === MAIN ? -1 : 1)); return c[0] || null; }
 
-export function toSlot(n, check) { const cur = get(MAIN); if (!cur || !check(cur).ok) return { ok: false, why: 'there is no complete save to copy yet' }; const err = put(SLOT + n, cur); return err ? { ok: false, why: err } : { ok: true }; }
-// put a chosen save back as the main one; the main save it replaces is archived first, never dropped
-export function promote(key, check) { const raw = get(key); const r = check(raw); if (!r.ok) return { ok: false, why: r.why };
-  const cur = get(MAIN); if (cur && cur !== raw && check(cur).ok) { const a = archive(check); if (!a.ok) return a; }
-  const err = put(MAIN, raw); return err ? { ok: false, why: err } : { ok: true }; }
-export function archive(check) { const cur = get(MAIN); if (!cur) return { ok: true, none: true }; const r = check(cur); if (!r.ok) return { ok: true, none: true };
-  const k = ARCH + (r.d.savedAt || Date.now()); if (get(k) === cur) return { ok: true }; const err = put(k, cur); return err ? { ok: false, why: err } : { ok: true, key: k }; }
+// records a failed start skips for the rest of this tab's session (sessionStorage vita_skip: content hashes)
+export function skips() { try { const v = JSON.parse(sessionStorage.getItem('vita_skip') || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+export function addSkip(h) { try { const v = skips(); if (!v.includes(h)) v.push(h); sessionStorage.setItem('vita_skip', JSON.stringify(v.slice(-10))); return true; } catch (e) { return false; } }
+// Continue resumes the most recent committed save of this browser: among the readable automatic records (main, PREV,
+// rolling generations; never slots, archives or imports unless promoted) the highest commit revision wins. When either
+// record has no revision (written before Phase 4.1A, or by an older build after a rollback) the later savedAt wins.
+// A tie goes to the main save. Records listed in vita_skip (they failed to start this session) are passed over.
+export function pickContinue(check) { CHK = check; const sk = skips();
+  const c = [MAIN, PREV, ...genKeys()].map(k => ({ key: k, raw: get(k) })).filter(x => x.raw != null && !(sk.length && sk.includes(hash(x.raw)))).map(x => ({ ...x, r: check(x.raw) })).filter(x => x.r.ok);
+  const rv = x => Number.isInteger(x.r.d.rev) ? x.r.d.rev : 0, at = x => +x.r.d.savedAt || 0;
+  const better = (a, b) => { if (rv(a) && rv(b) && rv(a) !== rv(b)) return rv(a) > rv(b); if (at(a) !== at(b)) return at(a) > at(b); return a.key === MAIN && b.key !== MAIN; };
+  let best = null; for (const x of c) if (!best || better(x, best)) best = x; return best ? { ...best, rev: rv(best) } : null; }
+export const newestAuto = pickContinue; // the name used before Phase 4.1A
 
-// export/import: the save as one line of text the player can copy and paste (the viewer refuses file downloads)
-export function exportText() { const cur = get(MAIN); return cur ? 'VITA1:' + cur : null; }
-export function importText(text, check) { const t = String(text || '').trim(); const raw = t.startsWith('VITA1:') ? t.slice(6) : t; const r = check(raw);
-  if (!r.ok) return { ok: false, why: 'that is not a complete VITA save (' + r.why + ')' }; const a = archive(check); if (!a.ok) return a;
-  const err = put(MAIN, raw); return err ? { ok: false, why: err } : { ok: true, name: r.d.S.name }; }
+// ---------- Copies the player keeps ----------
+// copy the main save to a slot (the player confirmed overwriting what was there)
+export function toSlot(n, check) { CHK = check; const cur = get(MAIN); if (!cur || !check(cur).ok) return fail('invalid', 'there is no complete save to copy yet'); const e = put(SLOT + n, cur); return e ? e : { ok: true }; }
+// keep a record as an earlier life. text defaults to the main save. A copy identical to a stored slot or archive is not
+// stored twice. At ARCH_MAX the player has to choose (code 'archive-full', with the list).
+export function archive(check, text = get(MAIN)) { CHK = check; if (text == null) return { ok: true, none: true }; const r = check(text);
+  if (!r.ok && r.code !== 'newer-schema') { const k = keepUnreadable(text); return k.ok ? { ok: true, key: k.key, unreadable: true } : k; }
+  for (const k of [...archKeys(), ...Array.from({ length: SLOTS }, (_, i) => SLOT + (i + 1))]) if (get(k) === text) return { ok: true, key: k, dup: true };
+  if (archKeys().length >= ARCH_MAX) return fail('archive-full', null, { list: list(check).filter(x => x.kind === 'archive') });
+  let key = ARCH + ((r.d && +r.d.savedAt) || Date.now()); for (let i = 2; get(key) != null; i++) key = ARCH + ((r.d && +r.d.savedAt) || Date.now()) + '_' + i;
+  const e = put(key, text); return e ? e : { ok: true, key, name: r.d && r.d.S && r.d.S.name }; }
+// Set the current main save aside before something else becomes the main save: a readable (or newer-version) one becomes an
+// earlier life, an unreadable one is kept as an unreadable copy. On success this window may replace exactly that record.
+export function setAside(check) { const cur = get(MAIN); if (cur == null) { session.claim = null; return { ok: true, none: true }; }
+  const a = archive(check, cur); if (!a.ok) return a; session.claim = hash(cur); session.stale = null; session.base = Math.max(session.base, env(cur).rev); return a; }
+// put a chosen save back as the main one; the main save it replaces is set aside first, never dropped
+export function promote(key, check) { CHK = check; const raw = get(key); const r = check(raw); if (!r.ok) return fail(r.code === 'newer-schema' ? 'newer-schema' : 'invalid', r.why);
+  if (key === MAIN) return { ok: true }; const a = setAside(check); if (!a.ok) return a;
+  const w = writeMain(raw, check, { name: r.d.S.name, gameT: r.d.S.t, lifeId: r.d.S.lifeId }); return w.ok ? { ...w, archived: a.key } : w; }
+// Keep an unreadable record aside with a verified write: vita_save_v2_unreadable first, then one more different copy.
+// Never replaces a different kept copy. -> { ok, key } or { ok:false, code, why }
+export function keepUnreadable(raw) { if (raw == null) return { ok: true, none: true }; const ks = unreadKeys();
+  for (const k of ks) if (get(k) === raw) return { ok: true, key: k, already: true };
+  if (ks.length >= UNREAD_MAX) return fail('unread-full', 'two damaged copies are already kept (Load game → Recovery); delete one there to keep this one');
+  const key = get(UNREAD) == null ? UNREAD : UNREAD + '_' + hash(raw); const e = put(key, raw); return e ? e : { ok: true, key }; }
+// delete one stored copy after the player confirmed. Never the main save or PREV; a rolling generation only while PREV is good.
+export function remove(key) { if (key === MAIN || key === PREV || key === META) return fail('refused', 'that save cannot be deleted here');
+  const ok = key.startsWith(SLOT) || key.startsWith(ARCH) || key.startsWith(PREMIG) || key === UNREAD || key.startsWith(UNREAD + '_') || key === STAGED || (key.startsWith(GEN) && valid(get(PREV)));
+  if (!ok) return fail('refused', 'that save cannot be deleted here'); del(key); return get(key) == null ? { ok: true } : fail('broken'); }
+
+// ---------- Export / import ----------
+// export: the given save text (the game passes its in-memory state) as one line the player can copy, paste or keep in a file
+export function exportText(text = get(MAIN)) { return text ? 'VITA1:' + text : null; }
+// a pasted or loaded code, cleaned of what phones and chat apps add: spaces around it, a byte-order mark, zero-width
+// characters, line breaks anywhere (a save has none of its own), the VITA1: prefix once, twice or not at all
+export function normaliseCode(text) { let t = String(text == null ? '' : text).replace(/[﻿​-‍⁠­]/g, '').replace(/[\r\n]+/g, '').trim();
+  while (/^VITA1:/i.test(t)) t = t.slice(6).trim(); return t; }
+// Import only checks and stages the code (verified write). The game then reloads, starts the staged save for real, and only
+// if that worked commits it (commitImport). -> { ok, staged, name, gameT, savedAt } or { ok:false, code, why, errors }
+export function importText(text, check) { CHK = check; const raw = normaliseCode(text); if (!raw) return fail('import-invalid', 'the box is empty');
+  const r = check(raw); if (!r.ok) return fail(r.code === 'newer-schema' ? 'newer-schema' : 'import-invalid', r.code === 'newer-schema' ? 'that save was made by a newer version of VITA and cannot be loaded by this one' : 'that is not a complete VITA save (' + r.why + ')', { errors: r.errors || [] });
+  const e = put(STAGED, raw); if (e) return fail(e.code, 'the save could not be prepared for loading (' + e.why + ')');
+  return { ok: true, staged: true, name: r.d.S.name, gameT: r.d.S.t, savedAt: r.d.savedAt || null }; }
+// the staged import started: keep the current main save as an earlier life, then commit the import as the main save
+export function commitImport(check) { CHK = check; const raw = get(STAGED); const r = check(raw); if (!r.ok) return fail('import-invalid', 'the staged import is gone or damaged (' + r.why + ')');
+  const a = setAside(check); if (!a.ok) return a; session.trial = false;
+  const w = writeMain(raw, check, { name: r.d.S.name, gameT: r.d.S.t, lifeId: r.d.S.lifeId }); if (!w.ok) { session.trial = true; return w; }
+  del(STAGED); return { ...w, archived: a.key || null, archivedName: a.name || null }; }
+export function discardStaged() { del(STAGED); session.trial = false; }

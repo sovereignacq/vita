@@ -94,6 +94,49 @@ Entries are never deleted. A reversed decision is marked Superseded and points t
   - No build may be published while any of them is open.
   - Entries before VITA-BUG-0097 keep their earlier ratings until they are next worked on.
 
+## DEC-005 — Persistence architecture: revisioned commits in localStorage, staged imports, file export (Phase 4.1A)
+- **Date:** December 10, 2026.
+- **Status:** Adopted (technical), within Christian's Phase 4.1A authorization of December 10, 2026. Supersedes the proposal DEC-P04 and extends DEC-R03. No schema change, no destructive migration.
+- **Problem:** VITA-BUG-0103 to 0108 (source-confirmed) and the reported 0076, 0109, 0110.
+- **Evidence:** `KNOWN_ISSUES.md` P0/P1 entries; `js/saves.js` and `js/sim.js` 393–434 at `2f4ffcc`.
+
+### Storage durability investigation (4.1)
+Each line is marked **[documented]** (browser specifications or vendor documentation, not tested here), **[source]** (read in VITA's code), **[tested]** (run in this session) or **[hypothesis]** (not verified; needs a real-device check).
+
+| Question | Finding |
+|---|---|
+| Where VITA stores saves | `localStorage` of the page that runs the game **[source]**. The game runs inside the Claude artifact viewer, which shows the page in an iframe on a sandbox origin **[hypothesis: the exact origin and sandbox flags were not inspected]**. |
+| Scope of `localStorage` | Per origin, and in current Chrome, Safari and Firefox also partitioned by the top-level site when the page is a third-party iframe **[documented]**. So the same build opened directly, inside claude.ai, inside the Claude app, in another browser or in a private window each has separate, initially empty storage **[documented, consistent with the 0076 report; the device cause is still not confirmed]**. |
+| Origin changes | If a republished artifact is served from a different origin (or the viewer changes its sandbox domain), the old storage is not visible to the new version **[hypothesis H1: not verified; it is a candidate device cause for 0076]**. Mitigation that does not depend on any origin: export to text or file, and the diagnostic now shows the page origin so two versions can be compared on the device. |
+| Quota | About 5 million characters per origin for `localStorage` in Chromium and similar in Safari/Firefox **[documented]**. A VITA save is about 110 KB; with main, backup, 3 generations, 3 slots and archives, the store can reach 1–2 MB, so archives were the unbounded part **[source; sizes measured in `TEST_RESULTS.md`]**. |
+| Eviction | Browsers may evict non-persistent storage under disk pressure; Safari's Intelligent Tracking Prevention can delete script-writable storage of sites the user has not interacted with as a first party for 7 days **[documented]**. Whether this applies to the artifact iframe on the user's device is **[hypothesis H2]**. `navigator.storage.persist()` can ask the browser not to evict; it may be refused or unavailable in an iframe **[documented]**. VITA now asks once and records the answer. |
+| IndexedDB | Available in the same partition as `localStorage`, larger quota, asynchronous **[documented]**. It does not survive origin changes any better, and an asynchronous write cannot be relied on to finish in `pagehide`/`visibilitychange` before a mobile browser freezes or kills the page **[documented]**. Not adopted as the commit store; possible later as a second store for archives (more room). |
+| Mobile lifecycle | `visibilitychange` → hidden is the last event a mobile browser reliably delivers before freezing or killing a page; `pagehide`/`beforeunload` may not fire **[documented]**. VITA saves on all three, synchronously **[source]**. A save can still be up to 30 s (autosave interval) old after a kill **[source]**. |
+| Several tabs | `localStorage` is shared by all tabs of one origin; the `storage` event tells other tabs about a change **[documented]**. VITA had no guard (0106) **[source]**. Whether the Claude app can show two copies of the artifact at once is **[hypothesis H3]**. |
+| Downloads | The artifact viewer may refuse file downloads (an earlier session's note in `saves.js`) **[hypothesis H4: not re-tested]**. File export is offered with the copy-text fallback beside it. |
+
+### Options considered
+1. **Patch each P0 in place** (guards on three exits, a smaller quota loop). Cheapest, but leaves the cause: no commit protocol, no revision, no full validation. Rejected.
+2. **Move the commit store to IndexedDB** with transactions. Rejected for now: asynchronous writes in `pagehide`, same partition as `localStorage`, more code and a migration of every existing save.
+3. **Keep `localStorage`, add a commit protocol with revisions, full validation and staged imports** (chosen), plus text and file export as the only origin-independent copy.
+4. **Server-side saves.** Rejected: VITA has no server, and Christian has not authorised spending or accounts.
+
+### Decision
+- **Record:** unchanged schema 3, plus optional `rev` (commit revision), `sid` (page session) and `S.lifeId`. Builds that do not know them ignore them, so a rollback to the live build still loads new saves.
+- **Commit:** validate fully → check for a conflict (newer revision from another session, or a newer schema) → previous main copied to the backup → write main → read back → advisory metadata. An interrupted commit leaves either the old or the new main, with the old one in the backup.
+- **Storage full:** only redundant rolling generations may be evicted, and only if that can free enough; the backup, slots, archives and recovery copies are never removed automatically; archives are capped and removed only by the player.
+- **Validation:** every field the load path reads is type-checked, with path-specific errors; a newer schema is refused, never relabelled.
+- **Continue:** the highest committed revision among the automatic saves (main, backup, rolling generations). Slots, earlier lives and imports are only used once the player loads them, which stamps a new revision.
+- **Import:** parse, normalise and validate, stage, reload, run the real load and `beginPlay` as a trial, and commit only after it succeeds; the previous life is archived first.
+- **Exits:** one guarded exit for every path; export always serialises the game in memory.
+- **Several tabs:** compare-and-swap on the revision at every write, plus a `storage` listener; a stale window never overwrites and can keep its game as a separate earlier life.
+
+### Consequences and limits
+- Two `setItem` calls of about 110 KB per autosave instead of one (backup written on every commit). Measured cost: see `TEST_RESULTS.md` Phase 4.1.
+- No browser mechanism guarantees a save survives an origin change, cleared site data or eviction. Export (text or file) is the only copy outside the browser's storage; this is stated to the player.
+- **Migration:** none needed; old saves gain `lifeId` and a revision the first time they are saved again, and a pre-update copy is kept when an older schema is loaded.
+- **Rollback:** reverting the 4.1A commits restores the previous code; saves written in between still load in the live build (schema 3; extra fields ignored). Rollback checkpoint: `checkpoint-v1796782298-e584` (`6c72294`).
+
 ## Proposed for Phase 4.1 (not in effect; awaiting authorization)
 
 ### DEC-P01 — One simulation step for the game and the tests
@@ -127,7 +170,7 @@ Entries are never deleted. A reversed decision is marked Superseded and points t
   - An event journal with subscribe-by-kind replaces the single-slot hooks and the functions patched over in `game.js`.
 
 ### DEC-P04 — Save safety
-- **Status:** Proposed.
+- **Status:** Superseded by DEC-005 (December 10, 2026).
 - **Problem:** VITA-BUG-0103 to 0108.
 - **Proposal:**
   - Every exit goes through one checked-save guard.
