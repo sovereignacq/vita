@@ -1,0 +1,46 @@
+booted in 185s
+
+# 1. an armed officer in a gunfight is knocked out: combat stops at once, nothing fires while they are down   [187s]
+  PASS the officer answers gunfire with their own service pistol  ({"id":12,"shooting":true,"gun":true})
+  PASS knocked down: no longer a shooter, gun off the hand, pistol still theirs (inventory)  ({"ko":true,"shooter":false,"gunOnBody":false,"pistolOwned":"g19","phase":"incapacitated","ctl":false,"life":"out"})
+  PASS off duty from that moment (incapacitated), out cold, not under chase control  ({"ko":true,"shooter":false,"gunOnBody":false,"pistolOwned":"g19","phase":"incapacitated","ctl":false,"life":"out"})
+  PASS more gunfire nearby: no shot comes from the unconscious officer  ({"n":0,"down":true})
+
+# 2. the officer comes to: recovery, not a return to the fight or the beat   [202s]
+  PASS on their feet, free of any controller  ({"up":true,"ctl":false,"phase":"requesting assistance","trail":["incapacitated","requesting assistance"],"assess":{"injuries":["blunt"],"severe":false,"mobile":true,"weapon":true,"canDefend":true,"attackerKnown":null,"attackerNear":true,"officersNear":0,"needMedical":true,"needAssist":true,"t":782.0483333333311},"mem":["was hit from behind; never saw who","was knocked out","came to on the ground; never saw who did it","called it in (assaulting a police officer)"]})
+  PASS their phases follow the recovery sequence: incapacitated → assessed on waking → medical (never straight back to duty)  (["incapacitated","requesting assistance"])
+  PASS the assessment covers weapon, attacker, other officers and medical need  ({"injuries":["blunt"],"severe":false,"mobile":true,"weapon":true,"canDefend":true,"attackerKnown":null,"attackerNear":true,"officersNear":0,"needMedical":true,"needAssist":true,"t":782.0483333333311})
+  PASS an officer hurt on duty does not re-arm or fire, even with shots around  ({"n":0,"shooter":false,"moved":2.7,"goal":{"pose":"phone","enter":false},"inList":true,"phase":"requesting assistance"})
+  PASS they stay near where they came to (waiting for help), not walking off on patrol  ({"n":0,"shooter":false,"moved":2.7,"goal":{"pose":"phone","enter":false},"inList":true,"phase":"requesting assistance"})
+
+# 3. the reported ghost: a chase backup shot down, treated, gets up — released, not frozen at the spot, not firing   [219s]
+  PASS a chase with a lead and a backup officer, both armed  ({"A":true,"B":true,"backup":true,"lead":17,"via":"joined as backup","shooting":2})
+  PASS shot down: out of the chase and out of combat, control released  ({"ko":true,"ctl":false,"inChase":false,"shooter":false})
+  PASS back on their feet: not under any controller, never fires again from the knockdown spot  ({"up":true,"ctl":false,"n":0,"shooter":false,"inList":false,"goal":{"enter":true}})
+  PASS released and off duty injured: they leave the street (a door), they do not stand frozen  ({"up":true,"ctl":false,"n":0,"shooter":false,"inList":false,"goal":{"enter":true}})
+  PASS no walker is left under a controller that does not hold it  ({"ghostShots":0,"orphanCtl":0,"shooters":6,"ctl":1,"orphans":0})
+
+# 4. moving, disarming, despawning a shooter mid-fight   [249s]
+  PASS a gang member answers gunfire only with a gun they carry (an inventory item)  ({"shooting":true,"item":"j642"})
+  PASS moved mid-fight: every shot comes from the gun on their body at their new position  ([{"id":38,"ok":true,"inList":true,"ko":false,"inScene":true,"gun":true,"life":"ok","off":0.55,"at":[-440,3288]},{"id":38,"ok":true,"inList":true,"ko":false,"inScene":true,"gun":true,"life":"ok","off":0.53,"at":[-440,3288]}])
+  PASS their gun taken away: they stand down at once, no shot, no gun in hand  ({"n":0,"shooter":false,"gun":false})
+  PASS streamed out mid-fight: the shooter entry goes with them; nothing fires from where they were  ({"n":0,"shooter":false,"body":false})
+
+# 5. a civilian in the fight is shot down, and the downed body is unloaded and restored   [270s]
+  PASS a gang shooter who goes down: no shots while down; their gun stays theirs (lootable), not in hand  ({"ko":true,"n":0,"shooter":false,"item":"m9"})
+  PASS player walks away: the downed body is unloaded, its place kept in the file  ({"moved":true,"gone":true,"down":true,"life":"down","away":400})
+  PASS back in range: the body is restored where it lay, still down, not a combatant  ({"back":true,"ko":true,"shooter":false,"d":0.2})
+  game minutes elapsed since setup: {"minutes":13.2,"hitsOnPlayer":28}
+
+# 6. save and reload in the middle of it   [345s]
+  PASS saved: the hurt officer's duty phase and health are in the save  ({"ok":true,"duty":{"state":"injured","phase":"requesting assistance","inc":1,"busy":true,"suspect":null,"since":780.3663333333329,"at":782.0483333333311,"assess":{"injuries":["blunt"],"severe":false,"mobile":true,"weapon":true,"canDefend":true,"attackerKnown":null,"attackerNear":true,"officersNear":0,"needMedical":true,"needAssist":true,"t":782.0483333333311},"trail":["incapacitated","requesting assistance"]},"health":"hurt"})
+  PASS after reload: the officer is still hurt on duty, remembers it, and no combat is restored  ({"duty":"injured","phase":"requesting assistance","shooters":0,"fit":false,"mem":true,"file":["saw shots fired","called it in (shots fired)","was hit from behind; never saw who","was knocked out","came to on the ground; never saw who did it","called it in (assaulting a police officer)","heard shots fired","called it in (assault)","figured someone had already called it in","saw shooting a police officer","called it in (shooting a police officer)","heard shots fired","figured someone had already called it in ×2","heard aggravated assault with a firearm","saw unlicensed firearm","called it in (aggravated assault with a firearm)"]})
+  PASS after reload, shots nearby: the hurt officer does not fire  ({"n":0})
+
+# integrity over the whole run   [386s]
+  PASS every NPC shot in this session came from a present, conscious, fit owner with the gun on their body  ([])
+  PASS no shot was refused at the trigger in this session (the gates upstream held)  ({"ghostShots":0,"orphanCtl":0,"shooters":0,"ctl":0,"orphans":0})
+  PASS no page errors  ([])
+
+27 passed, 0 failed   [387s]
+EXIT 0

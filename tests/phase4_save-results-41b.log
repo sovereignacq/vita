@@ -1,0 +1,30 @@
+[176s] booted, new game made
+[177s] PASS new game: saved at once, schema 3, record kept — {"schema":3,"savedAt":1796925744279,"meta":"Jordan Hale","name":"Jordan Hale"}
+[183s] PASS Esc opens the pause menu — Paused
+[194s] PASS paused: game time stands still (30× speed, 6 s) — t 481 → 481
+[194s] PASS paused: the player does not move with a key held — (340,2971.4) → (340,2971.4)
+[196s] PASS pause menu shows name, game date, last save and status — CharacterJordan HaleIn gameSat Dec 5, 8:01 AM
+    Last save10 s ago (saves every 30 s and when you leave)
+    StatusSaving normally in this browser
+    Backups2
+[216s] PASS Resume: time runs again — t 481 → 482
+[235s] PASS Save game writes now — 1796925775914 → 1796925805914
+[285s] PASS Save to slot 1 keeps a copy — Jordan Hale
+[349s] tab closed
+[388s] PASS abrupt close → reopen → Continue: money, time, place as saved — saved {"name":"Jordan Hale","t":483,"money":6934,"home":23945,"guns":"[]","x":340,"z":2971.4} got {"name":"Jordan Hale","t":483,"money":6934,"home":23945,"guns":"[]","x":340,"z":2971.4}
+[429s] PASS Save and exit → title, Continue enabled, “you can close this page” — Saved Jordan Hale at Sat Dec 5, 8:02 AM. You can close this page.
+[466s] PASS damaged save → Continue loads the newest backup and says so; damaged copy kept — title "Loaded your backup save", {"unread":true,"name":"Jordan Hale"}
+[533s] PASS older-format save (Phase 3 and before) loads, migration recorded — {"name":"Jordan Hale","mig":true}
+[560s] PASS New life over a save asks first — Start a new life?
+[582s] PASS …and keeps the current life as an earlier life — ["Jordan Hale"]
+[691s] PASS new life starts — Second Person
+[722s] PASS Load game lists the current life and the earlier one — Current save: Second PersonSat Dec 5, 8:00 AM · saved 24 s ago | Backup: Second PersonSat Dec 5, 8:00 AM · saved 38 s ago | Slot 1: Jordan HaleSat Dec 5, 8:02 AM · saved 7 min ago | Delete… | Older backup (earlier life): Jordan HaleSat Dec 5, 8:03 AM · saved 3 min ago | Delete… | Earlier life: Jorda
+[785s] PASS loading the earlier life brings it back; the other life is kept — {"name":"Jordan Hale","arch":["Second Person","Jordan Hale"]}
+[822s] PASS Export shows the save code — VITA1:{"schema":3,"s… 57147
+[885s] PASS empty browser: Continue off, and the title says why (saves stay in the browser/app; a code moves them) — No saved life in this browser yet. Saves stay in the browser or app you played in: opening the game somewhere else (another app or browser, or a private window) starts with empty storage. A save code moves a life between them.
+[1032s] PASS import in an empty browser → plays the same life — Jordan Hale
+[1275s] PASS storage blocked: Continue off and the title explains it — This browser isn't letting the game store anything (this browser is blocking storage for the game), so progress can't be saved here. A save code (Import) still works for this session.
+[1572s] PASS saves cleared by the browser: the title names the lost save — A save for Jordan Hale was written 3 min ago, but it is no longer in this browser's storage — the browser or app cleared this page's data. If you exported a save code, import it.
+[1572s] PASS no page errors
+[1572s] RESULT 23/23 PASS
+EXIT 0

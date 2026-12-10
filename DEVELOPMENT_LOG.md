@@ -19,11 +19,121 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 |---|---|
 | Live artifact version | **1796782298-e584** (game files of `99ff497`): Phase 4, saves and pause menu, police perception, households, a living street, Drift, college, rooms, water, door surrounds, GPU memory fixes (VITA-BUG-0076 to 0095, 0073) |
 | Previous versions | 1796700742-0656 (`c887415`, Phase 3); 1796673153-086e (`cab8856`, passed the user's 17 real-device checks); 1796671549-df56 (`b05318a`, crash fix); 1796620710-48f9 (`a88039f`, had the crash). Full list: `CHANGELOG.md` |
-| Current priority | **Release blockers first: four P0 save-integrity defects (VITA-BUG-0103 to 0106, source-confirmed December 10, 2026) block any new publish.** Then the P1 simulation and test-integrity defects (0097 to 0101, 0107, 0108). The user's manual acceptance of 1796782298-e584 and the device cause of VITA-BUG-0076 are still open. **Development is paused until Christian authorizes Phase 4.1.** |
-| Rollback checkpoint | live build: commit `6c72294` (local tag `checkpoint-v1796782298-e584`); previous live build `c887415` (`checkpoint-v1796700742-0656`, the one to roll back to); `cab8856` (`checkpoint-v1796673153-086e`); `b05318a` (`checkpoint-v1796671549-df56`); before the crash fix `a88039f` (`checkpoint-v1796620710-48f9`) |
-| GitHub | `main` = production (the published build), `develop` = development; both pushed at the end of each session. Tags are local only (proxy 403) |
+| Current priority | **Phase 4.1A and 4.1B are implemented and automatically verified on `claude/sweet-cray-zqn9ht` (final game files `4bacc22`). Nothing is published; `main` is unchanged.** Awaiting executive review, the Codex audit findings and Christian's real-device acceptance (checklist in the session entry of December 10, 2026: Phase 4.1A/4.1B). The P0 save defects 0103–0106 are fixed and automatically verified, not accepted on a device |
+| Rollback checkpoint | Phase 4.1 work (not published): before 4.1 `2f4ffcc`; 4.1A gate `3a788f3`; final 4.1B game files `4bacc22`. | live build: commit `6c72294` (local tag `checkpoint-v1796782298-e584`); previous live build `c887415` (`checkpoint-v1796700742-0656`, the one to roll back to); `cab8856` (`checkpoint-v1796673153-086e`); `b05318a` (`checkpoint-v1796671549-df56`); before the crash fix `a88039f` (`checkpoint-v1796620710-48f9`) |
+| GitHub | `main` = production (the published build), `develop` = development. Phase 4.1 is on `claude/sweet-cray-zqn9ht` (pushed); `develop` and `main` are not updated with it until authorized. Tags are local only (proxy 403) |
 | Open bugs | see `KNOWN_ISSUES.md` (Open section) |
-| Next steps | Christian authorizes Phase 4.1 → start a session **in the repository** and confirm the eight custom agents load (CLAUDE.md "Starting a session") → save safety (DECISIONS.md DEC-P04) → one simulation step (DEC-P01) → embodiment registry and citizen locations (DEC-P02) → the user's reported items 0109 to 0119 as steps arrive |
+| Next steps | Executive review and the Codex findings → real-device acceptance → decision on VITA-BUG-0132 → authorization of Phase 4.1C (embodiment registry 0099, citizen locations 0100, ownership contracts 0101) → publish only when authorized |
+
+---
+
+## Session — December 10, 2026: Phase 4.1A persistence foundation and Phase 4.1B simulation kernel (develop only; nothing published)
+
+### Input
+- Christian authorized Phase 4.1A (persistence) and 4.1B (simulation kernel), with at most 2 concurrent agents, independent review, and no publish or merge to `main`.
+- His decisions of December 10:
+  - DEC-007: lives are separate from saves of one life;
+  - DEC-006: automatic ×1 in combat, pursuits, driving and encounters; the phone and map do not pause; the pause menu freezes everything.
+- After a usage-limit interruption: resume, complete review, regression, records and handover, then stop for executive review. An independent audit by Codex will follow.
+
+### Checkpoint
+- Baseline: `2f4ffcc`, live build 1796782298-e584.
+- 4.1A gate: `3a788f3`.
+- Final 4.1B game files: `4bacc22`.
+- Branch: `claude/sweet-cray-zqn9ht` (pushed).
+
+### Attempted, implemented, verified
+- **4.1A (persistence), gate `3a788f3`:**
+  - revisioned compare-and-swap commits with read-back;
+  - PREV is always the previous save, and rolling generations are kept;
+  - quota eviction only of redundant generations, with undo;
+  - staged import (code, file, mobile paste) with a trial start;
+  - guarded exits;
+  - stale-window detection;
+  - newer-schema refusal;
+  - protection of a save that could not be set aside;
+  - number repair;
+  - diagnostics.
+
+  The DEC-005 work went through QA, a review and a re-review, and every finding was fixed. Evidence:
+  - `persist_core.mjs` 194/0;
+  - `phase41_save.cjs` 53/0 at the gate;
+  - `phase4_save.cjs` 24/24.
+- **DEC-007** (`ed60213`, `a725d4d`):
+  - Kept progress per life (10);
+  - Earlier Lives counted by distinct lives (6);
+  - a storage-used line;
+  - nothing protected is deleted automatically.
+
+  Automatically verified in Node (R2, R5, R8).
+- **4.1B (kernel), implemented by simulation-engineer and fixed after review by the primary session:**
+  - named pause holds;
+  - one `simStep` for the frame and the tests;
+  - the street at ×1, with the clock and far tier scaled;
+  - `later()` timers;
+  - `Sim.addEvidence` as the only evidence writer;
+  - `js/invariants.js`;
+  - `speedCap()`, with the HUD tag.
+
+  The independent review produced F1–F6, all fixed (`de07453`). The re-review produced N1, fixed in `4bacc22`.
+- **Regression on the final files:**
+  - `phase41_kernel.cjs` **71 passed, 0 failed, 1 NOT RUN** (clean run);
+  - `phase4_save` 23/23;
+  - `phase4_police` 10/10;
+  - `phase3` 27/27 and the `phase41_save` twotabs step 6/0, both after reviewed test-script changes (`1b40eb9`);
+  - all Node suites pass.
+
+  Details: TEST_RESULTS.md "Phase 4.1B".
+- **Performance** (software GL):
+  - save mean 1.64 ms (baseline 1.11);
+  - worldStep p95 1.5 ms;
+  - heap flat.
+- **Disclosed:**
+  - The first kernel chain log was contaminated by two concurrent runs and is not used.
+  - Recovery of ×30 after the player fires is NOT RUN, because a street shooter kept the combat reason live.
+
+### Unresolved
+- **Real-device acceptance of everything** (checklist below).
+- The VITA1 fixture from the device was not supplied, so VITA-BUG-0109 is not confirmed fixed. 0076 and 0110 are not confirmed either.
+- Open bugs:
+  - 0131 to 0136, including 0134 (P2: chase unresolved indoors);
+  - 0121 and 0122 (P2);
+  - 0124 to 0129 (P3).
+- Not started (now 4.1C):
+  - 0099 and 0100, the embodiment registry and citizen locations;
+  - the remaining ownership contracts and the event bus under 0101.
+- Not verified: who the street shooter was after the player's shots in K9, and whether that police response had a witness or report as its source.
+
+### Next steps
+Stop for executive review and the Codex audit findings. Then:
+1. Christian's real-device acceptance;
+2. a decision on 0132 (whether speed 0 counts as a pause);
+3. authorization of 4.1C (embodiment registry, citizen locations, ownership contracts);
+4. only after acceptance and authorization, merging into `develop`/`main` and publishing.
+
+#### Real-device acceptance checklist (Christian; Phase 4.1A and 4.1B; build from `develop`, not published)
+Use the same device and app you normally play on. Note the device, browser or app, and what you saw for each step.
+
+**Saves (4.1A)**
+1. **Exit with the app.** Play two minutes, then close the app or tab the way you normally do. Reopen it: Continue is enabled and loads where you were (money, place, time).
+2. **Two windows.** Open the game in a second tab or window and play there. Go back to the first window: it says the game was saved elsewhere and offers to reload or keep its game. Choose reload; you are in the second window's game.
+3. **Export as a file.** Pause → Export or import → save the file. Then import that file. The game restarts into the imported save, says "Imported", and the earlier game is listed in Load game.
+4. **Paste a code.** Import a VITA1 code by pasting it on the phone. Use the real code from the device that failed before (VITA-BUG-0109), if you still have it.
+5. **Load your own earlier save.** Load a slot of the same character several times (more than 6). It is never blocked by "Earlier lives are full". The game you left shows under "This life → Kept progress".
+6. **Storage line.** Load game shows "Storage used … %". The number looks sensible.
+7. **Republished build.** After the next publish, open the artifact again and check that Continue still finds your save (hypothesis H1: the origin changes on republish).
+8. **Old saves.** Your existing save from build e584 loads after the update, and nothing is lost.
+
+**Pause, speed and police (4.1B)**
+
+9. **Pause freezes everything.** Pause on a busy street (Esc or the menu button): people, cars, traffic lights and police stop.
+10. **Panels over pause.** Open the phone from the pause menu, then press Esc or ✕: you are back on the pause menu, still paused. Resume continues play.
+11. **Phone and map don't pause.** Open the phone or the map during play: the world keeps moving.
+12. **Automatic ×1.** Set ×30, then do each of these: get in a car, start a fight, or get stopped by police. The HUD shows "×1 (reason)", and ×30 comes back about 3 seconds after it ends. Walking, at home or at work keeps ×30.
+13. **Police at ×30.** Police cars driving to a scene at ×30 move at normal street speed, not racing.
+14. **Warrant at home.** With a warrant open, wait at home at ×30. The officers knock (a "Knocking at the door" panel). They do not leave as "nobody home" while you are inside.
+15. **Speed 0.** Speed 0 stops the world. The player cannot walk; the action keys still work (VITA-BUG-0132, a decision is pending).
+16. **Responsiveness.** On your phone, play for 10 minutes. The game feels as smooth as e584 or better, and autosaves cause no hitches.
 
 ---
 

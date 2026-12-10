@@ -6,6 +6,55 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
 
 ---
 
+## Phase 4.1B — simulation kernel, and DEC-007 save hierarchy — December 10, 2026 (develop only; no new build, not published)
+- **Live build:** unchanged, **1796782298-e584**. `main` is unchanged.
+- **Commits** on `claude/sweet-cray-zqn9ht`:
+
+  | Commit | What |
+  |---|---|
+  | `96d25c7` | Christian's decisions recorded (DEC-006 rules, DEC-007) |
+  | `ed60213` | DEC-007 save hierarchy core (`saves.js`) |
+  | `4068a0e` | work-in-progress checkpoint of the kernel |
+  | `5457ecd` | 4.1B kernel: pause holds, `simStep`, `later()`, `Sim.addEvidence`, invariants, `speedCap` |
+  | `7ebbf2f`, `2be0e9b` | QA kernel tests |
+  | `a725d4d` | DEC-007 UI: keep-full prompt, storage line, lives count |
+  | `de07453` | review fixes F1, F2, F3, F4, F6 |
+  | `69809ec`, `b2b633f` | bug registry (0131–0136) |
+  | `4bacc22` | re-review N1 (warrant knock at ×30) — **final game files** |
+  | `f8547cf` | ARCHITECTURE section 10, ROADMAP |
+  | `983cdca`, `1b40eb9` | test-script changes |
+  | `03853c8` | concept coverage |
+  | this commit | results and records |
+
+- **Implemented:**
+  - Named pause holds (menu, minigame, skip, user, test).
+  - One `simStep` for the frame loop and `worldStep`.
+  - The street runs at ×1 at every speed; the clock and the far tier are scaled.
+  - Drawn units step at street dt.
+  - Simulation-time timers (`later()`).
+  - `Sim.addEvidence` is the only writer of case evidence.
+  - Invariant framework (`js/invariants.js`; debug sampler only).
+  - Automatic ×1 (`speedCap`) with the HUD tag, per DEC-006.
+  - The phone and map do not pause.
+  - DEC-007: kept progress for the same life (10 per life), Earlier Lives counted by distinct lives (6), a storage-used line, and nothing protected is deleted automatically.
+- **Bugs:**
+  - 0097, 0098, 0102 and 0123 are implemented and automatically verified (TEST_RESULTS.md "Phase 4.1B"). They are not accepted on a device.
+  - 0101: first step only (evidence ownership).
+  - 0130: core implemented and automatically verified; the storage-management screen is Deferred.
+  - 0099 and 0100 are not started: they were dependencies only, now 4.1C.
+  - New bugs 0131–0136 are registered.
+- **Verified:** kernel suite 71/0 with 1 NOT RUN. Regression suites pass after three reviewed test-script changes.
+- **Unresolved:**
+  - VITA-BUG-0131 to 0136, and 0121, 0122, 0124 to 0129;
+  - ×30 recovery after firing is not measured;
+  - real-device acceptance.
+- **Rollback:**
+  - Revert 4.1B with `git revert` of `4bacc22`, `de07453`, `a725d4d` and `5457ecd`, or restore `js/` from `3a788f3`, the 4.1A gate.
+  - Restoring `js/` from `2f4ffcc` removes all of Phase 4.1.
+  - Saves written by 4.1B use schema 3 with additive fields and load in the live build. The saves tests confirm that for 4.1A records; the format did not change in 4.1B apart from `S.lifeId`, which is additive.
+
+---
+
 ## Phase 4.1A — persistence foundation — December 10, 2026 (develop only; no new build, not published)
 - **Live build:** unchanged, **1796782298-e584**. `main` is unchanged.
 - **Commits** on `claude/sweet-cray-zqn9ht`, pushed to the develop line:

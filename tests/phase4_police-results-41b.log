@@ -1,0 +1,19 @@
+[188s] booted
+[191s] A scene { d: 7, los: true }
+[197s] PASS A. walking officer facing the assault (7 m, day) acts on it — {"sc":{"d":7,"los":true},"punches":1,"r":{"lead":130,"backup":[],"car":false,"waitCar":false}}
+[199s] B scene { d: 6, los: true }
+[207s] PASS B. walking officer with their back turned, 6 m away, hears the fight and acts (first punch) — {"sc":{"d":6,"los":true},"punches":1,"r":{"lead":230,"backup":[130],"car":false,"waitCar":false}}
+[208s] PASS B. their statement says they saw who did it (they turned to the noise) — {"saw":true,"perp":"player","turned":true}
+[210s] C scene { d: 7, los: true }
+[220s] PASS C. at night, an officer 7 m away facing the fight acts on it — {"sc":{"d":7,"los":true},"punches":1,"r":{"lead":230,"backup":[130,259],"car":false,"waitCar":false}}
+[221s] D scene { d: 45, los: true }
+[230s] PASS D. an officer 45 m away with their back turned does not know (no chase by them) — {"sc":{"d":45,"los":true},"punches":1,"r":null}
+[233s] E scene { d: 8.5, los: true, drv: 835 }
+[240s] PASS E. patrol car driver who sees an assault ahead brakes, lights on (car chase start) — {"punches":1,"r":{"lead":null,"backup":[],"car":true,"waitCar":true}}
+[246s] PASS E. the officer gets out of the stopped car and leads the chase; the driver seat is empty — {"lead":835,"seat":null}
+[247s] PASS F. officer knocked out: the chase ends, the car is still stopped (nobody drives it) — {"chase":false,"halt":true,"lights":true}
+[269s] PASS F. the patrol car is reclaimed (its officer, or a colleague out of sight), lights off, moving again — or streamed out — {"seat":1778,"halt":false,"lights":false,"same":false}
+[271s] F. downed officer after: {"mem":["was knocked out","came to after being assaulted on duty","called it in (assaulting a police officer)"],"duty":"injured"}
+[271s] PASS no page errors
+[271s] RESULT 10/10 PASS
+EXIT 0

@@ -1,0 +1,13 @@
+[19:50:07 +0s] === step twotabs ===
+[19:53:08 +181s] tab A: new game
+[19:55:49 +341s] tab B: Continue
+[19:56:23 +376s] PASS [twotabs] tab B saved its progress — 11255
+[19:56:28 +381s] tab A panel after B saved (storage event): This window is out of date
+[19:56:28 +381s] PASS [twotabs] tab A is refused (conflict) and shows the out-of-date panel — This window is out of date {"ok":false,"code":"conflict"}
+[19:56:28 +381s] PASS [twotabs] the main save still holds tab B's progress (tab B's session, same or later revision, tab B's money) — {"identical":false,"afterB":{"rev":12,"sid":"pazwbt1264ptt"},"main":{"rev":13,"sid":"pazwbt1264ptt"},"money":11255,"bMoney":11255}
+[19:56:28 +381s] PASS [twotabs] the out-of-date panel offers: load the newer save / keep as an earlier life / export / stay — Load the newer save / Keep this window's game as a separate earlier life / Export this window's game / Stay (nothing in this window is saved)
+[19:57:06 +419s] PASS [twotabs] closing tab A (pagehide save) did not overwrite; a new tab Continue loads tab B's progress — 11255 vs 11255
+[19:57:06 +419s] PASS [twotabs] no page errors
+
+SUMMARY: 6 passed, 0 failed; steps run: twotabs; NOT RUN: roundtrip, failexit, import, inside, newer, mobile
+EXIT 1

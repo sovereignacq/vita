@@ -1,0 +1,116 @@
+[20:10:25 +0s] === check K1 ===
+[20:10:25 +0s] booting the game (software GL; a few minutes)
+[20:13:57 +212s] booted; api {"Pause":true,"simCalls":true,"speedCap":true,"setClock":true,"invariants":true,"addEvidence":true}
+[20:14:02 +217s] K1 pause menu armed {"case":1,"ev":0,"lead":12,"d":40}
+[20:14:21 +236s] K1 pause menu control (unheld) moved: t,needs,walkers,traffic,units,signals,chase
+[20:14:24 +239s] K1 pause menu hold taken "Paused"
+[20:14:42 +257s] PASS [K1] K1 pause menu: 6 real frames ran while held — {"frames":6,"ms":12861}
+[20:14:42 +257s] PASS [K1] K1 pause menu: t frozen
+[20:14:42 +257s] PASS [K1] K1 pause menu: needs frozen
+[20:14:42 +257s] PASS [K1] K1 pause menu: walkers frozen
+[20:14:42 +257s] PASS [K1] K1 pause menu: traffic frozen
+[20:14:42 +257s] PASS [K1] K1 pause menu: units frozen
+[20:14:42 +257s] PASS [K1] K1 pause menu: signals frozen
+[20:14:42 +257s] PASS [K1] K1 pause menu: chase frozen
+[20:14:42 +257s] PASS [K1] K1 pause menu: ev frozen
+[20:14:42 +257s] K1 pause menu pause state {"frozen":true,"reasons":["menu"]}
+[20:14:42 +257s] === check K2 ===
+[20:14:48 +264s] K2 speed 0 armed {"case":1,"ev":3,"lead":17,"d":40}
+[20:15:07 +282s] K2 speed 0 control (unheld) moved: t,needs,walkers,traffic,units,signals,chase
+[20:15:11 +286s] K2 speed 0 hold taken "0"
+[20:15:23 +298s] PASS [K2] K2 speed 0: 6 real frames ran while held — {"frames":6,"ms":7415.800000000745}
+[20:15:23 +298s] PASS [K2] K2 speed 0: t frozen
+[20:15:23 +298s] PASS [K2] K2 speed 0: needs frozen
+[20:15:23 +298s] PASS [K2] K2 speed 0: walkers frozen
+[20:15:23 +298s] PASS [K2] K2 speed 0: traffic frozen
+[20:15:23 +298s] PASS [K2] K2 speed 0: units frozen
+[20:15:23 +298s] PASS [K2] K2 speed 0: signals frozen
+[20:15:23 +298s] PASS [K2] K2 speed 0: chase frozen
+[20:15:23 +298s] PASS [K2] K2 speed 0: ev frozen
+[20:15:25 +300s] K2 speed 0 pause state {"frozen":true,"reasons":["user"]}
+[20:15:26 +301s] === check K3 ===
+[20:15:31 +306s] K3 minigame armed {"case":1,"ev":6,"lead":45,"d":40}
+[20:15:47 +322s] K3 minigame control (unheld) moved: t,needs,walkers,traffic,units,signals,chase
+[20:15:51 +326s] K3 minigame hold taken true
+[20:16:08 +343s] PASS [K3] K3 minigame: 6 real frames ran while held — {"frames":6,"ms":11572.099999999627}
+[20:16:08 +343s] PASS [K3] K3 minigame: t frozen
+[20:16:08 +343s] PASS [K3] K3 minigame: needs frozen
+[20:16:08 +343s] PASS [K3] K3 minigame: walkers frozen
+[20:16:08 +343s] PASS [K3] K3 minigame: traffic frozen
+[20:16:08 +343s] PASS [K3] K3 minigame: units frozen
+[20:16:08 +343s] PASS [K3] K3 minigame: signals frozen
+[20:16:08 +343s] PASS [K3] K3 minigame: chase frozen
+[20:16:08 +343s] PASS [K3] K3 minigame: ev frozen
+[20:16:08 +343s] K3 minigame pause state {"frozen":true,"reasons":["minigame"]}
+[20:16:12 +347s] PASS [K3] K3b a second minigame started over the first returns null at once and takes no hold — {"r2":null,"during":["minigame"],"after":[],"hidden":true}
+[20:16:12 +347s] PASS [K3] K3b after skipping, no minigame hold is left and the overlay is closed — {"r2":null,"during":["minigame"],"after":[],"hidden":true}
+[20:16:12 +347s] === check K4 ===
+[20:16:18 +353s] K4a pause menu then help panel closed + phone toggled armed {"case":1,"ev":7.5,"lead":71,"d":40}
+[20:16:35 +370s] K4a pause menu then help panel closed + phone toggled control (unheld) moved: t,needs,walkers,traffic,units,signals,chase
+[20:16:38 +373s] K4a pause menu then help panel closed + phone toggled hold taken {"t1":"Paused","t2":"Guide","after":"Paused"}
+[20:16:56 +391s] PASS [K4] K4a pause menu then help panel closed + phone toggled: 6 real frames ran while held — {"frames":6,"ms":11554.900000000373}
+[20:16:56 +391s] PASS [K4] K4a pause menu then help panel closed + phone toggled: t frozen
+[20:16:56 +391s] PASS [K4] K4a pause menu then help panel closed + phone toggled: needs frozen
+[20:16:56 +391s] PASS [K4] K4a pause menu then help panel closed + phone toggled: walkers frozen
+[20:16:56 +391s] PASS [K4] K4a pause menu then help panel closed + phone toggled: traffic frozen
+[20:16:56 +391s] PASS [K4] K4a pause menu then help panel closed + phone toggled: units frozen
+[20:16:56 +391s] PASS [K4] K4a pause menu then help panel closed + phone toggled: signals frozen
+[20:16:56 +391s] PASS [K4] K4a pause menu then help panel closed + phone toggled: chase frozen
+[20:16:56 +391s] PASS [K4] K4a pause menu then help panel closed + phone toggled: ev frozen
+[20:16:59 +394s] K4a pause menu then help panel closed + phone toggled pause state {"frozen":true,"reasons":["menu"]}
+[20:16:59 +394s] K4b speed 0 + pause menu, Resume pressed armed {"case":1,"ev":7.5,"lead":103,"d":40}
+[20:17:18 +413s] K4b speed 0 + pause menu, Resume pressed control (unheld) moved: t,needs,walkers,traffic,units,signals,chase
+[20:17:21 +416s] K4b speed 0 + pause menu, Resume pressed hold taken {"t":"Paused","resumed":true,"panel":null}
+[20:17:33 +428s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: 6 real frames ran while held — {"frames":6,"ms":7850.5999999996275}
+[20:17:33 +428s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: t frozen
+[20:17:33 +428s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: needs frozen
+[20:17:33 +428s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: walkers frozen
+[20:17:33 +428s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: traffic frozen
+[20:17:33 +428s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: units frozen
+[20:17:33 +428s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: signals frozen
+[20:17:33 +428s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: chase frozen
+[20:17:33 +428s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: ev frozen
+[20:17:35 +430s] K4b speed 0 + pause menu, Resume pressed pause state {"frozen":true,"reasons":["user"]}
+[20:17:39 +434s] PASS [K4] K4c Pause API: two holds, releasing one keeps frozen(); releasing both (one twice) unfreezes — {"f2":true,"f1":true,"rs":["user"],"f0":false}
+[20:18:09 +465s] PASS [K4] K4d Esc from the phone opened over the pause menu: still paused, back on the pause menu — {"s0":{"menu":true,"frozen":true,"panel":"Paused","phone":false},"s1":{"menu":true,"frozen":true,"panel":"Paused","phone":true},"s2":{"menu":true,"frozen":true,"panel":"Paused","phone":false}}
+[20:18:09 +465s] PASS [K4] K4d Esc from Load game opened from the pause menu: still paused, back on the pause menu — {"s3":{"menu":true,"frozen":true,"panel":"Load game","phone":false},"s4":{"menu":true,"frozen":true,"panel":"Paused","phone":false}}
+[20:18:09 +465s] PASS [K4] K4d Esc on the pause menu itself resumes — {"menu":false,"frozen":false,"panel":null,"phone":false}
+[20:18:09 +465s] === check K5 ===
+[20:18:33 +488s] PASS [K5] K5a real frames call simStep (frame count grows over 5 frames) — {"c0":{"frame":133,"test":0,"frozen":59},"c1":{"frame":139,"test":0,"frozen":59}}
+[20:18:33 +488s] PASS [K5] K5a worldStep(.05, 10) calls simStep at least 10 times as "test" — {"c1":{"frame":139,"test":0,"frozen":59},"c2":{"frame":141,"test":10,"frozen":59}}
+[20:18:51 +506s] PASS [K5] K5b while a test drives the world, 6 real frames do not step it (S.t, walkers, traffic, units, signals unchanged) — {}
+[20:18:53 +508s] PASS [K5] K5b worldStep(.05, 10) at ×1 advances the clock by exactly 0.5 s of play (0.0833 game min, ±2%) — {"dT":0.08333333333325754,"speed":"1"}
+[20:19:06 +521s] PASS [K5] K5b after the test hold is released, real frames step the world again — ["t","needs","walkers","traffic","units","signals"]
+[20:19:06 +521s] === check K7 ===
+[20:19:56 +571s] K7 {"r1":{"d":1.4113440000000992,"dsim":0.5940000000000065,"frames":8,"ms":11414,"drawn":true,"state":"enroute"},"r30":{"d":1.4113440000000992,"dsim":0.5940000000000065,"frames":8,"ms":11226,"drawn":true,"state":"enroute"},"ratio":1}
+[20:19:56 +571s] PASS [K7] K7 a drawn police unit covers about the same distance per real frame at ×30 as at ×1 (ratio < 2) — {"ratio":1,"r1":{"d":1.4113440000000992,"dsim":0.5940000000000065,"frames":8,"ms":11414,"drawn":true,"state":"enroute"},"r30":{"d":1.4113440000000992,"dsim":0.5940000000000065,"frames":8,"ms":11226,"drawn":true,"state":"enroute"}}
+[20:19:56 +571s] === check K10 ===
+[20:20:17 +592s] PASS [K10] K10 with the phone open the clock still advances (not a pause) — {"open":{"phone":true,"map":false},"r":{"dT":0.044000000000096406,"eff":1,"diag":{"injury":0,"pose":null,"ko":false,"shooters":0,"chase":false,"interior":false,"simNow":13.74,"panel":null},"perFrame":0.011000000000024102,"perSec":0.00933152358332329,"frames":4,"ms":4715,"cap":null,"tag":"n/a"},"base":0.011000000000024102}
+[20:20:19 +594s] PASS [K10] K10 with the big map open the clock still advances (not a pause) — {"open":{"phone":false,"map":true},"r":{"dT":0.016856666666399178,"eff":1,"diag":{"injury":0,"pose":null,"ko":false,"shooters":0,"chase":false,"interior":false,"simNow":13.97,"panel":null},"perFrame":0.0042141666665997946,"perSec":0.17632496512695015,"frames":4,"ms":96,"cap":null,"tag":"n/a"},"base":0.011000000000024102}
+[20:20:19 +594s] === check K8 ===
+[20:20:19 +594s] K8 entered masked while paused {"lot":"Bolt Burger – Morrow Ave","paused":"Paused","panel":"Paused","inside":true,"seamless":false}
+[20:20:33 +608s] PASS [K8] K8 masked arrival does not fire while paused (12 frames, 14 s) — {"during":{"seen":null,"panel":"Paused"},"r":{"lot":"Bolt Burger – Morrow Ave","paused":"Paused","panel":"Paused","inside":true,"seamless":false}}
+[20:20:42 +617s] PASS [K8] K8 masked arrival fires after resume — {"lot":14832,"t":486.9045233333373,"desc":"blue|blue|red|slim"}
+[20:20:43 +618s] === check K6 ===
+[20:20:47 +622s] K6 open warrant case, inside {"id":2,"lot":14293,"name":"509 Halsted","inside":true,"seamless":false}
+[20:21:01 +636s] PASS [K6] K6 the warrant check fires in real frames while the player is inside (20 frames, 15 s) — {"w":{"cs":2,"day":0,"tries":1,"next":1087.190523333338,"inside":true,"inc":1},"r":{"id":2,"lot":14293,"name":"509 Halsted","inside":true,"seamless":false}}
+[20:21:01 +636s] PASS [K6] K6 the warrant visit is dispatched (serveWarrant called) — {"cs":2,"day":0,"tries":1,"next":1087.190523333338,"inside":true,"inc":1}
+[20:21:06 +641s] PASS [K6] K6b at ×30 the warrant knock is caught while the player is inside (not "nobody home") — {"panel":"Knocking at the door","served":null,"open":true,"inside":true}
+[20:21:07 +642s] === check K9 ===
+[20:21:25 +660s] K9 walking on the street at ×30 {"dT":0.06600000000014461,"eff":1,"diag":{"injury":0,"pose":null,"ko":false,"shooters":0,"chase":false,"interior":false,"simNow":17.87,"panel":null},"perFrame":0.011000000000024102,"perSec":0.008377229168007186,"frames":6,"ms":7879,"cap":{"cap":1,"reason":"police"},"tag":"×1 (police)"}
+[20:22:42 +737s] PASS [K9] K9 at home: ×30 kept (no cap) — {"r":{"dT":1.6499999999999204,"eff":30,"diag":{"injury":0,"pose":null,"ko":false,"shooters":0,"chase":false,"interior":true,"simNow":22.02,"panel":null},"perFrame":0.3299999999999841,"perSec":0.32361190107285415,"frames":5,"ms":5099,"cap":null,"tag":"(hidden) "},"base":0.011000000000024102}
+[20:22:57 +752s] PASS [K9] K9 driving: clock drops to ×1 (S.t per frame ≤ 1/8 of ×30 walking) — {"r":{"dT":0.05500000000012051,"eff":1,"diag":{"injury":0,"pose":null,"ko":false,"shooters":0,"chase":false,"interior":false,"simNow":22.75,"panel":null},"perFrame":0.011000000000024102,"perSec":0.010489177076403263,"frames":5,"ms":5244,"cap":{"cap":1,"reason":"driving"},"tag":"×1 (driving)"},"base":0.011000000000024102}
+[20:24:16 +831s] PASS [K9] K9 driving: chosen ×30 comes back after the reason clears — {"r":{"dT":1.3199999999999363,"eff":30,"diag":{"injury":0,"pose":null,"ko":false,"shooters":0,"chase":false,"interior":false,"simNow":26.12,"panel":null},"perFrame":0.3299999999999841,"perSec":0.25469349952729775,"frames":4,"ms":5183,"cap":null,"tag":"(hidden) "},"base":0.011000000000024102}
+[20:24:27 +842s] PASS [K9] K9 active chase: clock drops to ×1 — {"r":{"dT":0.05500000000012051,"eff":1,"diag":{"injury":0,"pose":null,"ko":false,"shooters":0,"chase":true,"interior":false,"simNow":26.64,"panel":null},"perFrame":0.011000000000024102,"perSec":0.009042334566398769,"frames":5,"ms":6083,"cap":{"cap":1,"reason":"chase"},"tag":"×1 (chase)"},"base":0.011000000000024102}
+[20:24:39 +855s] PASS [K9] K9 encounter panel ("Officer Wu"): clock drops to ×1 — {"r":{"dT":0.05500000000012051,"eff":1,"diag":{"injury":0,"pose":null,"ko":false,"shooters":0,"chase":true,"interior":false,"simNow":27.17,"panel":"Officer Wu"},"perFrame":0.011000000000024102,"perSec":0.009165902841449964,"frames":5,"ms":6001,"cap":{"cap":1,"reason":"chase"},"tag":"×1 (chase)"},"base":0.011000000000024102}
+[20:25:59 +934s] PASS [K9] K9 chase / stop: chosen ×30 comes back after the reason clears — {"r":{"dT":1.3199999999999363,"eff":30,"diag":{"injury":0,"pose":null,"ko":false,"shooters":0,"chase":false,"interior":false,"simNow":30.54,"panel":null},"perFrame":0.3299999999999841,"perSec":0.3098082474711121,"frames":4,"ms":4261,"cap":null,"tag":"(hidden) "},"base":0.011000000000024102}
+[20:26:07 +942s] PASS [K9] K9 firing: clock drops to ×1 within the 10 s window — {"r":{"dT":0.033000000000072305,"eff":1,"diag":{"injury":0,"pose":null,"ko":false,"shooters":1,"chase":true,"interior":false,"simNow":30.93,"panel":null},"perFrame":0.011000000000024102,"perSec":0.011073082343493912,"frames":3,"ms":2980,"cap":{"cap":1,"reason":"combat"},"tag":"×1 (combat)"},"base":0.011000000000024102,"fired":{"l0":15,"l1":14}}
+[20:31:16 +1251s] NOT RUN [K9] K9 firing (window 10 s): chosen ×30 comes back after the reason clears — {"why":"street shooters","r":{"dT":0.044000000000096406,"eff":1,"diag":{"injury":0,"pose":null,"ko":false,"shooters":1,"chase":false,"interior":false,"simNow":44.33,"panel":null},"perFrame":0.011000000000024102,"perSec":0.009076094803954915,"frames":4,"ms":4848,"cap":{"cap":1,"reason":"combat"},"tag":"×1 (combat)"},"cap":{"cap":1,"reason":"combat"},"diag":{"injury":0,"pose":null,"ko":false,"shooters":1,"chase":false,"interior":false,"simNow":44.33,"panel":null}}
+[20:31:18 +1253s] K9 after firing {"t":503.3495233333467,"cap":{"cap":1,"reason":"combat"},"diag":{"injury":0,"pose":null,"ko":false,"shooters":1,"chase":false,"interior":false,"simNow":44.4,"panel":null},"home":14293,"holds":[]}
+[20:31:28 +1263s] K9 after firing {"t":503.41552333334687,"cap":{"cap":1,"reason":"combat"},"diag":{"injury":0,"pose":null,"ko":false,"shooters":1,"chase":false,"interior":false,"simNow":44.79,"panel":null},"home":14293,"holds":[]}
+[20:31:36 +1272s] K9 after firing {"t":503.481523333347,"cap":{"cap":1,"reason":"combat"},"diag":{"injury":0,"pose":null,"ko":false,"shooters":1,"chase":false,"interior":false,"simNow":45.19,"panel":null},"home":14293,"holds":[]}
+[20:31:49 +1284s] K9 speedCap now {"cap":1,"reason":"combat"}
+
+SUMMARY: 71 passed, 0 failed, 1 NOT RUN; checks run: K1, K2, K3, K4, K5, K7, K10, K8, K6, K9; steps NOT RUN: none
+  NOT RUN [K9] K9 firing (window 10 s): chosen ×30 comes back after the reason clears — {"why":"street shooters","r":{"dT":0.044000000000096406,"eff":1,"diag":{"injury":0,"pose":null,"ko":false,"shooters":1,"chase":false,"interior":false,"simNow":44.33,"panel":null},"perFrame":0.01100000
+EXIT 1

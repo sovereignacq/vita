@@ -5,6 +5,81 @@ Rules for this record:
 - Changes to test scripts are listed separately from game fixes.
 - Every browser result comes from headless Chromium with software GL (swiftshader) in a container. There is no real GPU and no real phone (see "Environment limits").
 
+## Phase 4.1B — simulation kernel (December 10, 2026; develop only, not published)
+
+All runs are automated, in this container: headless Chromium with software GL (about 1 fps), or Node. **None of this is real-device acceptance.**
+
+**Final game files: commit `4bacc22`** (no file under `js/` changed after it). Every browser result below ran on those files.
+
+| Suite | Kind | Result |
+|---|---|---|
+| `tests/phase41_kernel.cjs` (new; qa-engineer, plus K3b, K4d, K6b and the K9 waits by the primary session) | software-GL browser | **71 passed, 0 failed, 1 NOT RUN**, K1–K10 all run, in one clean run (log `tests/phase41_kernel-results-41b.log`). NOT RUN: "K9 firing: chosen ×30 comes back after the reason clears". The shots drew a street shooter (`shooters: 1`, cap `combat`), so the reason never cleared and recovery after firing was **not measured** |
+| `tests/kernel_core.mjs` (new) | Node | 6 passed, 0 failed (`Sim.addEvidence` is the only writer of `ev`) |
+| `tests/phase41_save.cjs` | software-GL browser | Chain run: 52 passed, **1 failed** (twotabs byte-equality check; see test-script changes). twotabs rerun after the change: 6 passed, 0 failed (`tests/phase41_save-results-41b-twotabs.log`) |
+| `tests/phase4_save.cjs` | software-GL browser | 23/23 PASS (`tests/phase4_save-results-41b.log`) |
+| `tests/phase4_police.cjs` | software-GL browser | 10/10 PASS (`tests/phase4_police-results-41b.log`) |
+| `tests/phase3.cjs` | software-GL browser | Chain run: **harness error** at line 127 (the player stayed knocked down for 180 s). After the test-script change: **27 passed, 0 failed**, the same as before 4.1B (`tests/phase3-results-41b.log`) |
+| `tests/persist_core.mjs` | Node | 194 passed, 0 failed |
+| population, life_core, phase2_core, phase3_core, phase4_family, phase4_world | Node | 25/0, 50/0, 31/0, 51/0, 38/0, 17/0 (unchanged) |
+
+**The new kernel tests fail on the old behaviour:** on the baseline build `2f4ffcc`, K1–K10 mostly FAIL. K4c and K5a are NOT RUN there because the old build has no Pause API and no `simCalls`.
+
+**Contaminated log (disclosed):** the first chain kernel log, `chain_phase41_kernel.log` (69 passed, 3 failed, 1 NOT RUN), interleaves two concurrent runs, because one of the primary session's stop commands did not take effect. It is not used as evidence. The clean run above replaces it.
+
+**Defects found along the way and their outcome:**
+- Independent review of 4.1B:
+  - F1: Esc and close released the pause from sub-panels;
+  - F2: the cap held while indoors on street state;
+  - F3: police across the city capped the clock;
+  - F4: minigame re-entry;
+  - F6: street substeps;
+  - a P3 in the evidence ledger.
+
+  All were fixed in `de07453`.
+- Re-review N1 (P2): the warrant knock was missed at ×30. Fixed in `4bacc22` and checked by K6b.
+- Registered and open: VITA-BUG-0131 to 0136.
+
+**Test-script changes (separate from game fixes; all reviewed by independent-technical-reviewer, which required one tightening, now applied; commit `1b40eb9`):**
+1. `phase3.cjs`:
+   - `_run` called `worldStep` and then `gunStep`. Since 4.1B, `worldStep` is the frame's own `simStep`, which already runs the gun loop, so every gun stepped twice. The extra call is removed.
+   - A `walkWhenUp` timeout now records a FAIL instead of crashing the harness.
+   - The comment on knockdown stepping is corrected.
+2. `phase41_save.cjs` twotabs: "main still holds tab B's progress" compared raw bytes.
+   - Tab B commits again when it is hidden (`visibilitychange` → `saveNow`). The rerun shows this: rev 12 → 13, same sid, same money 11,255.
+   - The check now accepts identical bytes, or the same sid with the same or a later rev and tab B's money. Any write by tab A still fails it.
+3. `phase41_kernel.cjs` K9 `recover`:
+   - NOT RUN only when the cap's own reason is still live: combat with street shooters or a fight pose; a chase; a stop panel; the player down; drawn police responding to the player.
+   - Anything else, including a stuck latch, is a FAIL.
+   - Before measuring, the firing case clears the gun, any panel and the chase.
+   - **Not verified:** who the remaining street shooter was after the shots, and whether the police response came from a witness or a report. This is an open question for 4.1C.
+4. Earlier in 4.1B (`983cdca`), K9 "at home" waits for 3.5 s of simulation time before measuring, because the DEC-006 latch releases after 3 s.
+
+No assertion was weakened.
+
+**Performance** (`tests/perf_kernel.cjs`, software-GL Chromium, same machine; comparisons only, not device figures)
+
+| Measure | Baseline `2f4ffcc` | 4.1A `3a788f3` | 4.1B `4bacc22` |
+|---|---|---|---|
+| `Sim.save` mean / max | 1.11 / 1.7 ms | 3.01 / 6.4 ms | 1.64 / 3.0 ms |
+| Save size | 55,855 B | 56,143 B | 56,112 B |
+| Parse + check p50 | 0.1 ms | 0.4 ms | 0.7 ms |
+| `worldStep(.05)` mean / p95 / max | 2.34 / 19.7 / 36.6 ms | 2.22 / 13.6 / 43.8 ms | 0.76 / 1.5 / 1.9 ms |
+| Frame (software GL) p50 | 1,317 ms | 1,683 ms | 1,483 ms |
+| Heap over 30 save cycles | 9.5 → 9.5 MB | 9.5 → 9.5 MB | 9.5 → 9.5 MB |
+| Startup ready | 2,742 ms | 3,539 ms | 3,918 ms |
+
+Notes:
+- `worldStep` is not like-for-like. Since 4.1B it is `simStep`, which also runs the player, the guns and the rules, and its street step is not split at dt ≤ .05. The lower p95 comes from removing the old per-call substeps.
+- Startup and frame times on software GL vary by about ±30% between runs, so no regression is claimed or excluded.
+- Nothing was measured on a phone.
+
+**Not covered:**
+- recovery of ×30 after the player fires;
+- real-device play at ×6/×30;
+- a long session with the invariant sampler on (`vita_debug_inv=1`);
+- `updateSeam` driven through `worldStep` (VITA-BUG-0133);
+- **real-device acceptance** (Christian).
+
 ## Phase 4.1A — persistence foundation (December 10, 2026; develop only, not published)
 
 All runs are automated, in this container: headless Chromium with software GL (about 1 fps), or Node with a fake `localStorage`. **Neither is real-device acceptance.**

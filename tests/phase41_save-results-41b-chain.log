@@ -1,0 +1,76 @@
+[18:25:44 +0s] === step roundtrip ===
+[18:29:40 +236s] new game with a partner household
+[18:29:44 +240s] PASS [roundtrip] partner household made by the intake (a partner lives with you)
+[18:31:05 +321s] PASS [roundtrip] Save and exit → title says it saved and the page can be closed — Saved Jordan Hale at Sat Dec 5, 10:05 AM. You can close this page.
+[18:31:44 +360s] PASS [roundtrip] reopen → Continue: money, time, position, inventory, partner, relationships, household, gang affiliations as saved — money 12721, partner 803|Paulie Gallagher|married|-2|77, members [803]
+[18:31:44 +360s] PASS [roundtrip] …including the edits made before saving (money +4321, watch, partner affection 77, ties) — 803|Paulie Gallagher|married|-2|77
+[18:31:44 +360s] PASS [roundtrip] no page errors
+[18:31:44 +360s] === step failexit ===
+[18:35:09 +565s] new game
+[18:35:49 +605s] INJECTED: every write of vita_save_v2 and vita_save_v2_prev now throws QuotaExceededError
+[18:36:45 +661s] PASS [failexit] Return to title: failure panel shown (Stay / Export / Leave without saving) — Couldn't save | Stay / Export this game first / Leave without savingloses what happened since 1 min ago
+[18:36:45 +661s] PASS [failexit] Return to title: the page did not reload; previous save intact — same page true, main intact true
+[18:38:00 +736s] PASS [failexit] Save and exit: failure panel shown (Stay / Export / Leave without saving) — Couldn't save | Stay / Export this game first / Leave without savingloses what happened since 2 min ago
+[18:38:00 +736s] PASS [failexit] Save and exit: the page did not reload; previous save intact — same page true, main intact true
+[18:39:52 +848s] PASS [failexit] Load game: the backup row and the confirmation exist — true Load Jordan Hale?
+[18:40:02 +858s] PASS [failexit] Load game: failure panel shown (Stay / Export / Leave without saving) — Couldn't save | Stay / Export this game first / Leave without savingloses what happened since 4 min ago
+[18:40:02 +858s] PASS [failexit] Load game: the page did not reload; previous save intact — same page true, main intact true
+[18:41:38 +954s] PASS [failexit] Settings → Save & quit button found
+[18:41:47 +963s] PASS [failexit] Settings → Save & quit: failure panel shown (Stay / Export / Leave without saving) — Couldn't save | Stay / Export this game first / Leave without savingloses what happened since 6 min ago
+[18:41:47 +963s] PASS [failexit] Settings → Save & quit: the page did not reload; previous save intact — same page true, main intact true
+[18:42:44 +1020s] PASS [failexit] Export with failing storage: the code is the current in-memory game — export money 6477, in memory 6477
+[18:42:44 +1020s] PASS [failexit] Export: no reload, previous save intact
+[18:43:44 +1080s] PASS [failexit] Import: the confirmation "Load …?" is shown first — Load Jordan Hale?
+[18:43:53 +1089s] PASS [failexit] Import: failure panel shown (Stay / Export / Leave without saving) — Couldn't save | Stay / Export this game first / Leave without savingloses what happened since 8 min ago
+[18:43:53 +1089s] PASS [failexit] Import: the page did not reload; previous save intact — same page true, main intact true
+[18:45:58 +1214s] PASS [failexit] Leave without saving → title says so; the last good save is unchanged — Left without saving. The last good save is from 12/10/2026, 6:35:27 PM.
+[18:45:59 +1214s] PASS [failexit] the backup (PREV) is unchanged by the failed attempts
+[18:45:59 +1214s] PASS [failexit] no page errors
+[18:45:59 +1214s] === step twotabs ===
+[18:49:15 +1411s] tab A: new game
+[18:51:34 +1550s] tab B: Continue
+[18:52:06 +1582s] PASS [twotabs] tab B saved its progress — 11255
+[18:52:11 +1586s] tab A panel after B saved (storage event): This window is out of date
+[18:52:14 +1589s] PASS [twotabs] tab A is refused (conflict) and shows the out-of-date panel — This window is out of date {"ok":false,"code":"conflict"}
+[18:52:14 +1589s] FAIL [twotabs] the main save still holds tab B's progress
+[18:52:14 +1589s] PASS [twotabs] the out-of-date panel offers: load the newer save / keep as an earlier life / export / stay — Load the newer save / Keep this window's game as a separate earlier life / Export this window's game / Stay (nothing in this window is saved)
+[18:52:53 +1628s] PASS [twotabs] closing tab A (pagehide save) did not overwrite; a new tab Continue loads tab B's progress — 11255 vs 11255
+[18:52:53 +1628s] PASS [twotabs] no page errors
+[18:52:53 +1628s] === step import ===
+[18:56:11 +1827s] new game (Jordan Hale)
+[18:58:17 +1953s] PASS [import] malformed code: validation error shown, with the path — VITACouldn't import: that is not a complete VITA save (the save is incomplete or damaged (S.look must be a record, and 8 more)). Also: S.t must be present; S.money must be present. Nothing was changed
+[18:58:19 +1954s] PASS [import] malformed code: main unchanged, nothing staged
+[18:59:04 +1999s] valid code submitted: expect reload → trial → commit
+[18:59:20 +2016s] PASS [import] valid code: trial load started the game, then it was committed ("Imported") — Imported {"name":"Riley Import","main":"Riley Import","staged":false,"arch":["Jordan Hale"]}
+[18:59:20 +2016s] PASS [import] …the previous life is kept as an earlier life and the panel says so — ImportedRiley Import is now your current save. Jordan Hale's life is kept under Load game → Earlier lives.Continue
+[18:59:57 +2053s] PASS [import] reload → Continue loads the import — {"name":"Riley Import","money":4242}
+[19:00:25 +2081s] PASS [import] Load game lists the previous life under Earlier lives — Load gameThe current save is never lost by loading another: it is kept as an earlier life.Storage used in this browser: about 333k of 5000k characters (7%). Exported codes and files are kept outside the browser.This lifeCurrent save: Riley ImportSat Dec 5, 8:00 AM · saved 26 s agoBackup: Riley Impor
+[19:00:25 +2081s] PASS [import] no page errors
+[19:00:25 +2081s] === step inside ===
+[19:03:28 +2264s] new game
+[19:03:35 +2271s] PASS [inside] entered a building through the game's own enterLot — {"inside":13157,"I":true} lot 13157
+[19:03:55 +2291s] PASS [inside] the save records the building — 13157
+[19:04:28 +2324s] PASS [inside] reopen → Continue puts you back inside the same building — {"lot":13157,"inside":13157}
+[19:04:28 +2324s] PASS [inside] no page errors
+[19:04:28 +2324s] === step newer ===
+[19:07:29 +2505s] new game
+[19:08:24 +2560s] PASS [newer] title note: made by a newer version, kept unchanged — The save in this browser was made by a newer version of VITA. It is kept unchanged; this version can't load it (other saves are under Load game).
+[19:08:42 +2577s] PASS [newer] Continue refuses with the reason — true Made by a newer version of VITA
+[19:08:43 +2579s] PASS [newer] nothing overwritten (main byte-identical), not playing
+[19:09:03 +2599s] PASS [newer] Load game shows it disabled, with the reason — Current save: Jordan Hale (newer version of VITA)this version can't load it
+[19:09:04 +2599s] PASS [newer] still unchanged after browsing
+[19:09:04 +2599s] PASS [newer] no page errors
+[19:09:04 +2599s] === step mobile ===
+[19:09:14 +2609s] phone viewport: empty browser, title
+[19:09:29 +2625s] PASS [mobile] phone: the textarea took the whole long code (55 KB + line breaks) — 56823 vs 56823 (a textarea's value turns CR LF into LF, per the HTML spec)
+[19:09:56 +2652s] PASS [mobile] phone: pasted code (CR/LF, BOM, zero-width added) imports and is committed — {"name":"Riley Import","main":"Riley Import","ttl":"Imported"}
+[19:09:56 +2652s] PASS [mobile] phone paste: no page errors
+[19:10:06 +2662s] phone viewport: file import
+[19:10:28 +2683s] PASS [mobile] phone: "Load from a file" is offered
+[19:10:39 +2695s] PASS [mobile] phone: tapping it opens a file chooser
+[19:10:54 +2710s] PASS [mobile] phone: a file import goes through the same pipeline and is committed — {"name":"Riley Import","main":"Riley Import"}
+[19:10:54 +2710s] PASS [mobile] phone file: no page errors
+
+SUMMARY: 52 passed, 1 failed; steps run: roundtrip, failexit, twotabs, import, inside, newer, mobile; NOT RUN: none
+  FAIL [twotabs] the main save still holds tab B's progress — 
+EXIT 1
