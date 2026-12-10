@@ -394,7 +394,11 @@ function storyProgression(day) {
 
 // ---------- Save ----------
 // serialize: the whole game as one record (the in-memory state; export uses it too, so an export never depends on storage)
-export function serialize() { if (typeof S.lifeId !== 'string') S.lifeId = SV.newId();
+// numbers that went NaN/Infinity somewhere would make every save fail validation: repair them (0, needs 50) and record it
+function repairNumbers() { let n = 0; const fix = (o, k, v) => { if (typeof o[k] === 'number' && !isFinite(o[k])) { o[k] = v; n++; } };
+  fix(S, 'money', 0); fix(S, 't', 0); for (const g of ['needs', 'stats', 'skills', 'skillXp', 'skillPeak', 'statTrained', 'skillUsed']) if (S[g] && typeof S[g] === 'object') for (const k in S[g]) fix(S[g], k, g === 'needs' ? 50 : 0);
+  if (n) { S.repairs = (S.repairs || 0) + n; console.warn('[VITA save] repaired ' + n + ' non-finite number(s) before saving'); } }
+export function serialize() { if (typeof S.lifeId !== 'string') S.lifeId = SV.newId(); repairNumbers();
   const cit = citizens.filter(c => c.met || c.status !== 'single' || !c.alive || c.grudge || c.touched).map(c => ({ id: c.id, touched: c.touched, health: c.health, inv: c.inv, down: c.down, duty: c.duty, deadDay: c.deadDay, hurt: c.hurt, hurtT: c.hurtT, hurtN: c.hurtN, injured: c.injured, shot: c.shot, aff: c.aff, trust: c.trust, met: c.met, num: c.num, mem: c.mem, status: c.status, partner: c.partner, alive: c.alive, grudge: c.grudge, home: c.home, work: c.work, job: c.job, spark: c.spark, datingYou: c.datingYou, owed: c.owed, owesYou: c.owesYou, owesDue: c.owesDue, helpDay: c.helpDay, rel: c.rel, knowTraits: c.knowTraits, knowsFame: c.knowsFame, age: c.age, jailed: c.jailed, role: c.role, name: c.name, kin: c.kin, kinRel: c.kinRel, talkLog: c.talkLog, engagedDay: c.engagedDay, shift: c.hiredAt != null ? c.shift : undefined, hiredAt: c.hiredAt }));
   return JSON.stringify({ schema: SV.SCHEMA, savedAt: Date.now(), S, cit, stolen: parked.filter(p => p.stolen).map(p => p.id), gangs: affiliations() }); }
 // save: commit through saves.js. Returns true/false; lastSaveResult = { ok, code, why } says exactly what happened.
@@ -439,7 +443,7 @@ export function checkSave(raw, partial) {
   if (!TY.o(d)) return { ok: false, code: 'structure', why: 'the save has no character in it', errors: ['the save must be a record'] };
   field(d, 'schema', 'i', ''); if (Number.isInteger(d.schema) && d.schema > SV.SCHEMA) return { ok: false, code: 'newer-schema', d, why: 'it was made by a newer version of VITA (save format ' + d.schema + '; this version reads up to ' + SV.SCHEMA + ')', errors: [] };
   const S = d.S; if (!TY.o(S)) return { ok: false, code: 'structure', why: 'the save has no character in it', errors: ['S must be a record'] };
-  field(d, 'savedAt', 'n_', ''); field(d, 'rev', 'i', ''); field(d, 'sid', 's', ''); field(d, 'cit', 'a_', ''); field(d, 'stolen', 'a_', ''); field(d, 'gangs', 'a_', '');
+  field(d, 'savedAt', 'n_', ''); field(d, 'rev', 'i', ''); if (Number.isInteger(d.rev) && (d.rev < 0 || d.rev > 1e9)) bad('rev', 'between 0 and 1e9'); field(d, 'sid', 's', ''); field(d, 'cit', 'a_', ''); field(d, 'stolen', 'a_', ''); field(d, 'gangs', 'a_', '');
   if (Number.isInteger(d.schema) && d.schema < 2) bad('schema', 'at least 2');
   for (const k in S_REQ) { if (S[k] === undefined) { if (!partial || k === 'name' || k === 'look' || k === 't') bad('S.' + k, 'present'); } else field(S, k, S_REQ[k], 'S.'); }
   for (const k in S_OPT) field(S, k, S_OPT[k], 'S.');
@@ -499,16 +503,17 @@ export function load(key) { lastLoadError = null; lastLoadResult = null;
     return finish(p.key, p.raw, p.r.d, 'Your latest save couldn\'t be read (' + r.why + '), so the newest backup was loaded. ' + kept, 'recovered'); }
   if (!p) return out(raw == null ? 'none' : 'unrecoverable', raw == null ? null : 'The latest save failed to start earlier in this session and there is no other backup to load.');
   if (p.key !== SAVE_KEY) { let note = 'The current save was missing, so the newest backup was loaded.';
-    if (raw != null && SV.skips().includes(SV.hash(raw))) { const k = SV.keepUnreadable(raw); note = 'Your latest save failed to start, so the newest backup was loaded. ' + (k.ok ? 'The save that failed was kept (Load game → Recovery).' : 'The save that failed could not be copied aside (' + k.why + ').'); }
-    else if (raw != null) note = 'A backup was more recent than the current save (it may have been written by another version of VITA), so the backup was loaded. The other save becomes the backup when you next save.';
-    return finish(p.key, p.raw, p.r.d, note, 'recovered'); }
+    let protect = null;
+    if (raw != null && SV.skips().includes(SV.hash(raw))) { const k = SV.keepUnreadable(raw); if (!k.ok) protect = 'failed'; note = 'Your latest save failed to start, so the newest backup was loaded. ' + (k.ok ? 'The save that failed was kept (Load game → Recovery).' : 'The save that failed could not be copied aside (' + k.why + '), so the game will not save over it until there is room (Load game → delete an old copy), or export this game.'); }
+    else if (raw != null) { const k = SV.archive(checkSave, raw); if (!k.ok) protect = 'valid'; note = 'A backup was more recent than the current save (it may have been written by another version of VITA), so the backup was loaded. ' + (k.ok ? 'The other save was kept under Earlier lives.' : 'The other save could not be kept aside (' + k.why + '), so the game will not save over it until there is room (Load game → delete an old copy).'); }
+    return finish(p.key, p.raw, p.r.d, note, 'recovered', false, protect); }
   return finish(p.key, p.raw, p.r.d, null, 'none'); }
-function finish(key, raw, d, note, code, trial) { const v = d.schema || 2, h = SV.hash(raw), rev = Number.isInteger(d.rev) ? d.rev : 0;
+function finish(key, raw, d, note, code, trial, protect) { const v = d.schema || 2, h = SV.hash(raw), rev = Number.isInteger(d.rev) ? d.rev : 0;
   try { migrate(d); } catch (e) { lastLoadError = 'That save couldn\'t be brought up to date (' + String(e && e.message || e).slice(0, 100) + '). Nothing was changed.'; lastLoadResult = { ok: false, code: 'migration', why: lastLoadError, key, hash: h }; return null; }
   lastLoadResult = { ok: false, code: 'apply', why: 'the save failed while it was being applied', key, hash: h, rev }; // replaced below when applying succeeds
   const s = applySave(d);
   if (v < SV.SCHEMA && !trial) SV.notePremig(raw, v, d.savedAt); // the record as it was is kept before the first commit replaces it
-  SV.adopt({ key, raw, rev, trial: !!trial });
+  SV.adopt({ key, raw, rev, trial: !!trial, protect });
   lastLoadError = note; lastLoadResult = { ok: true, code, why: note, key, hash: h, rev }; return s; }
 export function hasSave() { return SV.any(); }
 // save schema: 2 = every save before Phase 4 (no schema field); 3 = Phase 4 (savedAt, schema). Migrations only add what is missing.

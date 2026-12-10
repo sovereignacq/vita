@@ -355,6 +355,42 @@ for (const [label, fn, schema] of [['live build e584', 'save_live_e584.json', 3]
   if (liveCheck) check(`M ${label}: the live build accepts the re-committed record`, liveCheck(nm).ok);
   Sim.setState(S0); }
 
+// =====================================================================================================================
+// R: regressions for the independent review of 4.1A (added by the primary session; test-script change)
+section('R. review findings: a displaced main is never lost automatically; rev bound; non-finite repair; same-life promote');
+{ // R1 (F1): Continue skips a save that failed to start, the two recovery places are full -> the failed save is protected
+  resetAll(); Sim.setState(S0); adoptMain(); S0.money = 700; Sim.save(); S0.money = 701; Sim.save();
+  const failed = raw(SV.MAIN); store.set(SV.UNREAD, 'junk-1'); store.set(SV.UNREAD + '_x', 'junk-2'); SV.addSkip(SV.hash(failed));
+  const s = Sim.load(); check('R1a Continue loads the backup when the main failed to start', s && Sim.lastLoadResult.key === SV.PREV, JSON.stringify(Sim.lastLoadResult));
+  if (s) Sim.setState(s); const r1 = Sim.save(), r2 = Sim.save();
+  check('R1b with nowhere to keep it, saving refuses and the failed save stays the main save', !r1 && !r2 && raw(SV.MAIN) === failed, JSON.stringify(Sim.lastSaveResult));
+  store.delete(SV.UNREAD + '_x'); const r3 = Sim.save(); const kept = [...store.entries()].some(([k, v]) => k.startsWith(SV.UNREAD) && v === failed);
+  check('R1c once a place is free, the failed save is kept aside and the save goes through', r3 && kept, JSON.stringify(Sim.lastSaveResult));
+  Sim.save(); check('R1d a further commit does not lose it', [...store.entries()].some(([k, v]) => k.startsWith(SV.UNREAD) && v === failed)); ss.clear(); }
+{ // R2 (F1, second branch): a backup newer than a valid main, Earlier lives full -> the valid main is protected
+  resetAll(); Sim.setState(S0); adoptMain(); S0.money = 800; Sim.save(); const older = raw(SV.MAIN); S0.money = 801; Sim.save();
+  const newer = raw(SV.MAIN); store.set(SV.PREV, newer); store.set(SV.MAIN, older.replace(/^\{"rev":\d+/, '{"rev":0'));
+  const main = raw(SV.MAIN); for (let i = 0; i < SV.ARCH_MAX; i++) store.set('vita_archive_' + (1000 + i), textOf(life('Other ' + i)));
+  const s = Sim.load(); check('R2a Continue loads the newer backup', s && Sim.lastLoadResult.key === SV.PREV && s.money === 801, JSON.stringify(Sim.lastLoadResult));
+  if (s) Sim.setState(s); const r = Sim.save(); check('R2b Earlier lives full: saving refuses and the valid main is unchanged', !r && raw(SV.MAIN) === main && Sim.lastSaveResult.code === 'archive-full', JSON.stringify(Sim.lastSaveResult));
+  store.delete('vita_archive_1000'); const r2 = Sim.save(); check('R2c with room, the displaced main is kept under Earlier lives, then the save goes through', r2 && [...store.values()].includes(main), JSON.stringify(Sim.lastSaveResult)); }
+{ // R2' the same branch with room: kept at once
+  resetAll(); Sim.setState(S0); adoptMain(); S0.money = 900; Sim.save(); const older = raw(SV.MAIN); S0.money = 901; Sim.save();
+  store.set(SV.PREV, raw(SV.MAIN)); store.set(SV.MAIN, older.replace(/^\{"rev":\d+/, '{"rev":0')); const main = raw(SV.MAIN);
+  const s = Sim.load(); if (s) Sim.setState(s); check('R2d the displaced valid main is archived when it is replaced by a newer backup', [...store.entries()].some(([k, v]) => k.startsWith('vita_archive_') && v === main)); Sim.save();
+  check('R2e and survives the next commits', Sim.save() && [...store.values()].includes(main)); }
+// R3 (F4): rev is bounded
+check('R3 checkSave refuses rev 1e300', !Sim.checkSave(raw(SV.MAIN).replace(/^\{"rev":\d+/, '{"rev":1e300')).ok);
+{ // R4 (F3): one NaN no longer blocks every save; it is repaired and recorded
+  resetAll(); Sim.setState(S0); adoptMain(); const m0 = S0.money; S0.money = NaN; const k = Object.keys(S0.needs)[0]; S0.needs[k] = Infinity;
+  const ok = Sim.save(); check('R4 a NaN money and an infinite need are repaired before saving (money 0, need 50, repairs recorded)', ok && S0.money === 0 && S0.needs[k] === 50 && S0.repairs >= 2, JSON.stringify(Sim.lastSaveResult)); S0.money = m0; }
+{ // R5 (F2): loading a slot of the same life does not fill Earlier lives
+  resetAll(); Sim.setState(S0); adoptMain(); S0.money = 50; Sim.save(); SV.toSlot(1, Sim.checkSave);
+  const slotKey = [...store.keys()].find(k => k.startsWith('vita_slot')); let ok = !!slotKey;
+  for (let i = 0; i < 8 && ok; i++) { S0.money = 60 + i; Sim.save(); const r = SV.promote(slotKey, Sim.checkSave); ok = r.ok; if (!ok) console.log('   promote', JSON.stringify(r)); adoptMain(); }
+  const arch = [...store.keys()].filter(k => k.startsWith('vita_archive_')).length;
+  check('R5 eight same-life slot loads: all succeed, no Earlier life created, the displaced main is in the rolling backups', ok && arch === 0 && [...store.keys()].some(k => k.startsWith('vita_gen_')), 'archives ' + arch); }
+
 // summary (lib.mjs done() plus NOT RUN count)
 if (notRun) console.log(`\nNOT RUN: ${notRun} check group(s)`);
 const { done } = await import('./lib.mjs'); done();

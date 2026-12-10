@@ -58,7 +58,7 @@ export function storage() { // -> { ok, code, why }: none | unavailable | denied
   catch (e) { return fail(errCode(e), errCode(e) === 'quota' ? 'the browser\'s storage for this page is full' : null); } }
 
 // The page session: which commit this window is based on, and whether another window has moved past it.
-const session = { sid: newId(), base: 0, active: false, stale: null, trial: false, claim: null, premig: null, lastText: null, genAt: 0 };
+const session = { sid: newId(), base: 0, active: false, stale: null, trial: false, claim: null, premig: null, lastText: null, genAt: 0, protect: null };
 export const sessionInfo = () => ({ sid: session.sid, base: session.base, active: session.active, stale: session.stale, trial: session.trial });
 export const isStale = () => !!session.stale;
 
@@ -66,7 +66,7 @@ export const isStale = () => !!session.stale;
 let meta = null;
 export function getMeta() { try { meta = JSON.parse(get(META) || 'null') || {}; } catch (e) { meta = {}; } if (!meta || typeof meta !== 'object' || Array.isArray(meta)) meta = {}; return meta; }
 function putMeta() { try { LS().setItem(META, JSON.stringify(meta)); return true; } catch (e) { return false; } }
-export function noteError(why, code) { getMeta(); meta.lastErr = { at: Date.now(), why, code: code || null }; putMeta(); }
+export function noteError(why, code) { getMeta(); meta.lastErr = { at: Date.now(), why, code: code || null, sid: session.sid }; putMeta(); }
 
 let CHK = null; // sim.js checkSave, remembered from the last call that passed it
 const valid = raw => { if (raw == null) return false; if (CHK) return CHK(raw).ok; try { const d = JSON.parse(raw); return !!(d && d.S && typeof d.S === 'object'); } catch (e) { return false; } };
@@ -93,8 +93,11 @@ function put(k, text, evict = true) { let plan = null; lastEvicted = []; const r
       if (!plan) { plan = evictable(k); const old = get(k), need = Math.max(1, text.length - (old == null ? -k.length : old.length)), can = plan.reduce((s, x) => s + x.size, 0); if (can < need) return fail('quota'); }
       const x = plan.shift(); if (!x) { undo(); return fail('quota'); } removed.push(x); del(x.key); lastEvicted.push(x.key); continue; }
     if (lastEvicted.length) { getMeta(); meta.evicted = { at: Date.now(), keys: lastEvicted.slice() }; putMeta(); }
-    return get(k) === text ? null : fail('readback'); } }
+    if (get(k) === text) return null; undo(); return fail('readback'); } }
 
+// copy a record into the rolling generations (a free one, else the oldest); verified. -> key or null
+function toGen(text, evict = true) { const ring = Array.from({ length: GENS }, (_, i) => GEN + i); for (const k of ring) if (get(k) === text) return k;
+  const free = ring.find(k => get(k) == null) || ring.sort((a, b) => savedAtOf(get(a)) - savedAtOf(get(b)))[0]; return put(free, text, evict) ? null : free; }
 // ---------- Commit ----------
 // -> { ok, code, why, rev }. text is the whole save from sim.js serialize(); check is sim.js checkSave.
 export function writeMain(text, check, info = {}) { CHK = check; const now = Date.now();
@@ -105,6 +108,9 @@ export function writeMain(text, check, info = {}) { CHK = check; const now = Dat
   if (r.d.rev !== undefined || r.d.sid !== undefined) { const { rev: _r, sid: _s, ...bare } = r.d; text = JSON.stringify(bare); } // a stored record being re-committed (promote, import)
   if (text[0] !== '{') return done(fail('invalid'));
   const cur = get(MAIN); let curOk = false;
+  if (session.protect && cur != null && hash(cur) === session.protect.h) { const k = session.protect.failed ? keepUnreadable(cur) : archive(check, cur);
+    if (!k.ok) return done(fail(k.code === 'archive-full' || k.code === 'unread-full' ? k.code : k.code || 'quota', 'the save this one replaces could not be kept anywhere else (' + k.why + '); nothing was overwritten. Free a place in Load game, or export this game'));
+    session.protect = null; }
   if (cur != null) {
     if (cur === session.lastText) curOk = true; // what this window committed last: known good
     else { const c = check(cur), claimed = session.claim && session.claim === hash(cur);
@@ -115,7 +121,7 @@ export function writeMain(text, check, info = {}) { CHK = check; const now = Dat
   // a save in an older format is kept once, as it was, before anything replaces it
   if (session.premig && !session.premig.done) { const p = session.premig; if (get(p.key) !== p.raw) { const e = put(p.key, p.raw); if (e) return done(fail(e.code, 'the copy of your save from before the update could not be kept (' + e.why + '); nothing was overwritten')); } p.done = true; }
   if (curOk) { const e = put(PREV, cur); if (e) return done(fail(e.code, 'the backup of the previous save could not be written (' + e.why + '); nothing was overwritten'));
-    if (now - session.genAt > GEN_EVERY) { session.genAt = now; const ring = Array.from({ length: GENS }, (_, i) => GEN + i); const free = ring.find(k => get(k) == null) || ring.sort((a, b) => savedAtOf(get(a)) - savedAtOf(get(b)))[0]; put(free, cur, false); } }
+    if (now - session.genAt > GEN_EVERY) { session.genAt = now; toGen(cur, false); } }
   const revNo = Math.max(+get(REVKEY) || 0, env(cur).rev, session.base) + 1;
   const out = '{"rev":' + revNo + ',"sid":"' + session.sid + '",' + text.slice(1);
   const e = put(MAIN, out);
@@ -133,7 +139,8 @@ function askPersist() { try { if (meta.persistAsked) return; const st = globalTh
 // save on purpose (the player chose it): that exact main record is "claimed", so it is not taken for another window's work.
 export function adopt(o) { const cur = get(MAIN); session.active = true; session.stale = null; session.trial = !!o.trial;
   session.base = Math.max(o.rev || 0, o.key === MAIN ? 0 : env(cur).rev); session.lastText = o.key === MAIN ? o.raw : null;
-  session.claim = o.key !== MAIN && cur != null ? hash(cur) : null; }
+  session.claim = o.key !== MAIN && cur != null ? hash(cur) : null;
+  session.protect = o.protect && cur != null ? { h: hash(cur), failed: o.protect === 'failed' } : null; }
 // a save in an older format is copied once (vita_premig_<schema>_<time>) before the first commit replaces it
 export function notePremig(raw, schema, savedAt) { session.premig = { key: PREMIG + schema + '_' + (savedAt || hash(raw)), raw, done: false }; }
 // another window wrote the main save (storage event, or this window became visible again)
@@ -196,7 +203,10 @@ export function setAside(check) { const cur = get(MAIN); if (cur == null) { sess
   const a = archive(check, cur); if (!a.ok) return a; session.claim = hash(cur); session.stale = null; session.base = Math.max(session.base, env(cur).rev); return a; }
 // put a chosen save back as the main one; the main save it replaces is set aside first, never dropped
 export function promote(key, check) { CHK = check; const raw = get(key); const r = check(raw); if (!r.ok) return fail(r.code === 'newer-schema' ? 'newer-schema' : 'invalid', r.why);
-  if (key === MAIN) return { ok: true }; const a = setAside(check); if (!a.ok) return a;
+  if (key === MAIN) return { ok: true }; const cur = get(MAIN), c = cur != null ? check(cur) : null;
+  const same = c && c.ok && r.d.S.lifeId && c.d.S.lifeId === r.d.S.lifeId; let a = null;
+  if (same) { const g = toGen(cur); if (g) { a = { ok: true, key: g, gen: true }; session.claim = hash(cur); session.stale = null; session.base = Math.max(session.base, env(cur).rev); } }
+  if (!a) { a = setAside(check); if (!a.ok) return a; }
   const w = writeMain(raw, check, { name: r.d.S.name, gameT: r.d.S.t, lifeId: r.d.S.lifeId }); return w.ok ? { ...w, archived: a.key } : w; }
 // Keep an unreadable record aside with a verified write: vita_save_v2_unreadable first, then one more different copy.
 // Never replaces a different kept copy. -> { ok, key } or { ok:false, code, why }

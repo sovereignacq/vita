@@ -364,7 +364,7 @@ function closeAll() { closePanel(); $('phone').classList.add('hide'); $('sheet')
 let menuPause = false, leaving = false;
 const ago = ms => { if (!ms) return 'unknown time'; const s = Math.round((Date.now() - ms) / 1000); return s < 60 ? s + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : new Date(ms).toLocaleString(); };
 const gameWhen = t => { const d = Sim.dateOf(t); return `${d.wname.slice(0, 3)} ${d.mname.slice(0, 3)} ${d.dom}, ${Sim.clockText(t)}`; };
-function saveStatusHtml() { const m = SV.getMeta(), st = SV.storage(), stale = SV.sessionInfo().stale, err = Sim.lastSaveError || (m.lastErr && (!m.lastOk || m.lastErr.at > m.lastOk) ? m.lastErr.why : null);
+function saveStatusHtml() { const m = SV.getMeta(), st = SV.storage(), stale = SV.sessionInfo().stale, err = Sim.lastSaveError || (m.lastErr && (!m.lastErr.sid || m.lastErr.sid === SV.sessionInfo().sid) && (!m.lastOk || m.lastErr.at > m.lastOk) ? m.lastErr.why : null);
   const backups = SV.list(Sim.checkSave).filter(x => x.ok && x.kind !== 'main').length;
   const status = stale ? 'Not saving: this life was saved in another window' + (stale.savedAt ? ' at ' + new Date(stale.savedAt).toLocaleTimeString() : '') + ', so this window is out of date' : !st.ok ? 'Not saving: ' + st.why : err ? 'Last save failed: ' + err : 'Saving normally in this browser';
   return `<dl class="sv"><dt>Character</dt><dd>${esc(S.name)}</dd><dt>In game</dt><dd>${esc(gameWhen(S.t))}</dd>
