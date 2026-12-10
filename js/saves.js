@@ -114,7 +114,7 @@ export function writeMain(text, check, info = {}) { CHK = check; const now = Dat
   if (text[0] !== '{') return done(fail('invalid'));
   const cur = get(MAIN); let curOk = false;
   if (session.protect && cur != null && hash(cur) === session.protect.h) { const elsewhere = keys().some(x => x !== MAIN && x !== PREV && x !== STAGED && get(x) === cur);
-    const k = elsewhere ? { ok: true } : session.protect.failed ? keepUnreadable(cur) : archive(check, cur);
+    const k = elsewhere ? { ok: true } : session.protect.failed ? keepUnreadable(cur) : archive(check, cur, session.protect.next);
     if (!k.ok) return done(fail(k.code === 'archive-full' || k.code === 'unread-full' ? k.code : k.code || 'quota', 'the save this one replaces could not be kept anywhere else (' + k.why + '); nothing was overwritten. Free a place in Load game, or export this game'));
     session.protect = null; }
   if (cur != null) {
@@ -147,7 +147,7 @@ export function adopt(o) { const cur = get(MAIN); session.active = true; session
   const auto = o.key === MAIN || o.key === PREV || String(o.key).startsWith(GEN);
   session.base = Math.max(auto ? Math.min(o.rev || 0, REV_MAX) : 0, o.key === MAIN ? 0 : Math.min(env(cur).rev, REV_MAX)); session.lastText = o.key === MAIN ? o.raw : null;
   session.claim = o.key !== MAIN && cur != null ? hash(cur) : null;
-  session.protect = o.protect && cur != null ? { h: hash(cur), failed: o.protect === 'failed' } : null; }
+  session.protect = o.protect && cur != null ? { h: hash(cur), failed: o.protect === 'failed', next: o.raw != null ? lifeOf(o.raw) : null } : null; }
 // a save in an older format is copied once (vita_premig_<schema>_<time>) before the first commit replaces it
 export function notePremig(raw, schema, savedAt) { session.premig = { key: PREMIG + schema + '_' + (savedAt || hash(raw)), raw, done: false }; }
 // another window wrote the main save (storage event, or this window became visible again)

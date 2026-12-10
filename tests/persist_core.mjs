@@ -370,10 +370,10 @@ section('R. review findings: a displaced main is never lost automatically; rev b
 { // R2 (F1, second branch): a backup newer than a valid main, Earlier lives full -> the valid main is protected
   resetAll(); Sim.setState(S0); adoptMain(); S0.money = 800; Sim.save(); const older = raw(SV.MAIN); S0.money = 801; Sim.save();
   const newer = raw(SV.MAIN); store.set(SV.PREV, newer); store.set(SV.MAIN, older.replace(/^\{"rev":\d+/, '{"rev":0'));
-  const main = raw(SV.MAIN); for (let i = 0; i < SV.ARCH_MAX; i++) store.set('vita_archive_' + (1000 + i), textOf(life('Other ' + i)));
+  const main = raw(SV.MAIN); for (let i = 0; i < SV.KEEP_MAX; i++) { const d = J(main); d.S.money = 5000 + i; store.set('vita_archive_' + (1000 + i), JSON.stringify(d)); } // DEC-007: this life's kept saves are full
   const s = Sim.load(); check('R2a Continue loads the newer backup', s && Sim.lastLoadResult.key === SV.PREV && s.money === 801, JSON.stringify(Sim.lastLoadResult));
-  if (s) Sim.setState(s); const r = Sim.save(); check('R2b Earlier lives full: saving refuses and the valid main is unchanged', !r && raw(SV.MAIN) === main && Sim.lastSaveResult.code === 'archive-full', JSON.stringify(Sim.lastSaveResult));
-  store.delete('vita_archive_1000'); const r2 = Sim.save(); check('R2c with room, the displaced main is kept under Earlier lives, then the save goes through', r2 && [...store.values()].includes(main), JSON.stringify(Sim.lastSaveResult)); }
+  if (s) Sim.setState(s); const r = Sim.save(); check('R2b kept saves of this life full: saving refuses and the valid main is unchanged', !r && raw(SV.MAIN) === main && Sim.lastSaveResult.code === 'keep-full', JSON.stringify(Sim.lastSaveResult));
+  store.delete('vita_archive_1000'); const r2 = Sim.save(); check('R2c with room, the displaced main is kept (Kept progress), then the save goes through', r2 && [...store.values()].includes(main), JSON.stringify(Sim.lastSaveResult)); }
 { // R2' the same branch with room: kept at once
   resetAll(); Sim.setState(S0); adoptMain(); S0.money = 900; Sim.save(); const older = raw(SV.MAIN); S0.money = 901; Sim.save();
   store.set(SV.PREV, raw(SV.MAIN)); store.set(SV.MAIN, older.replace(/^\{"rev":\d+/, '{"rev":0')); const main = raw(SV.MAIN);

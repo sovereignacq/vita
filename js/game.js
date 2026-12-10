@@ -116,7 +116,7 @@ let camShow = null, envHour = null;
 // Recovery; one made by a newer version is kept unchanged). If that copy can't be made, nothing starts.
 $('bNew').onclick = () => { const cur = SV.list(Sim.checkSave).find(x => x.kind === 'main'); const go = () => { closePanel(); $('title').classList.add('hide'); startIntake(); };
   if (!cur) return go();
-  const keep = () => { const r = SV.setAside(Sim.checkSave); if (r.ok) return go(); if (r.code === 'archive-full') return archiveFull(() => $('bNew').onclick());
+  const keep = () => { const r = SV.setAside(Sim.checkSave); if (r.ok) return go(); if (r.code === 'archive-full' || r.code === 'keep-full') return archiveFull(() => $('bNew').onclick(), r.code);
     panel('Couldn\'t keep the current save', r.why + '. Nothing was changed and no new life was started. Export it first, or make room under Load game.', [{ label: 'Export it', fn: () => exportMenu(SV.read(SV.MAIN), cur.name || 'save') }, { label: 'Load game', fn: () => loadMenu() }, { label: 'Cancel', fn: closePanel }]); over(); };
   panel('Start a new life?', cur.ok ? `${cur.name}'s life (${gameWhen(cur.gameT)}) will be kept under Load game → Earlier life.` : cur.code === 'newer-schema' ? `The save made by a newer version of VITA${cur.name ? ' (' + cur.name + ')' : ''} will be kept, unchanged, under Load game → Earlier life.` : 'The current save can\'t be read. It will be kept under Load game → Recovery.',
     [{ label: 'Start a new life', fn: keep }, { label: 'Cancel', fn: closePanel }]); over(); };
@@ -144,7 +144,7 @@ function importTrial() { const failed = why => { SV.discardStaged(); try { sessi
 function importCommit() { const r = SV.commitImport(Sim.checkSave);
   if (r.ok) { holdMenu(); return panel('Imported', `${S.name} is now your current save.` + (r.archivedName ? ` ${r.archivedName}'s life is kept under Load game → Earlier lives.` : r.archived ? ' The save it replaced is kept under Load game.' : ''), [{ label: 'Continue', fn: resume }]); }
   holdMenu(); panel('The import isn\'t saved yet', r.why + '. Your current save was not changed. You are playing the imported game, but it is not saved in this browser until this works.', [
-    ...(r.code === 'archive-full' ? [{ label: 'Make room under Earlier lives', fn: () => archiveFull(importCommit) }] : []),
+    ...(r.code === 'archive-full' || r.code === 'keep-full' ? [{ label: 'Make room', fn: () => archiveFull(importCommit, r.code) }] : []),
     { label: 'Try again', fn: importCommit }, { label: 'Export this game', fn: () => exportMenu() },
     { label: 'Back to the title (the import is not kept)', fn: () => { SV.discardStaged(); leaving = true; location.reload(); } }]); }
 $('bHelp').onclick = () => showHelp();
@@ -486,7 +486,7 @@ function diagMenu(tab) { const row = (k, v) => `<dt>${esc(k)}</dt><dd>${esc(Stri
       ${row('This window', 'based on revision ' + ses.base + (ses.stale ? ' · out of date (another window saved revision ' + ses.stale.rev + ')' : '') + (ses.trial ? ' · import being tried' : ''))}
       ${row('Last save (this session)', sr ? (sr.ok ? 'ok, revision ' + sr.rev : sr.code + ': ' + sr.why) : 'none yet')}${row('Last load (this session)', lr ? lr.code + (lr.why ? ': ' + lr.why : '') : 'none')}
       ${row('Last good save', m.lastOk ? new Date(m.lastOk).toLocaleString() : 'never')}${row('Last error', m.lastErr ? (m.lastErr.code ? m.lastErr.code + ': ' : '') + m.lastErr.why + ' (' + new Date(m.lastErr.at).toLocaleTimeString() + ')' : 'none')}
-      ${row('This life', grp(0))}${row('Slots', grp(1))}${row('Earlier lives', L.filter(x => x.kind === 'archive').length + ' of ' + SV.ARCH_MAX)}${row('Recovery', grp(3))}
+      ${row('This life', grp(0))}${row('Slots', grp(1))}${row('Earlier lives', new Set(L.filter(x => x.kind === 'archive' && !x.kept).map(x => x.life)).size + ' of ' + SV.ARCH_MAX)}${(u => row('Storage used', Math.round(u.used / 1000) + ' of about ' + Math.round(u.budget / 1000) + ' thousand characters (' + Math.round(u.share * 100) + '%)'))(SV.usage())}${row('Recovery', grp(3))}
       ${m.evicted ? row('Removed to make room', m.evicted.keys.join(', ') + ' (' + new Date(m.evicted.at).toLocaleString() + ')') : ''}${row('Saves in storage', (L.reduce((s, x) => s + (x.bytes || 0), 0) / 1024).toFixed(0) + ' KB')}
       <dt>Browser storage</dt><dd id="svEst">checking…</dd>${row('Migrations recorded', (S.migrated || []).map(x => x.v).join(', ') || 'none')}</dl>`;
     setTimeout(() => { const el = document.getElementById('svEst'), ns = navigator.storage; if (!el) return; if (!ns || !ns.estimate) { el.textContent = 'not reported by this browser'; return; }
@@ -530,7 +530,7 @@ function stalePanel() { const st = SV.sessionInfo().stale || {}; holdMenu(); $('
     { label: 'Stay (nothing in this window is saved)', fn: resume }]); }
 function keepStale() { let r; try { r = SV.archive(Sim.checkSave, Sim.serialize()); } catch (e) { r = { ok: false, why: String(e && e.message || e) }; }
   if (r.ok) return panel('Kept', 'This window\'s game is kept under Load game → Earlier lives.', [{ label: 'Load the newer save', fn: reloadNewest }, { label: 'Stay', fn: resume }]);
-  if (r.code === 'archive-full') return archiveFull(keepStale);
+  if (r.code === 'archive-full' || r.code === 'keep-full') return archiveFull(keepStale, r.code);
   notify('Couldn\'t keep it: ' + r.why + '. Export it instead.', 'warn'); stalePanel(); }
 function slotMenu() { const L = SV.list(Sim.checkSave).filter(x => x.kind === 'slot');
   panel('Save to a slot', 'A slot keeps a copy until you overwrite it. Automatic saves never touch slots.', L.map((x, i) => ({ label: x.label + (x.empty ? ' — empty' : x.ok ? ' — ' + x.name : ' — unreadable'), right: x.ok ? gameWhen(x.gameT) : '',
@@ -543,9 +543,9 @@ function slotMenu() { const L = SV.list(Sim.checkSave).filter(x => x.kind === 's
 const LOAD_GROUPS = ['This life', 'Slots', 'Earlier lives', 'Recovery'];
 const rowText = x => x.ok ? `${x.label}: ${x.name}` : x.code === 'newer-schema' ? `${x.label}: ${x.name || 'a save'} (newer version of VITA)` : `${x.label}: can't be read`;
 const rowRight = x => x.ok ? `${x.gameT != null ? gameWhen(x.gameT) + ' · ' : ''}${x.savedAt ? 'saved ' + ago(x.savedAt) : 'older save'}${x.schema < 3 ? ' · older format' : ''}` : x.code === 'newer-schema' ? 'this version can\'t load it' : 'tap to export it';
-function loadMenu() { const L = SV.list(Sim.checkSave).filter(x => !x.empty); let html = '';
+function loadMenu() { const L = SV.list(Sim.checkSave).filter(x => !x.empty); const u = SV.usage(); let html = `<p class="sub" style="margin:4px 0">Storage used in this browser: about ${Math.round(u.used / 1000)}k of ${Math.round(u.budget / 1000)}k characters (${Math.round(u.share * 100)}%). Exported codes and files are kept outside the browser.</p>`;
   for (let g = 0; g < LOAD_GROUPS.length; g++) { const rows = L.filter(x => x.group === g); if (!rows.length) continue;
-    html += `<p class="sub" style="margin:10px 0 4px">${LOAD_GROUPS[g]}${g === 2 ? ` (${rows.length} of ${SV.ARCH_MAX})` : ''}</p>` + rows.map(x => { const i = L.indexOf(x);
+    html += `<p class="sub" style="margin:10px 0 4px">${LOAD_GROUPS[g]}${g === 2 ? ` (${new Set(rows.filter(x => x.kind === 'archive').map(x => x.life)).size} of ${SV.ARCH_MAX} lives)` : ''}</p>` + rows.map(x => { const i = L.indexOf(x);
       return `<div class="opts" style="grid-template-columns:1fr auto;margin-bottom:6px"><button data-r="${i}" ${x.ok || x.code !== 'newer-schema' ? '' : 'disabled'}>${esc(rowText(x))}<span>${esc(rowRight(x))}</span></button>${x.deletable ? `<button class="ghost" data-del="${i}" style="padding:4px 10px">Delete…</button>` : '<span></span>'}</div>`; }).join(''); }
   panel('Load game', L.length ? 'The current save is never lost by loading another: it is kept as an earlier life.' : 'There are no saves in this browser.', [{ label: 'Back', fn: back }],
     html + (L.some(x => x.ok && x.schema < 3) ? '<p class="sub" style="font-size:12px">“Older format” saves load normally; they are brought up to date when loaded (the original is kept as “Before update”).</p>' : '') + (L.some(x => x.code === 'newer-schema') ? '<p class="sub" style="font-size:12px">A save made by a newer version of VITA is kept unchanged; this version can\'t load it.</p>' : ''));
@@ -557,13 +557,13 @@ function confirmDelete(x, after) { const what = x.ok || x.name ? `${x.label}: ${
     { label: 'Delete for good', fn: () => { const r = SV.remove(x.key); tell(r.ok ? 'Deleted.' : 'Couldn\'t delete it: ' + r.why + '.', after); if (mode === 'play') after(); } },
     { label: 'Cancel', fn: after }]); over(); }
 // at the cap of earlier lives the player chooses what to export or delete; then the action that needed room runs again
-function archiveFull(retry) { const L = SV.list(Sim.checkSave).filter(x => x.kind === 'archive');
-  panel('Earlier lives are full', `This browser keeps up to ${SV.ARCH_MAX} earlier lives. Export or delete one you no longer need to make room. Nothing is deleted without your say.`,
-    L.map(x => ({ label: rowText(x), right: rowRight(x), fn: () => panel(rowText(x), 'What should happen to this earlier life?', [{ label: 'Export it', fn: () => exportMenu(SV.read(x.key), rowText(x)) }, { label: 'Delete it…', fn: () => confirmDelete(x, () => archiveFull(retry)) }, { label: 'Back', fn: () => archiveFull(retry) }]) })).concat([
-      { label: 'Try again', disabled: L.length >= SV.ARCH_MAX, fn: retry }, { label: 'Cancel', fn: back }])); over(); }
+function archiveFull(retry, code) { const kept = code === 'keep-full', all = SV.list(Sim.checkSave), L = all.filter(x => x.kind === 'archive' && !!x.kept === kept); // DEC-007: other lives, or this life's kept saves
+  panel(kept ? 'Kept saves of this life are full' : 'Earlier lives are full', kept ? `This browser keeps up to ${SV.KEEP_MAX} earlier saves of the same life. Export or delete one you no longer need to make room. Nothing is deleted without your say.` : `This browser keeps up to ${SV.ARCH_MAX} earlier lives (other characters). Export or delete one you no longer need to make room. Nothing is deleted without your say.`,
+    L.map(x => ({ label: rowText(x), right: rowRight(x), fn: () => panel(rowText(x), kept ? 'What should happen to this kept save?' : 'What should happen to this earlier life?', [{ label: 'Export it', fn: () => exportMenu(SV.read(x.key), rowText(x)) }, { label: 'Delete it…', fn: () => confirmDelete(x, () => archiveFull(retry, code)) }, { label: 'Back', fn: () => archiveFull(retry, code) }]) })).concat([
+      { label: 'Try again', fn: retry }, { label: 'Cancel', fn: back }])); over(); }
 function chooseLoad(x) { const go = () => { if (x.role === 'staged') { try { sessionStorage.setItem('vita_import_trial', '1'); } catch (e) {} leaving = true; return location.reload(); }
     const r = x.kind === 'main' ? { ok: true } : SV.promote(x.key, Sim.checkSave);
-    if (!r.ok) { if (r.code === 'archive-full') return archiveFull(() => chooseLoad(x)); if (r.code === 'conflict') return stalePanel(); return tell('Couldn\'t load: ' + r.why + '. Nothing was changed.'); }
+    if (!r.ok) { if (r.code === 'archive-full' || r.code === 'keep-full') return archiveFull(() => chooseLoad(x), r.code); if (r.code === 'conflict') return stalePanel(); return tell('Couldn\'t load: ' + r.why + '. Nothing was changed.'); }
     try { sessionStorage.setItem('vita_auto', '1'); } catch (e) {} leaving = true; location.reload(); };
   if (mode !== 'play') return go();
   panel('Load ' + x.name + '?', 'Your current game is saved first and kept, so you can come back to it from Load game.', [{ label: 'Load', fn: () => guardedExit('load', go) }, { label: 'Back', fn: loadMenu }]); }
