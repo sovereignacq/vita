@@ -84,6 +84,7 @@ function evictable(k) { const prev = get(PREV), prevOk = valid(prev), prevAt = p
 // Write one key and read it back. On a full store: work out first whether removing every redundant generation could make
 // room (needed ≈ new length − current length of this key, in characters); if not, nothing is deleted and the write fails.
 // -> null on success, or { code, why, evicted }
+export const REV_MAX = 1e9;
 let lastEvicted = [];
 function put(k, text, evict = true) { let plan = null; lastEvicted = []; const removed = [];
   // the write failed even after evicting: put back what was removed, so nothing is lost for a write that cannot succeed
@@ -108,7 +109,8 @@ export function writeMain(text, check, info = {}) { CHK = check; const now = Dat
   if (r.d.rev !== undefined || r.d.sid !== undefined) { const { rev: _r, sid: _s, ...bare } = r.d; text = JSON.stringify(bare); } // a stored record being re-committed (promote, import)
   if (text[0] !== '{') return done(fail('invalid'));
   const cur = get(MAIN); let curOk = false;
-  if (session.protect && cur != null && hash(cur) === session.protect.h) { const k = session.protect.failed ? keepUnreadable(cur) : archive(check, cur);
+  if (session.protect && cur != null && hash(cur) === session.protect.h) { const elsewhere = keys().some(x => x !== MAIN && x !== PREV && x !== STAGED && get(x) === cur);
+    const k = elsewhere ? { ok: true } : session.protect.failed ? keepUnreadable(cur) : archive(check, cur);
     if (!k.ok) return done(fail(k.code === 'archive-full' || k.code === 'unread-full' ? k.code : k.code || 'quota', 'the save this one replaces could not be kept anywhere else (' + k.why + '); nothing was overwritten. Free a place in Load game, or export this game'));
     session.protect = null; }
   if (cur != null) {
@@ -122,7 +124,7 @@ export function writeMain(text, check, info = {}) { CHK = check; const now = Dat
   if (session.premig && !session.premig.done) { const p = session.premig; if (get(p.key) !== p.raw) { const e = put(p.key, p.raw); if (e) return done(fail(e.code, 'the copy of your save from before the update could not be kept (' + e.why + '); nothing was overwritten')); } p.done = true; }
   if (curOk) { const e = put(PREV, cur); if (e) return done(fail(e.code, 'the backup of the previous save could not be written (' + e.why + '); nothing was overwritten'));
     if (now - session.genAt > GEN_EVERY) { session.genAt = now; toGen(cur, false); } }
-  const revNo = Math.max(+get(REVKEY) || 0, env(cur).rev, session.base) + 1;
+  const revNo = Math.min(REV_MAX, Math.max(Math.min(+get(REVKEY) || 0, REV_MAX - 1), Math.min(env(cur).rev, REV_MAX - 1), Math.min(session.base, REV_MAX - 1)) + 1);
   const out = '{"rev":' + revNo + ',"sid":"' + session.sid + '",' + text.slice(1);
   const e = put(MAIN, out);
   if (e) { if (e.code === 'readback' && cur != null && curOk) { try { LS().setItem(MAIN, cur); } catch (er) {} } return done(fail(e.code, e.why)); }
@@ -138,7 +140,8 @@ function askPersist() { try { if (meta.persistAsked) return; const st = globalTh
 // A load tells the session what it is based on. Loading anything but the main save means this window will replace the main
 // save on purpose (the player chose it): that exact main record is "claimed", so it is not taken for another window's work.
 export function adopt(o) { const cur = get(MAIN); session.active = true; session.stale = null; session.trial = !!o.trial;
-  session.base = Math.max(o.rev || 0, o.key === MAIN ? 0 : env(cur).rev); session.lastText = o.key === MAIN ? o.raw : null;
+  const auto = o.key === MAIN || o.key === PREV || String(o.key).startsWith(GEN);
+  session.base = Math.max(auto ? Math.min(o.rev || 0, REV_MAX) : 0, o.key === MAIN ? 0 : Math.min(env(cur).rev, REV_MAX)); session.lastText = o.key === MAIN ? o.raw : null;
   session.claim = o.key !== MAIN && cur != null ? hash(cur) : null;
   session.protect = o.protect && cur != null ? { h: hash(cur), failed: o.protect === 'failed' } : null; }
 // a save in an older format is copied once (vita_premig_<schema>_<time>) before the first commit replaces it
@@ -203,10 +206,7 @@ export function setAside(check) { const cur = get(MAIN); if (cur == null) { sess
   const a = archive(check, cur); if (!a.ok) return a; session.claim = hash(cur); session.stale = null; session.base = Math.max(session.base, env(cur).rev); return a; }
 // put a chosen save back as the main one; the main save it replaces is set aside first, never dropped
 export function promote(key, check) { CHK = check; const raw = get(key); const r = check(raw); if (!r.ok) return fail(r.code === 'newer-schema' ? 'newer-schema' : 'invalid', r.why);
-  if (key === MAIN) return { ok: true }; const cur = get(MAIN), c = cur != null ? check(cur) : null;
-  const same = c && c.ok && r.d.S.lifeId && c.d.S.lifeId === r.d.S.lifeId; let a = null;
-  if (same) { const g = toGen(cur); if (g) { a = { ok: true, key: g, gen: true }; session.claim = hash(cur); session.stale = null; session.base = Math.max(session.base, env(cur).rev); } }
-  if (!a) { a = setAside(check); if (!a.ok) return a; }
+  if (key === MAIN) return { ok: true }; const a = setAside(check); if (!a.ok) return a; // kept until the player deletes it
   const w = writeMain(raw, check, { name: r.d.S.name, gameT: r.d.S.t, lifeId: r.d.S.lifeId }); return w.ok ? { ...w, archived: a.key } : w; }
 // Keep an unreadable record aside with a verified write: vita_save_v2_unreadable first, then one more different copy.
 // Never replaces a different kept copy. -> { ok, key } or { ok:false, code, why }

@@ -395,8 +395,10 @@ function storyProgression(day) {
 // ---------- Save ----------
 // serialize: the whole game as one record (the in-memory state; export uses it too, so an export never depends on storage)
 // numbers that went NaN/Infinity somewhere would make every save fail validation: repair them (0, needs 50) and record it
-function repairNumbers() { let n = 0; const fix = (o, k, v) => { if (typeof o[k] === 'number' && !isFinite(o[k])) { o[k] = v; n++; } };
-  fix(S, 'money', 0); fix(S, 't', 0); for (const g of ['needs', 'stats', 'skills', 'skillXp', 'skillPeak', 'statTrained', 'skillUsed']) if (S[g] && typeof S[g] === 'object') for (const k in S[g]) fix(S[g], k, g === 'needs' ? 50 : 0);
+function repairNumbers() { let n = 0; const seen = new Set();
+  const walk = (o, needs) => { if (!o || typeof o !== 'object' || seen.has(o)) return; seen.add(o);
+    for (const k of Object.keys(o)) { const v = o[k]; if (typeof v === 'number') { if (!isFinite(v)) { o[k] = needs ? 50 : 0; n++; } } else if (v && typeof v === 'object') walk(v, o === S && k === 'needs'); } };
+  walk(S, false);
   if (n) { S.repairs = (S.repairs || 0) + n; console.warn('[VITA save] repaired ' + n + ' non-finite number(s) before saving'); } }
 export function serialize() { if (typeof S.lifeId !== 'string') S.lifeId = SV.newId(); repairNumbers();
   const cit = citizens.filter(c => c.met || c.status !== 'single' || !c.alive || c.grudge || c.touched).map(c => ({ id: c.id, touched: c.touched, health: c.health, inv: c.inv, down: c.down, duty: c.duty, deadDay: c.deadDay, hurt: c.hurt, hurtT: c.hurtT, hurtN: c.hurtN, injured: c.injured, shot: c.shot, aff: c.aff, trust: c.trust, met: c.met, num: c.num, mem: c.mem, status: c.status, partner: c.partner, alive: c.alive, grudge: c.grudge, home: c.home, work: c.work, job: c.job, spark: c.spark, datingYou: c.datingYou, owed: c.owed, owesYou: c.owesYou, owesDue: c.owesDue, helpDay: c.helpDay, rel: c.rel, knowTraits: c.knowTraits, knowsFame: c.knowsFame, age: c.age, jailed: c.jailed, role: c.role, name: c.name, kin: c.kin, kinRel: c.kinRel, talkLog: c.talkLog, engagedDay: c.engagedDay, shift: c.hiredAt != null ? c.shift : undefined, hiredAt: c.hiredAt }));
@@ -443,7 +445,7 @@ export function checkSave(raw, partial) {
   if (!TY.o(d)) return { ok: false, code: 'structure', why: 'the save has no character in it', errors: ['the save must be a record'] };
   field(d, 'schema', 'i', ''); if (Number.isInteger(d.schema) && d.schema > SV.SCHEMA) return { ok: false, code: 'newer-schema', d, why: 'it was made by a newer version of VITA (save format ' + d.schema + '; this version reads up to ' + SV.SCHEMA + ')', errors: [] };
   const S = d.S; if (!TY.o(S)) return { ok: false, code: 'structure', why: 'the save has no character in it', errors: ['S must be a record'] };
-  field(d, 'savedAt', 'n_', ''); field(d, 'rev', 'i', ''); if (Number.isInteger(d.rev) && (d.rev < 0 || d.rev > 1e9)) bad('rev', 'between 0 and 1e9'); field(d, 'sid', 's', ''); field(d, 'cit', 'a_', ''); field(d, 'stolen', 'a_', ''); field(d, 'gangs', 'a_', '');
+  field(d, 'savedAt', 'n_', ''); field(d, 'rev', 'i', ''); if (Number.isInteger(d.rev) && (d.rev < 0 || d.rev > SV.REV_MAX)) bad('rev', 'between 0 and 1e9'); field(d, 'sid', 's', ''); field(d, 'cit', 'a_', ''); field(d, 'stolen', 'a_', ''); field(d, 'gangs', 'a_', '');
   if (Number.isInteger(d.schema) && d.schema < 2) bad('schema', 'at least 2');
   for (const k in S_REQ) { if (S[k] === undefined) { if (!partial || k === 'name' || k === 'look' || k === 't') bad('S.' + k, 'present'); } else field(S, k, S_REQ[k], 'S.'); }
   for (const k in S_OPT) field(S, k, S_OPT[k], 'S.');
