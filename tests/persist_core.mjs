@@ -384,13 +384,21 @@ check('R3 checkSave refuses rev 1e300', !Sim.checkSave(raw(SV.MAIN).replace(/^\{
 { // R4 (F3): one NaN no longer blocks every save; it is repaired and recorded
   resetAll(); Sim.setState(S0); adoptMain(); const m0 = S0.money; S0.money = NaN; const k = Object.keys(S0.needs)[0]; S0.needs[k] = Infinity;
   const ok = Sim.save(); check('R4 a NaN money and an infinite need are repaired before saving (money 0, need 50, repairs recorded)', ok && S0.money === 0 && S0.needs[k] === 50 && S0.repairs >= 2, JSON.stringify(Sim.lastSaveResult)); S0.money = m0; }
-{ // R5 (re-review N1): every main displaced by loading a slot of the same life still exists afterwards (never rotated out)
+{ // R5 (re-review N1 + DEC-007): every main displaced by loading a slot of the same life is kept, under This life; none uses an Earlier Lives place
   resetAll(); Sim.setState(S0); adoptMain(); S0.money = 50; Sim.save(); SV.toSlot(1, Sim.checkSave);
   const slotKey = [...store.keys()].find(k => k.startsWith('vita_slot')); const displaced = []; let ok = !!slotKey, refused = null;
-  for (let i = 0; i < SV.ARCH_MAX + 2 && ok; i++) { S0.money = 60 + i; Sim.save(); displaced.push(raw(SV.MAIN)); const r = SV.promote(slotKey, Sim.checkSave); if (!r.ok) { refused = r; displaced.pop(); break; } adoptMain(); for (let k = 0; k < 4; k++) Sim.save(); }
+  for (let i = 0; i < SV.KEEP_MAX + 2 && ok; i++) { S0.money = 60 + i; Sim.save(); displaced.push(raw(SV.MAIN)); const r = SV.promote(slotKey, Sim.checkSave); if (!r.ok) { refused = r; displaced.pop(); break; } adoptMain(); for (let k = 0; k < 4; k++) Sim.save(); }
   const lost = displaced.filter(t => ![...store.values()].includes(t)).length;
   check('R5a every displaced main is still stored after later commits', lost === 0, displaced.length + ' displaced, ' + lost + ' lost');
-  check('R5b at the cap a further load is refused with archive-full (nothing deleted), not silently rotated', refused && refused.code === 'archive-full', JSON.stringify(refused && refused.code)); }
+  check('R5b same-life loads pass the Earlier Lives limit (' + SV.ARCH_MAX + '); refused only at ' + SV.KEEP_MAX + ' kept saves of this life, with keep-full, nothing deleted', displaced.length === SV.KEEP_MAX && refused && refused.code === 'keep-full', displaced.length + ' kept, ' + JSON.stringify(refused && refused.code));
+  const L = SV.list(Sim.checkSave); check('R5c they are listed under This life as Kept progress, not as Earlier lives', L.filter(x => x.kept && x.group === 0).length === SV.KEEP_MAX && !L.some(x => x.kind === 'archive' && !x.kept));
+  const u = SV.usage(); check('R5d usage() reports characters by tier and the total', u.tiers.kept > 0 && u.used === [...store.entries()].reduce((n, [k, v]) => n + k.length + v.length, 0) && u.budget === SV.BUDGET, JSON.stringify(u.tiers)); }
+{ // R8 (DEC-007): the Earlier Lives limit counts distinct other lives, not records
+  resetAll(); Sim.setState(S0); adoptMain(); Sim.save(); let n = 0;
+  for (let i = 0; i < SV.ARCH_MAX; i++) for (let j = 0; j < 2; j++) { const s = life('Other ' + i); s.lifeId = 'life-other-' + i; s.money = j; store.set('vita_archive_' + (2000 + n++), textOf(s)); }
+  const s7 = life('Seventh'); s7.lifeId = 'life-7'; const r7 = SV.archive(Sim.checkSave, textOf(s7), null);
+  const s3 = life('Other 3'); s3.lifeId = 'life-other-3'; s3.money = 99; const r3 = SV.archive(Sim.checkSave, textOf(s3), null);
+  check('R8 six other lives with two records each: a seventh life is refused (archive-full), another record of a kept life is accepted', !r7.ok && r7.code === 'archive-full' && r3.ok, JSON.stringify([r7.code, r3.code || r3.ok])); }
 { // R6 (N2): a huge rev in an imported/slot record never pushes stamped revs past the bound
   resetAll(); Sim.setState(S0); adoptMain(); Sim.save(); const t = raw(SV.MAIN).replace(/^\{"rev":\d+/, '{"rev":999999999'); store.set('vita_slot_2', t);
   const r = SV.promote('vita_slot_2', Sim.checkSave); Sim.save(); check('R6 after promoting a record with rev 999999999, main still passes checkSave', r.ok && Sim.checkSave(raw(SV.MAIN)).ok, JSON.stringify(r.code) + ' ' + raw(SV.MAIN).slice(0, 30)); }
