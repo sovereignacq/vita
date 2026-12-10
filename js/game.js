@@ -1624,7 +1624,9 @@ function toggleMask(after) { if (!player || driving || player.ko || player.lock 
 // A case thick enough for an arrest becomes a warrant. Officers drive to the address on file (home, or the couch you
 // sleep on); they only stop you if they actually find you there — or if an officer on the street later recognises you.
 function warrantCase() { if (!S.waitingArrest) return null; const c = S.cases.find(x => x.id === S.waitingArrest); if (!c || c.closed) { S.waitingArrest = false; S.warrant = null; return null; } return c; }
-function checkArrest(dt) { arrestCooldown -= dt; if (arrestCooldown > 0) return; arrestCooldown = 2; const c = warrantCase(); if (!c) return;
+// re-review N1: while a warrant officer is at a door, check every step (at ×30 the knock lasts about 1.2 real seconds)
+const warrantAtDoor = () => LF.units().some(u => u.kind === 'police' && u.state === 'onscene' && u.inc != null && LF.incById(u.inc)?.warrant);
+function checkArrest(dt) { arrestCooldown -= dt; if (arrestCooldown > 0 && !warrantAtDoor()) return; arrestCooldown = 2; const c = warrantCase(); if (!c) return;
   if (!S.warrant || S.warrant.cs !== c.id) S.warrant = { cs: c.id, day: Sim.dayIndex(), tries: 0, next: S.t };
   const open = LF.L().inc.find(i => i.open && i.warrant && i.caseId === c.id);
   // the knock: you're inside the address they came to, and they're at the door

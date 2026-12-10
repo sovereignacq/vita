@@ -221,6 +221,12 @@ S.K6 = async () => { await ev(() => window.__qa.clean());
   let w = null, n = 0; const st = Date.now(); while (Date.now() - st < 420000) { await frames(5); n += 5; w = await ev(() => { const S = window.__vita.S; return S.warrant ? { ...S.warrant, inside: !!window.__vita.interior(), inc: window.__vita.LF.L().inc.filter(i => i.warrant).length } : null; }); if (w) break; }
   check(`K6 the warrant check fires in real frames while the player is inside (${n} frames, ${((Date.now() - st) / 1000).toFixed(0)} s)`, !!(w && w.cs === r.id), { w, r });
   check('K6 the warrant visit is dispatched (serveWarrant called)', !!(w && w.tries >= 1), w);
+  // K6b (re-review N1, added by the primary session): at ×30 the officer at the door is caught — the knock panel appears;
+  // the visit must not close as 'nobody home' while the player is inside
+  if (w && w.tries >= 1) { await ev(() => window.__qa.speedBtn(30)); let k = null; const s2 = Date.now();
+    while (Date.now() - s2 < 600000) { await frames(5); k = await ev(id => { const v = window.__vita, I = v.LF.L().inc.filter(i => i.warrant && i.caseId === id).at(-1); return { panel: window.__qa.panelTitle(), served: I ? I.served || null : 'no incident', open: I ? I.open : null, inside: !!v.interior() }; }, r.id); if (k.panel === 'Knocking at the door' || k.served === 'nobody home') break; }
+    check('K6b at ×30 the warrant knock is caught while the player is inside (not "nobody home")', k && k.panel === 'Knocking at the door', k);
+    await ev(() => { if (window.__qa.panelTitle() === 'Knocking at the door') window.__qa.clickOpt('Keep quiet'); window.__qa.speedBtn(1); }); }
   await ev(() => { const S = window.__vita.S; S.waitingArrest = false; S.warrant = null; window.__qa.clean(); }); };
 
 (async () => {
