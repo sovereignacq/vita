@@ -16,6 +16,10 @@ Each phase keeps every existing test green and adds its own.
 | **Real-device acceptance of Phase 4**: save after closing the app, Continue, pause menu, police, family from character creation, Drift, rooms, water, clothing | Needs the user's device (checklist in DEVELOPMENT_LOG.md, Phase 4 session) |
 | **A2. Real-device check** on a phone (portrait and landscape) and on a desktop with a real GPU: frame time, loading time, minigame layout, save after closing the tab | Needs the user's device (VITA-BUG-0060) |
 
+## Deferred by decision (Christian, December 10, 2026)
+- A storage-management screen (sort by size, bulk delete with confirmation, per-life folders), DEC-007. Deferred as non-critical UI; the core save hierarchy is done in Phase 4.1A.
+- An optional accessibility setting so that the phone or the map pauses the game, DEC-006. To be considered later; by default the phone and the map do not pause.
+
 ## Phase 4.1 — candidates (not authorized; awaiting Christian)
 Order proposed in DECISIONS.md. Each item needs authorization before work starts.
 

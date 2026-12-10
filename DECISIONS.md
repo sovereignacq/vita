@@ -139,7 +139,7 @@ Each line is marked **[documented]** (browser specifications or vendor documenta
 
 ## DEC-006 — Simulation kernel: pause holds, one shared simStep, time domains (Phase 4.1B)
 
-Status: **Accepted for implementation by the primary session (within the Phase 4.1B authorization).** Two product questions are open for Christian (below); defaults chosen until he decides.
+Status: **Accepted.** Implementation is in progress within the Phase 4.1B authorization. Christian decided the two product questions on December 10, 2026 (below).
 
 **Problem.**
 - VITA-BUG-0097: pause and speed 0 freeze only part of the world.
@@ -183,9 +183,64 @@ Status: **Accepted for implementation by the primary session (within the Phase 4
 
 **Rollback.** Revert the 4.1B commits on `develop`. Saves stay compatible both ways, because the fields are additive.
 
-**Open for Christian.**
-1. Should the game drop to ×1 automatically during a chase, a shooting or an on-screen emergency? Default: no automatic cap.
-2. Should the phone or the big map pause the game? Default: no, as today.
+**Decided by Christian (December 10, 2026).**
+1. **Automatic return to ×1 is approved.** It applies during active combat, police pursuits, driving, and interactive activities where accelerated time would compromise gameplay or simulation integrity. Accelerated time is kept for appropriate daily activities. The exact rules:
+   - **Mechanism:** one function, `speedCap()` in `js/game.js`, returns `{cap: 1, reason}` or null.
+     - The effective clock and far-tier speed is min(chosen, cap).
+     - The player's chosen speed is kept and comes back automatically once the reason has been clear for 3 real seconds, so the cap does not flicker.
+     - The HUD shows "×1 (reason)".
+   - **The cap applies while any of these holds:**
+     1. **combat:** the player fired, was shot at or took damage in the last 10 real seconds, or is in a fistfight or knockout;
+     2. **pursuit:** a chase is active, or police are responding to the player;
+     3. **driving:** the player is driving or riding in a vehicle;
+     4. **encounter:** an encounter or dialogue panel that needs the player's choice (a police stop, a knock, a traffic stop or a conversation);
+     5. **emergency:** an on-screen emergency involving the player (EMS attending them, or the player down or bleeding).
+   - **Acceleration is kept for** walking, being at home, sleeping or skipping time, working a shift, shopping and waiting.
+   - **Holds, not caps:** minigames and the pause menu freeze the world.
+   - **Tests:** `tests/phase41_kernel.cjs` K9.
+2. **The phone and the map do not pause the living world.** The explicit pause menu must freeze all simulation activity (tested in K1 and K10). Optional pause-on-phone/map accessibility settings may be considered later; they are not scheduled.
+
+## DEC-007 — Save hierarchy: lives, this life's progress, autosaves, manual saves, recovery (VITA-BUG-0130)
+
+Status: **Decided by Christian (December 10, 2026).** He decided the direction; the primary session designed the hierarchy. The core is implemented in Phase 4.1A. The storage-management screen is deferred (see below).
+
+**Problem.** Loading an earlier save of the same character filed the current game under "Earlier lives", which holds at most 6. A player who loads slots often was soon blocked. The attempted fix (rotating such copies through the automatic backups) deleted progress silently and was withdrawn (review N1).
+
+**Christian's direction.**
+- Separate independent character lives from the save revisions of one life.
+- Loading a previous save of the same character must not use up an Earlier Lives place.
+- Make the hierarchy coherent.
+- Never silently delete protected progress.
+- Account for real browser storage limits and make storage management transparent.
+- Defer non-critical UI work rather than destabilise 4.1A.
+
+**Hierarchy.** A *life* is one character, identified by `S.lifeId`. Records missing `lifeId` are grouped by name and look.
+
+| Tier | Keys | Protected? | Who deletes |
+|---|---|---|---|
+| **Current progress** | `vita_save_v2` (main) | yes | never deleted; only replaced by a verified commit |
+| **Autosave backups** | `vita_save_v2_prev` (the previous commit, always) and rolling generations `vita_gen_0..2` | PREV: yes. Generations: **no**. They are labelled "temporary automatic backups" and rotate or are evicted under quota | rotation (generations only) |
+| **Manual saves** | `vita_slot_1..n` | yes | the player |
+| **Kept progress of this life** | `vita_archive_*` whose `lifeId` is the current life's: the game displaced when the player loaded another save of the same life | yes | the player |
+| **Earlier lives** | `vita_archive_*` of other lives | yes | the player |
+| **Recovery** | unreadable copies, before-update copies, a staged import | yes | the player |
+
+**Rules.**
+1. The Earlier Lives limit (6) counts **distinct other lives**, not records. A same-life record never counts against it.
+2. Kept progress has a soft limit of 10 records per life. At the limit, the load is refused ("keep-full") and the player is shown the list to choose what to delete. Nothing is deleted automatically.
+3. Only rolling generations may be removed automatically. Everything else is protected, and the commit protocol of DEC-005 still applies: protect, compare-and-swap, read-back.
+4. **Storage limits.** localStorage allows about 5 MB per origin in Safari (about 5 million UTF-16 characters in Chromium). A save is about 56 KB, so the room is roughly 80 records in theory. `saves.js usage()` reports the characters used, by tier, against a conservative 5,000,000-character budget. When a commit fails with `quota`, the "Couldn't save" panel already offers Stay, Export and Leave; it will also point to Load game, which shows the size of each record.
+5. **Exports** (files or codes) are the durable copy, independent of the browser. Advise exporting before clearing space.
+
+**Implemented now (Phase 4.1A, small and tested).**
+- `lifeId`-aware tiering in `saves.js` (`list`, `archive` and the cap check).
+- The keep-full refusal.
+- `usage()`.
+- Sizes and a storage line in Load game.
+
+**Deferred** (non-critical UI, recorded on ROADMAP): a dedicated storage-management screen (sort by size, bulk delete with confirmation, per-life folders) and a pause-on-phone/map setting.
+
+**Rollback.** These are additive keys and fields. The live build ignores `lifeId` and reads every record.
 
 ## Proposed for Phase 4.1 (not in effect; awaiting authorization)
 
