@@ -6,6 +6,44 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
 
 ---
 
+## Phase 4.1A — persistence foundation — December 10, 2026 (develop only; no new build, not published)
+- **Live build:** unchanged, **1796782298-e584**. `main` is unchanged.
+- **Commits** on `claude/sweet-cray-zqn9ht`, pushed to the develop line:
+
+  | Commit | What |
+  |---|---|
+  | `23d9621` | perf probe |
+  | `ccbbec3` | 4.1A implementation and DEC-005 |
+  | `b87ae8d` | baseline results and QA tests (work in progress) |
+  | `2385898` | QA fixes |
+  | `accc7a5` | review fixes and tests |
+  | `5d89fea` | bug registry and DEC-006 |
+  | `3a788f3` | re-review fixes |
+  | `6de825d` | gate evidence |
+
+- **Implemented:**
+  - revisioned compare-and-swap commits, with read-back;
+  - PREV is always the previous save, and rolling generations are kept;
+  - quota eviction is limited to redundant generations, with undo;
+  - archives are capped at 6;
+  - staged import with a trial start, plus file import and export;
+  - `guardedExit` on every exit path;
+  - stale-window detection;
+  - newer-schema refusal;
+  - protection of a save that could not be set aside;
+  - number repair before saving;
+  - diagnostics.
+- **Schema:** stays 3. The new fields `rev`, `sid` and `S.lifeId` are additive. The live build reads the new records (tested).
+- **Bugs:**
+  - 0103–0108 are Fixed — Verified (automated).
+  - 0076, 0109 and 0110 are **not confirmed fixed**; they need real-device acceptance or the user's steps.
+  - New bugs 0120–0130 are registered.
+- **Verified:** see TEST_RESULTS.md, "Phase 4.1A".
+- **Unresolved:** VITA-BUG-0124 to 0130, including 0130, which needs Christian's decision.
+- **Rollback:** `git revert` of the 4.1A commits, or restore `js/` from `2f4ffcc`. Saves written by 4.1A load in the live build.
+
+---
+
 ## Records and configuration only — December 10, 2026 (no new build)
 - **Live build:** unchanged, **1796782298-e584**. `main` is unchanged; `develop` only.
 - **Commits:**

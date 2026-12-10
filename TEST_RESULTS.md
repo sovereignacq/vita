@@ -5,6 +5,59 @@ Rules for this record:
 - Changes to test scripts are listed separately from game fixes.
 - Every browser result comes from headless Chromium with software GL (swiftshader) in a container. There is no real GPU and no real phone (see "Environment limits").
 
+## Phase 4.1A — persistence foundation (December 10, 2026; develop only, not published)
+
+All runs are automated, in this container: headless Chromium with software GL (about 1 fps), or Node with a fake `localStorage`. **Neither is real-device acceptance.**
+
+**Final code: commit `3a788f3`**
+
+| Suite | Kind | Result |
+|---|---|---|
+| `tests/persist_core.mjs` (new; qa-engineer, plus section R by the primary session) | Node; fault injection; real saves of the live build e584 and of a2bd213 | **191 passed, 0 failed**. Section M ran (no NOT RUN printed) |
+| `tests/phase41_save.cjs` (new; qa-engineer) | software-GL browser; the mobile step is simulated mobile (390×844, touch) | **53 passed, 0 failed, NOT RUN none**: roundtrip, failexit, twotabs, import, inside, newer, mobile. Log: `tests/phase41_save-results-41a-3a788f3.log` |
+| `tests/phase4_save.cjs` (existing) | software-GL browser | **24 PASS, 0 FAIL** (23 numbered checks plus "no page errors"). Log: `tests/phase4_save-results-41a-3a788f3.log` |
+| population, life_core, phase2_core, phase3_core, phase4_family, phase4_world | Node | 25/0, 50/0, 31/0, 51/0, 38/0, 17/0, the same as the baseline |
+
+**Failures found along the way, and their outcome:**
+- QA found four P3 defects. All were fixed in `2385898`.
+- The independent review found:
+  - F1, a P1 (Continue could let an unpreserved save be overwritten);
+  - four lesser findings, F2–F5.
+  All were fixed in `accc7a5`.
+- The re-review found:
+  - N1, a P2: the fix for F2 deleted saves automatically. That fix was withdrawn, and the underlying UX issue is VITA-BUG-0130;
+  - N2–N4, all P3.
+  All were fixed in `3a788f3`.
+- The regression tests R1–R7 fail on the code before each fix. On the old code, saving succeeds where it must be refused.
+
+**Test-script changes (separate from game fixes):**
+- `persist_core.mjs` and `phase41_save.cjs` are new; qa-engineer's corrections to them are listed in its report.
+- `perf_kernel.cjs` is new: a performance probe.
+- Section R was added to `persist_core.mjs`.
+- No assertion was weakened.
+
+**Performance** (`tests/perf_kernel.cjs`, software-GL Chromium; baseline `2f4ffcc` vs `3a788f3`)
+
+| Measure | Baseline | 4.1A |
+|---|---|---|
+| `Sim.save` mean | 1.11 ms | 3.01 ms |
+| `Sim.save` max | 1.7 ms | 6.4 ms |
+| Save size | 55,855 B | 56,143 B |
+| Parse + check p50 | 0.1 ms | 0.4 ms |
+| Heap over 30 saves | 9.5 → 9.5 MB | 9.5 → 9.5 MB (flat) |
+| worldStep mean | 2.34 ms | 2.22 ms (noise) |
+
+The save cost increase is recorded as VITA-BUG-0127. It has not been measured on a phone.
+
+**Not covered:**
+- Safari/iOS storage behaviour;
+- real quota exhaustion;
+- `navigator.storage.persist` outcomes;
+- bfcache restore;
+- a stale window in the background;
+- the real-device VITA1 fixture (not supplied);
+- **real-device acceptance** (Christian).
+
 ## Latest: Phase 4 — living world, immersion and simulation integrity (December 8–9, 2026)
 
 All runs: this 4-core container, headless Chromium with software GL (about 1 fps), one heavy browser suite at a time. **Automated
