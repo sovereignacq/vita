@@ -354,7 +354,9 @@ let userTok = 0, menuTok = 0;
 const holdMenu = () => { if (!menuTok) menuTok = Pause.hold('menu'); };
 function resume() { if (menuTok) { Pause.release(menuTok); menuTok = 0; } closePanel(); }
 // what the player's "close" (Esc, the touch close button, pad B) does: on the pause menu it resumes; elsewhere it closes everything
-function dismissAll() { if (menuTok) { Pause.release(menuTok); menuTok = 0; } closeAll(); }
+let pauseSeq = -1; // panelSeq of the pause menu while it is the visible panel
+function dismissAll() { const onPause = menuTok && pauseSeq === panelSeq && !$('panel').classList.contains('hide') && $('phone').classList.contains('hide') && $('bigmap').classList.contains('hide') && $('sheet').classList.contains('hide');
+  if (onPause) { Pause.release(menuTok); menuTok = 0; } closeAll(); } // review F1: from a sub-panel or the phone, closing returns to the pause menu (closePanel reopens it)
 // Simulation time for short effects (a punch landing, a mask going on, a fleeing bystander): later(seconds, fn) runs fn after
 // that much UNFROZEN street time (real seconds at every speed), so it waits through pause, minigames and skips.
 // Visual-only timers (toast fades, the hurt flash) stay on setTimeout. Not saved (as the setTimeouts they replace were not).
@@ -371,13 +373,16 @@ const POLICE_BUSY = new Set(['enroute', 'onscene', 'securing']), EMS_BUSY = new 
 function capReason() { if (!S || !player) return null;
   if (capInj != null && S.injury > capInj + 1e-9) lastHurtAt = simNow; capInj = S.injury;
   // 1 combat: fired, shot at, hurt in the last 10 s; a fistfight, a square-up, a shove, being knocked down
-  if (simNow - lastFireAt < 10 || shooters.length || simNow - lastHurtAt < 10 || simNow - lastMeleeAt < 10 || player.pose === 'fight' || confronts.length) return 'combat';
-  // 2 police pursuit: a chase, or police responding to something the player did (a warrant visit only while the player is there)
-  if (chase) return 'chase'; if (stopTok) return 'police stop';
+  // inside a non-seamless interior the street (chase, confronts, street shooters) is not stepped and not perceived (review F2)
+  const street = !interior || interior.seamless;
+  if (simNow - lastFireAt < 10 || (street && shooters.length) || simNow - lastHurtAt < 10 || simNow - lastMeleeAt < 10 || player.pose === 'fight' || (street && confronts.length)) return 'combat';
+  // 2 police pursuit: a chase, a stop, or police the player can perceive responding to them (review F3: never units across the city)
+  if (street && chase) return 'chase'; if (stopTok) return 'police stop';
   if (player.ko) return 'emergency'; // 5: the player is down (there is no separate bleeding state for the player)
   const wp = worldPos(); for (const u of LF.units()) { if (u.inc == null) continue; const busy = u.kind === 'police' ? POLICE_BUSY.has(u.state) : u.kind === 'ems' ? EMS_BUSY.has(u.state) : false; if (!busy) continue;
     const I = LF.incById(u.inc); if (!I || !I.open) continue;
-    if (u.kind === 'police' && (I.warrant ? (interior && interior.lot.id === I.lotId) || Math.hypot(I.x - wp.x, I.z - wp.z) < 60 : I.perp === 'player')) return 'police';
+    // drawn (in the rendered bubble), near the player and here for the player; drawn units step at ×1, so the scene's clocks stay in step
+    if (u.kind === 'police' && u.drawn && street && Math.hypot(u.x - wp.x, u.z - wp.z) < 150 && (I.perp === 'player' || I.warrant)) return 'police';
     // 5 emergency on screen involving the player: responders drawn near the player at a scene the player is part of
     if (u.kind === 'ems' && u.drawn && I.perp === 'player') return 'emergency'; }
   // 3 driving, or riding in a car
@@ -416,7 +421,7 @@ function streetTier(dt, view) { const focus = view.focus;
   if (dt > 0) SG.update(dt, focus.x, focus.z);
   // a district you walk into: someone with a grudge there may be about (never pops in on screen)
   const dn = M.districtName(view.r, view.c); if (dn !== lastDistrict) { lastDistrict = dn; const z = M.zoneAt(view.r, view.c); showWhere(dn, (Object.values(M.ZONES).find(q => q.name === dn) || M.ZONES[z])?.blurb || ''); if (player && !interior) { const hs = N.onEnterDistrict(dn); const h = hs[(Math.random() * hs.length) | 0]; if (h && Math.random() < .45) for (let k = 0; k < 8; k++) { const a = Math.random() * 6.28, x = player.x + Math.sin(a) * 70, z = player.z + Math.cos(a) * 70; if (!inView(x, z)) { walkers.addAt(h, x, z); break; } } /* never pops in on screen */ } }
-  const n = Math.max(1, Math.ceil(dt / STREET_SUB - 1e-6)), h = dt / n, hr = Sim.hourOf(), day = Sim.dayIndex();
+  const n = dt > .05 ? Math.ceil(dt / STREET_SUB - 1e-6) : 1, h = dt / n /* review F6: a 30 fps frame (≈.033 s) is one step; only long frames (slow devices, software GL) are split */, hr = Sim.hourOf(), day = Sim.dayIndex();
   for (let i = 0; i < n; i++) {
     { const cars = traffic.list.filter(c => c.x != null); if (driving) cars.push({ x: driving.mesh.position.x, z: driving.mesh.position.z, cur: Math.abs(driving.v) }); walkers.update(h, focus.x, focus.z, hr, day, view.dens, cars, copWant(), inView); }
     { const ob = m => ({ x: m.position.x, z: m.position.z, r: 1.05, rot: m.rotation.y, w: m.userData.wid / 2, l: m.userData.len / 2 }); const obs = [{ x: focus.x, z: focus.z, r: .45 }]; if (driving) obs.push(ob(driving.mesh)); if (carMesh && (!driving || driving.mesh !== carMesh)) obs.push(ob(carMesh)); if (hotMesh && (!driving || driving.mesh !== hotMesh)) obs.push(ob(hotMesh));
@@ -474,7 +479,7 @@ function pauseMenu() { if (mode !== 'play' || mgActive) return; holdMenu(); $('p
     { label: 'Controls', fn: () => showHelp('controls') },
     { label: 'Diagnostics', right: 'for testing', fn: () => diagMenu('save') },
     { label: 'Return to title', fn: () => leave(false) },
-    { label: 'Save and exit', fn: () => leave(true) }], saveStatusHtml()); }
+    { label: 'Save and exit', fn: () => leave(true) }], saveStatusHtml()); pauseSeq = panelSeq; }
 const back = () => mode === 'play' ? pauseMenu() : closePanel();
 // Developer diagnostics (Phase 4): what the game believes about persistence, the people on the street, the business you are
 // in or next to, and your household. Read-only; opened from the pause menu (time stays stopped).
@@ -1644,8 +1649,9 @@ const JUDG = {
   security: [['A regular is too drunk to enter.', ['Let them in.', 'Turn them away, call them a Drift.', 'Shove them.'], 1], ['A fight starts inside.', ['Jump in swinging.', 'Separate, de-escalate, remove.', 'Film it.'], 1], ['A fake ID.', ['Confiscate, refuse entry.', 'Let it slide for $20.', 'Call the police.'], 0]],
 };
 function runMini(kind, title, o = {}) { return new Promise(res => {
-  const box = $('mgBox'); $('mg').classList.remove('hide'); const mgTok = Pause.hold('minigame'); const finish = v => { mgActive = null; Pause.release(mgTok); $('mg').classList.add('hide'); res(v); };
-  const skipBtn = `<div class="row"><button class="ghost" id="mgSkip">${esc(o.straight || 'Skip')}</button></div>`; mgActive = { kind };
+  if (mgActive) return res(null); // review F4: one minigame at a time
+  const box = $('mgBox'); $('mg').classList.remove('hide'); const mgTok = Pause.hold('minigame'); let mine = null, ended = false; const finish = v => { if (ended) return; ended = true; if (mgActive === mine) { mgActive = null; $('mg').classList.add('hide'); } Pause.release(mgTok); res(v); };
+  const skipBtn = `<div class="row"><button class="ghost" id="mgSkip">${esc(o.straight || 'Skip')}</button></div>`; mgActive = mine = { kind };
   if (kind === 'timing' || kind === 'lockpick') { // press the shown buttons in order: arrows/WASD, d-pad or face buttons, or tap
     const reps = Math.max(2, Math.min(4, o.reps || 3)), sk = o.skill || 0, lock = kind === 'lockpick';
     const len = Math.max(2, Math.min(5, (lock ? 4 : 3) + (reps >= 4 ? 1 : 0) - (sk >= 8 ? 1 : 0))), T0 = 4.5 + len * 1.1 + Math.max(0, sk) * .12;

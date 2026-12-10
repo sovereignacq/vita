@@ -13,7 +13,8 @@
 //   QA_RESULTS=<jsonl> (default scratchpad). Exit 1 on any failure or any check NOT RUN.
 const fs = require('fs');
 const boot = require('./boot.cjs');
-const STEPS = ['K1', 'K2', 'K3', 'K4', 'K5', 'K7', 'K9', 'K10', 'K8', 'K6'];
+// K9 runs last: firing a gun in the street has real consequences (police, injury, arrest, a prison term) that change the life
+const STEPS = ['K1', 'K2', 'K3', 'K4', 'K5', 'K7', 'K10', 'K8', 'K6', 'K9'];
 const RES = process.env.QA_RESULTS || '/tmp/claude-0/s/106474429993/scratchpad/qa41b_results.jsonl';
 const FROM = process.env.QA_FROM || null; if (FROM && !STEPS.includes(FROM)) { console.error('unknown QA_FROM ' + FROM); process.exit(2); }
 const ONLY = process.env.QA_ONLY ? process.env.QA_ONLY.split(',') : null;
@@ -81,9 +82,10 @@ const HELPERS = () => { const v = window.__vita;
   // put the chase right at its 'lost' edge: in the old build any stepping frame ends it as 'lost' and adds evidence to the case
   Q.edge = () => { const ch = v.chase(); if (ch) ch.t = 74.97; return !!ch; };
   // S.t per frame over n frames
+  Q.capDiag = () => { const pl = v.player(); return { injury: +(+v.S.injury || 0).toFixed(3), pose: pl.pose || null, ko: !!pl.ko, shooters: typeof v.shooters === 'function' ? v.shooters().length : null, chase: !!v.chase(), interior: !!v.interior(), simNow: Q.sim() == null ? null : +Q.sim().toFixed(2), panel: Q.panelTitle() }; };
   Q.sim = () => typeof v.simNow === 'function' ? v.simNow() : null;
   // eff: the clock's effective speed = 6 · game minutes / street seconds (needs simNow; null on the old build, which then uses per-frame rates)
-  Q.rate = async n => { const a = v.S.t, s0 = Q.sim(); const f = await Q.frames(n); const d = v.S.t - a, ds = s0 == null ? null : Q.sim() - s0; return { dT: d, eff: ds ? +(6 * d / ds).toFixed(3) : null, perFrame: d / Math.max(1, f.frames), perSec: d / Math.max(.001, f.ms / 1000), frames: f.frames, ms: Math.round(f.ms), cap: typeof v.speedCap === 'function' ? v.speedCap() : 'n/a', tag: (() => { const e = document.getElementById('capTag'); return e ? (e.offsetParent ? e.textContent : '(hidden) ' + e.textContent) : 'n/a'; })() }; };
+  Q.rate = async n => { const a = v.S.t, s0 = Q.sim(); const f = await Q.frames(n); const d = v.S.t - a, ds = s0 == null ? null : Q.sim() - s0; return { dT: d, eff: ds == null ? null : ds > 0 ? +(6 * d / ds).toFixed(3) : 'no street time passed', diag: Q.capDiag(), perFrame: d / Math.max(1, f.frames), perSec: d / Math.max(.001, f.ms / 1000), frames: f.frames, ms: Math.round(f.ms), cap: typeof v.speedCap === 'function' ? v.speedCap() : 'n/a', tag: (() => { const e = document.getElementById('capTag'); return e ? (e.offsetParent ? e.textContent : '(hidden) ' + e.textContent) : 'n/a'; })() }; };
 };
 
 let P = null, ERRS = [];
@@ -114,7 +116,13 @@ async function freezeChecks(label, hold, release, n = 6) {
 const S = {};
 S.K1 = async () => { await freezeChecks('K1 pause menu', () => { window.__qa.quick('esc'); return window.__qa.panelTitle(); }, () => window.__qa.clickOpt('Resume')); };
 S.K2 = async () => { await freezeChecks('K2 speed 0', () => { window.__qa.speedBtn(0); return document.querySelector('#speed button.on')?.dataset.s; }, () => window.__qa.speedBtn(1)); };
-S.K3 = async () => { await freezeChecks('K3 minigame', () => { window.__vita.runMini('timing', 'QA kernel', { reps: 4 }); return !document.getElementById('mg').classList.contains('hide'); }, () => document.getElementById('mgSkip')?.click()); };
+S.K3 = async () => { await freezeChecks('K3 minigame', () => { window.__vita.runMini('timing', 'QA kernel', { reps: 4 }); return !document.getElementById('mg').classList.contains('hide'); }, () => document.getElementById('mgSkip')?.click());
+  // (review F4, added by the primary session) a second minigame cannot start over the first; skipping the first leaves no hold
+  const A = await api(); if (!A.Pause) return check('K3b one minigame at a time; no hold left behind', null, 'Pause API absent in this build');
+  const r = await ev(async () => { const v = window.__vita, P = window.__qa.Pause(); const p1 = v.runMini('timing', 'QA one', { reps: 2 }); const r2 = await Promise.race([v.runMini('timing', 'QA two', { reps: 2 }), new Promise(z => setTimeout(() => z('pending'), 1500))]);
+    const during = P.reasons(); document.getElementById('mgSkip')?.click(); await p1; await new Promise(z => setTimeout(z, 600)); return { r2, during, after: P.reasons(), hidden: document.getElementById('mg').classList.contains('hide') }; });
+  check('K3b a second minigame started over the first returns null at once and takes no hold', r.r2 === null && r.during.filter(x => x === 'minigame').length === 1, r);
+  check('K3b after skipping, no minigame hold is left and the overlay is closed', !r.after.includes('minigame') && r.hidden, r); };
 S.K4 = async () => {
   // a) the pause menu, then another panel opened and closed through the UI functions (help panel, phone): still frozen
   await freezeChecks('K4a pause menu then help panel closed + phone toggled', () => { const Q = window.__qa, v = window.__vita; Q.quick('esc'); const t1 = Q.panelTitle(); v.showHelp(); const t2 = Q.panelTitle(); v.closePanel(); Q.quick('p'); Q.quick('p'); return { t1, t2, after: Q.panelTitle() }; }, () => window.__qa.clean());
@@ -124,7 +132,19 @@ S.K4 = async () => {
   const A = await api();
   if (!A.Pause) check('K4c Pause API: two holds, releasing one keeps frozen()', null, 'Pause API absent in this build');
   else { const r = await ev(() => { const P = window.__qa.Pause(); const a = P.hold('test'), b = P.hold('user'); const f2 = P.frozen(); P.release(a); const f1 = P.frozen(); const rs = P.reasons(); P.release(b); P.release(b); const f0 = P.frozen(); return { f2, f1, rs, f0 }; });
-    check('K4c Pause API: two holds, releasing one keeps frozen(); releasing both (one twice) unfreezes', r.f2 && r.f1 && !r.f0, r); } };
+    check('K4c Pause API: two holds, releasing one keeps frozen(); releasing both (one twice) unfreezes', r.f2 && r.f1 && !r.f0, r); }
+  // d) (review F1, added by the primary session) the real close key: Esc from the phone or from a pause sub-menu returns to
+  //    the pause menu and keeps the world frozen; Esc on the pause menu itself resumes
+  if (!A.Pause) check('K4d Esc from the phone / a sub-menu keeps the pause', null, 'Pause API absent in this build');
+  else { await ev(() => window.__qa.clean()); await frames(2);
+    const st = () => ev(() => ({ menu: window.__qa.Pause().has('menu'), frozen: window.__qa.Pause().frozen(), panel: window.__qa.panelTitle(), phone: !document.getElementById('phone').classList.contains('hide') }));
+    await P.keyboard.press('Escape'); const s0 = await st();
+    await ev(() => window.__qa.quick('p')); const s1 = await st(); await P.keyboard.press('Escape'); const s2 = await st();
+    await ev(() => window.__qa.clickOpt('Load game')); const s3 = await st(); await P.keyboard.press('Escape'); const s4 = await st();
+    await P.keyboard.press('Escape'); const s5 = await st();
+    check('K4d Esc from the phone opened over the pause menu: still paused, back on the pause menu', s0.menu && s1.phone && s2.menu && s2.frozen && s2.panel === 'Paused' && !s2.phone, { s0, s1, s2 });
+    check('K4d Esc from Load game opened from the pause menu: still paused, back on the pause menu', s3.menu && s3.panel !== 'Paused' && s4.menu && s4.frozen && s4.panel === 'Paused', { s3, s4 });
+    check('K4d Esc on the pause menu itself resumes', !s5.menu && !s5.frozen, s5); } };
 S.K5 = async () => { await ev(() => window.__qa.clean()); await frames(3); const A = await api();
   // a) parity: both the frame loop and worldStep go through simStep
   if (!A.simCalls) check('K5a simCalls: frame loop and worldStep both call simStep', null, '__vita.simCalls absent in this build (no shared simStep to count)');
@@ -152,9 +172,13 @@ S.K9 = async () => { await ev(() => window.__qa.clean()); const A = await api();
   const rate = n => ev(n => window.__qa.rate(n), n);
   await ev(() => window.__qa.speedBtn(30)); await frames(2); const base = await rate(6); log('K9 walking on the street at ×30', JSON.stringify(base));
   if (!(base.perFrame > 0)) return check('K9 baseline ×30 clock runs', false, base);
-  const capped = r => r.eff != null ? r.eff <= 1.5 : r.perFrame < base.perFrame / 8, full = r => r.eff != null ? r.eff >= 20 : r.perFrame > base.perFrame / 3;
+  const capped = r => r.eff != null ? typeof r.eff === 'number' && r.eff <= 1.5 : r.perFrame < base.perFrame / 8, full = r => r.eff != null ? typeof r.eff === 'number' && r.eff >= 20 : r.perFrame > base.perFrame / 3;
   const recover = async (label, wasCapped) => { if (!wasCapped) return check(`K9 ${label}: chosen ×30 comes back after the reason clears`, null, 'vacuous: the clock was never capped'); const st = Date.now(); let r = null; await new Promise(z => setTimeout(z, 3500)); while (Date.now() - st < 300000) { r = await rate(4); if (full(r)) break; }
     check(`K9 ${label}: chosen ×30 comes back after the reason clears`, r && full(r), { r, base: base.perFrame }); };
+  // 0. walking at home keeps ×30
+  const inHome = await ev(() => { const v = window.__vita, S = v.S; const L = v.M.lots[S.home >= 0 ? S.home : S.couch]; if (!L) return false; v.enterLot(L); window.__qa.speedBtn(30); return !!v.interior(); }); await frames(2);
+  if (!inHome) check('K9 at home: ×30 kept', null, 'no home'); else { const r = await rate(5); check('K9 at home: ×30 kept (no cap)', full(r), { r, base: base.perFrame }); }
+  await ev(() => { const v = window.__vita; if (v.interior()) v.exitLot(); window.__qa.speedBtn(30); }); await frames(2);
   // 1. driving
   const dr = await ev(() => { const v = window.__vita; v.giveCar(); v.enterOwn(); return !!v.driving(); }); await frames(2);
   if (!dr) check('K9 driving: clock drops to ×1', null, 'could not get into the own car'); else { const r = await rate(5); K.dr = check('K9 driving: clock drops to ×1 (S.t per frame ≤ 1/8 of ×30 walking)', capped(r), { r, base: base.perFrame }); }
@@ -171,16 +195,14 @@ S.K9 = async () => { await ev(() => window.__qa.clean()); const A = await api();
   const fired = await ev(async () => { const v = window.__vita; v.GN.give('g19', { loaded: 15 }); v.S.gunSel = v.S.guns.length - 1; const l0 = v.S.guns[v.S.gunSel].loaded; v.setFire(true); await window.__qa.frames(3); v.setFire(false); return { l0, l1: v.S.guns[v.S.gunSel].loaded }; });
   if (!(fired.l1 < fired.l0)) check('K9 firing: clock drops to ×1', null, { why: 'no shot fired', fired });
   else { const r = await rate(3); const ok = check('K9 firing: clock drops to ×1 within the 10 s window', capped(r), { r, base: base.perFrame, fired }); await ev(() => { window.__vita.S.gunSel = -1; }); await recover('firing (window 10 s)', ok); }
+  for (let i = 0; i < 3; i++) { log('K9 after firing', JSON.stringify(await ev(() => ({ t: window.__vita.S.t, cap: window.__vita.speedCap(), diag: window.__qa.capDiag(), home: window.__vita.S.home, holds: window.__vita.Pause ? window.__vita.Pause.reasons() : null })))); await frames(5); }
   await ev(() => { window.__vita.S.gunSel = -1; window.__qa.endChase(); });
-  // 5. walking at home keeps ×30
-  const inHome = await ev(() => { const v = window.__vita, S = v.S; const L = v.M.lots[S.home >= 0 ? S.home : S.couch]; if (!L) return false; v.enterLot(L); window.__qa.speedBtn(30); return !!v.interior(); }); await frames(2);
-  if (!inHome) check('K9 at home: ×30 kept', null, 'no home'); else { const r = await rate(5); check('K9 at home: ×30 kept (no cap)', full(r), { r, base: base.perFrame }); }
   if (A.speedCap) log('K9 speedCap now', JSON.stringify(await ev(() => window.__vita.speedCap())));
   await ev(() => window.__qa.clean()); };
 S.K10 = async () => { await ev(() => window.__qa.clean()); await frames(2); const base = await ev(() => window.__qa.rate(4));
   for (const [k, name] of [['p', 'phone'], ['m', 'big map']]) { const open = await ev(k => { window.__qa.quick(k); return { phone: !document.getElementById('phone').classList.contains('hide'), map: !document.getElementById('bigmap').classList.contains('hide') }; }, k);
     const r = await ev(() => window.__qa.rate(4)); await ev(k => window.__qa.quick(k), k);
-    check(`K10 with the ${name} open the clock still advances (not a pause)`, (name === 'phone' ? open.phone : open.map) && r.dT > 0 && (r.eff != null ? r.eff >= .5 : true), { open, r, base: base.perFrame }); } };
+    check(`K10 with the ${name} open the clock still advances (not a pause)`, (name === 'phone' ? open.phone : open.map) && r.dT > 0 && (r.eff != null ? typeof r.eff === 'number' && r.eff >= .5 : true), { open, r, base: base.perFrame }); } };
 S.K8 = async () => { await ev(() => window.__qa.clean());
   const r = await ev(() => { const v = window.__vita, Q = window.__qa, S = v.S, pl = v.player(); const L = v.M.lots.filter(l => l && l.kind === 'biz' && l.door).sort((a, b) => Math.hypot(a.door.x - pl.x, a.door.z - pl.z) - Math.hypot(b.door.x - pl.x, b.door.z - pl.z))[0];
     S.masked = true; S.misc.seenMasked = null; Q.quick('esc'); const paused = Q.panelTitle(); v.enterLot(L); const I = v.interior(); if (Q.panelTitle() !== 'Paused') Q.quick('esc'); return { lot: L.name, paused, panel: Q.panelTitle(), inside: !!I, seamless: !!(I && I.seamless) }; });
@@ -193,7 +215,7 @@ S.K8 = async () => { await ev(() => window.__qa.clean());
   await ev(() => window.__qa.clean()); };
 S.K6 = async () => { await ev(() => window.__qa.clean());
   const r = await ev(() => { const v = window.__vita, S = v.S; const c = v.Sim.crime('Burglary', 2, v.crimeCtx('the street', {})); const id = c && c.id != null ? c.id : S.cases.at(-1).id; const cs = S.cases.find(x => x.id === id); cs.closed = false;
-    S.waitingArrest = id; S.warrant = null; const lot = S.home >= 0 ? S.home : S.couch; const L = v.M.lots[lot]; v.enterLot(L); const I = v.interior(); return { id, lot, name: L && L.name, inside: !!I, seamless: !!(I && I.seamless) }; });
+    S.waitingArrest = id; S.warrant = null; const lot = S.home >= 0 ? S.home : S.couch; const L = v.M.lots[lot]; if (!L) return { id, lot, inside: false, why: 'no home or couch' }; v.enterLot(L); const I = v.interior(); return { id, lot, name: L && L.name, inside: !!I, seamless: !!(I && I.seamless) }; });
   log('K6 open warrant case, inside', JSON.stringify(r));
   if (!r.inside || r.seamless) return check('K6 warrant served inside a non-seamless interior', null, { why: 'not in a non-seamless interior', r });
   let w = null, n = 0; const st = Date.now(); while (Date.now() - st < 420000) { await frames(5); n += 5; w = await ev(() => { const S = window.__vita.S; return S.warrant ? { ...S.warrant, inside: !!window.__vita.interior(), inc: window.__vita.LF.L().inc.filter(i => i.warrant).length } : null; }); if (w) break; }

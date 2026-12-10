@@ -376,7 +376,8 @@ export function crime(kind, severity, ctx) { // ctx: {district wealth, witnesses
 export const LEDGER_MAX = 12;
 export function addEvidence(cs, n, src) { if (!cs) return 0; cs.ev = (cs.ev ?? 0) + n;
   if (n) { const L = cs.ledger || (cs.ledger = []), last = L[L.length - 1];
-    const t = S ? S.t : 0; if (last && last.src === src) { last.n += n; last.t = t; } else { L.push({ t, n, src: src || 'unknown' }); if (L.length > LEDGER_MAX) L.splice(0, L.length - LEDGER_MAX); } }
+    const t = S ? S.t : 0; const r = v => Math.round(v * 1000) / 1000; // ledger amounts rounded for the save (ev itself keeps full precision)
+    if (last && last.src === src) { last.n = r(last.n + n); last.t = t; } else { L.push({ t, n: r(n), src: src || 'unknown' }); if (L.length > LEDGER_MAX) L.splice(0, L.length - LEDGER_MAX); } }
   return cs.ev; }
 function investigate() { // no automatic police: cases are built over days
   for (const c of S.cases) { if (c.closed) continue; if (c.slow) { if (c.ev >= 6 + c.sev) S.waitingArrest = c.id; continue; } /* the conspiracy file only grows from what happens */ if (c.ev <= 0) { if (dayIndex() - c.day > 3) c.closed = true; continue; } const M2 = M.ZONES[Object.keys(M.ZONES).find(k => M.ZONES[k].name === c.district)]?.wealth ?? .4; addEvidence(c, Math.random() * (.35 + M2 * .6) * (c.sev >= 3 ? 1.4 : 1) * (c.named === false ? .5 : 1), 'investigation');
