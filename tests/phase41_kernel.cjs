@@ -174,6 +174,17 @@ S.K9 = async () => { await ev(() => window.__qa.clean()); const A = await api();
   if (!(base.perFrame > 0)) return check('K9 baseline ×30 clock runs', false, base);
   const capped = r => r.eff != null ? typeof r.eff === 'number' && r.eff <= 1.5 : r.perFrame < base.perFrame / 8, full = r => r.eff != null ? typeof r.eff === 'number' && r.eff >= 20 : r.perFrame > base.perFrame / 3;
   const recover = async (label, wasCapped) => { if (!wasCapped) return check(`K9 ${label}: chosen ×30 comes back after the reason clears`, null, 'vacuous: the clock was never capped'); const st = Date.now(); let r = null; await new Promise(z => setTimeout(z, 3500)); while (Date.now() - st < 300000) { r = await rate(4); if (full(r)) break; }
+    // Test-script change (4.1B regression run, reported; tightened after independent review): if ×30 has not come back
+    // because the cap's OWN reason is still genuinely live (DEC-006 keeps ×1 while it is), the reason never cleared and
+    // recovery was not measured: NOT RUN, with the evidence. Anything else (no cap but a slow clock, a cap whose reason has
+    // no live cause behind it, i.e. a stuck latch) is a FAIL.
+    if (!(r && full(r))) { const live = await ev(() => { const v = window.__vita, Q = window.__qa, d = Q.capDiag(), cap = v.speedCap(), pl = v.player(); const street = !d.interior;
+        const policeNear = v.LF.units().some(u => u.kind === 'police' && u.drawn && u.inc != null && ['enroute', 'onscene', 'securing'].includes(u.state) && (() => { const I = v.LF.incById(u.inc); return I && I.open && (I.perp === 'player' || I.warrant); })() && Math.hypot(u.x - pl.x, u.z - pl.z) < 150);
+        const why = !cap ? null : cap.reason === 'combat' ? (street && d.shooters > 0 ? 'street shooters' : d.pose === 'fight' ? 'fight pose' : null)
+          : cap.reason === 'chase' ? (street && d.chase ? 'chase' : null) : cap.reason === 'police stop' ? (d.panel ? 'stop panel: ' + d.panel : null)
+          : cap.reason === 'emergency' ? (d.ko ? 'player down' : null) : cap.reason === 'police' ? (street && policeNear ? 'drawn police responding to the player' : null) : null;
+        return { cap, diag: d, why }; });
+      if (live.why) return check(`K9 ${label}: chosen ×30 comes back after the reason clears`, null, { why: 'the cap reason never cleared: ' + live.why + ' (DEC-006 keeps ×1 while it is live)', r, ...live }); }
     check(`K9 ${label}: chosen ×30 comes back after the reason clears`, r && full(r), { r, base: base.perFrame }); };
   // 0. walking at home keeps ×30
   const inHome = await ev(() => { const v = window.__vita, S = v.S; const L = v.M.lots[S.home >= 0 ? S.home : S.couch]; if (!L) return false; v.enterLot(L); window.__qa.speedBtn(30); return !!v.interior(); }); await frames(2);
@@ -194,7 +205,7 @@ S.K9 = async () => { await ev(() => window.__qa.clean()); const A = await api();
   // 4. the player firing (the 10 s window)
   const fired = await ev(async () => { const v = window.__vita; v.GN.give('g19', { loaded: 15 }); v.S.gunSel = v.S.guns.length - 1; const l0 = v.S.guns[v.S.gunSel].loaded; v.setFire(true); await window.__qa.frames(3); v.setFire(false); return { l0, l1: v.S.guns[v.S.gunSel].loaded }; });
   if (!(fired.l1 < fired.l0)) check('K9 firing: clock drops to ×1', null, { why: 'no shot fired', fired });
-  else { const r = await rate(3); const ok = check('K9 firing: clock drops to ×1 within the 10 s window', capped(r), { r, base: base.perFrame, fired }); await ev(() => { window.__vita.S.gunSel = -1; }); await recover('firing (window 10 s)', ok); }
+  else { const r = await rate(3); const ok = check('K9 firing: clock drops to ×1 within the 10 s window', capped(r), { r, base: base.perFrame, fired }); await ev(() => { const v = window.__vita; v.S.gunSel = -1; v.setFire(false); v.closePanel(); window.__qa.endChase(); /* clear what the test can clear, as the chase case does; a police response to the shots is left to the game */ }); await recover('firing (window 10 s)', ok); }
   for (let i = 0; i < 3; i++) { log('K9 after firing', JSON.stringify(await ev(() => ({ t: window.__vita.S.t, cap: window.__vita.speedCap(), diag: window.__qa.capDiag(), home: window.__vita.S.home, holds: window.__vita.Pause ? window.__vita.Pause.reasons() : null })))); await frames(5); }
   await ev(() => { window.__vita.S.gunSel = -1; window.__qa.endChase(); });
   if (A.speedCap) log('K9 speedCap now', JSON.stringify(await ev(() => window.__vita.speedCap())));

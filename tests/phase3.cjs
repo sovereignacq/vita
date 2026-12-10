@@ -20,8 +20,8 @@ const section = s => console.log(`\n# ${s}   [${((Date.now() - t0) / 1000).toFix
     { let inj = 0; Object.defineProperty(v.S, 'injury', { configurable: true, enumerable: true, get: () => 0, set: x => { if (x > inj) window._T.hitsOnPlayer++; inj = 0; } });
       Object.defineProperty(v.S.stats, 'Condition', { configurable: true, enumerable: true, get: () => 9, set: () => {} }); }
     window._T.t0 = v.S.t;
-    // the frame's own updates, plus a per-shot audit (a shot = a shooter's cooldown jumping back up)
-    window._run = (sec, dt = .1) => { for (let i = 0; i < Math.round(sec / dt); i++) { const before = new Map(v.shooters().map(s => [s, s.cd])); v.worldStep(dt); v.gunStep(dt);
+    // the frame's own updates (worldStep = simStep, gun loop included), plus a per-shot audit (a shot = a shooter's cooldown jumping back up)
+    window._run = (sec, dt = .1) => { for (let i = 0; i < Math.round(sec / dt); i++) { const before = new Map(v.shooters().map(s => [s, s.cd])); v.worldStep(dt); /* Test-script change (Phase 4.1B, reported): worldStep is now the frame's own simStep, which already runs the gun loop (gunFrame); the separate v.gunStep(dt) here stepped every gun twice per tick, doubling NPC fire */
         for (const s of v.shooters()) { const pc = before.get(s); if (pc != null && s.cd > pc + .3) { const w = s.w, c = w.cit; const gun = w.g.userData.gun; const mz = gun ? v.GN.muzzleWorld(w.g, w.g.position.clone()) : null;
             const rec = { id: c.id, ok: v.combatOK(w), inList: v.walkers.list.includes(w), ko: !!w.ko, inScene: !!w.g.parent, gun: !!gun, life: v.LF.health(c).state, duty: c.duty && c.duty.state, off: mz ? +Math.hypot(mz.x - w.g.position.x, mz.z - w.g.position.z).toFixed(2) : null, at: [+w.g.position.x.toFixed(1), +w.g.position.z.toFixed(1)] };
             window._T.shots.push(rec); if (!rec.ok || !rec.inList || rec.ko || !rec.inScene || !rec.gun || rec.off == null || rec.off > 1.6) window._T.bad.push(rec); } } } };
@@ -118,17 +118,17 @@ const section = s => console.log(`\n# ${s}   [${((Date.now() - t0) / 1000).toFix
     for (let k = 0; k < 2; k++) { await ev(() => { const v = window.__vita, pl = v.player(); v.gunNoise(pl.x, pl.z, 1); }); await run(3); }
     r = await ev(([s]) => { const v = window.__vita, { w, c } = window._H; return { ko: !!w.ko, n: window._shotsFrom(c.id, s), shooter: v.shooters().some(q => q.w === w), item: v.LF.sidearm(c) }; }, [s7]);
     check('a gang shooter who goes down: no shots while down; their gun stays theirs (lootable), not in hand', r.ko && r.n === 0 && !r.shooter && !!r.item, r);
-    // The player can only walk away on their feet. The player's own knockdown is stepped by the real frame loop (updatePlayer),
-    // not by worldStep, so wait for the real frames to put them back up (bounded) and move them in the same tick (runs 4–5:
+    // The player can only walk away on their feet. The player's own knockdown (updatePlayer) is stepped by simStep, i.e. by the
+    // real frames and, since Phase 4.1B, by worldStep too; wait for them to put the player back up (bounded) and move them in the same tick (runs 4–5:
     // a teleport during a knockdown is undone by the knockdown physics; waiting in simulated time instead let paramedics arrive).
     const walkWhenUp = (dx, to) => p.waitForFunction(([dx, to]) => { const v = window.__vita, pl = v.player(); if (pl.ko) return false;
       if (to) { pl.x = to[0]; pl.z = to[1]; } else { window._H.pl = [pl.x, pl.z]; pl.x += dx; } return true; }, [dx, to], { timeout: 180000, polling: 'raf' }).then(() => true, () => false);
-    let moved = await walkWhenUp(400, null); await run(3);
+    let moved = await walkWhenUp(400, null); if (!moved) { check('player walks away: the downed body is unloaded, its place kept in the file', false, { why: 'the player was still knocked down after 180 s (walkWhenUp timed out)' }); } else { await run(3);
     r = await ev(() => { const v = window.__vita, { w, c } = window._H, pl = v.player(); return { gone: !v.walkers.list.includes(w), down: !!c.down, life: v.LF.health(c).state, away: +Math.hypot(pl.x - window._H.pl[0], pl.z - window._H.pl[1]).toFixed(0) }; });
     check('player walks away: the downed body is unloaded, its place kept in the file', moved && r.away > 300 && r.gone && r.down, { moved, ...r });
     const back = await ev(() => window._H.pl); await walkWhenUp(0, back); await run(3);
     r = await ev(() => { const v = window.__vita, { c } = window._H; const w = v.walkers.list.find(q => q.cit === c); return { back: !!w, ko: !!(w && w.ko), shooter: !!(w && v.shooters().some(q => q.w === w)), d: w ? +Math.hypot(w.g.position.x - window._H.at[0], w.g.position.z - window._H.at[1]).toFixed(1) : null }; });
-    check('back in range: the body is restored where it lay, still down, not a combatant', r.back && r.ko && !r.shooter && r.d < 3, r);
+    check('back in range: the body is restored where it lay, still down, not a combatant', r.back && r.ko && !r.shooter && r.d < 3, r); }
   }
 
   r = await ev(() => ({ minutes: +(window.__vita.S.t - window._T.t0).toFixed(1), hitsOnPlayer: window._T.hitsOnPlayer }));

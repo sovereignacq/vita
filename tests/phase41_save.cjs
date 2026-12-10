@@ -125,7 +125,15 @@ S.twotabs = async () => { const errs = []; const ctx = await newCtx(); const A =
   await A.evaluate(() => { window.__vita.S.money = 1; }); if (early !== 'This window is out of date') { await pause(A); await clickOpt(A, 'Save game'); await A.waitForTimeout(1500); }
   const ttl = await panelTitle(A); const res = await A.evaluate(() => { const ok = window.__vita.Sim.save(); return { ok, code: window.__vita.Sim.lastSaveResult && window.__vita.Sim.lastSaveResult.code }; });
   check('tab A is refused (conflict) and shows the out-of-date panel', ttl === 'This window is out of date' && !res.ok && res.code === 'conflict', `${ttl} ${JSON.stringify(res)}`);
-  check('the main save still holds tab B\'s progress', (await mainRaw(A)) === afterB);
+  // Test-script change (4.1B regression run, reported): tab B is a live game that keeps autosaving (every 30 s, or when its
+  // inventory signature changes), so on a slow machine the main record can legitimately be a later commit by tab B than
+  // afterB. The property under test is that tab A wrote nothing: the main record must be tab B's (its session id), at
+  // tab B's revision or later, holding tab B's money, never tab A's money of 1.
+  { const nowMain = await mainRaw(A);
+    const envOf = t => { const m = /^\{"rev":(\d+),"sid":"([A-Za-z0-9]*)",/.exec(t || ''); return m ? { rev: +m[1], sid: m[2] } : null; };
+    const eB = envOf(afterB), eM = envOf(nowMain); let mMoney = null; try { mMoney = Math.round(JSON.parse(nowMain).S.money); } catch (e) {}
+    check('the main save still holds tab B\'s progress (tab B\'s session, same or later revision, tab B\'s money)', nowMain === afterB || (!!eB && !!eM && eM.sid === eB.sid && eM.rev >= eB.rev && mMoney === bMoney),
+      JSON.stringify({ identical: nowMain === afterB, afterB: eB, main: eM, money: mMoney, bMoney })); }
   const opts = await optLabels(A); check('the out-of-date panel offers: load the newer save / keep as an earlier life / export / stay', ['Load the newer', 'Keep this window', 'Export', 'Stay'].every(s => opts.some(o => o.startsWith(s))), opts.join(' / '));
   await A.close({ runBeforeUnload: true }); await Bp.close({ runBeforeUnload: false }); await new Promise(r => setTimeout(r, 1500));
   const C = await openTitle(ctx, errs); await continueGame(C); const cm = await C.evaluate(() => Math.round(window.__vita.S.money));
