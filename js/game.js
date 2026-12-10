@@ -346,8 +346,8 @@ Sim.hooks.say = (c, line) => notify(line, 'say');
 Sim.hooks.text = (k, msg) => { notify(`📱 ${k.name.split(' ')[0]}: ${msg}`, 'say'); N.mail(k.name, 'Text message', msg); };
 Sim.hooks.audience = () => interior ? interior.people.length : walkers.list.filter(w => !w.ko && Math.hypot(w.g.position.x - player.x, w.g.position.z - player.z) < 8).length;
 Sim.hooks.event = (kind, d) => {
-  if (kind === 'caseOpened') { let n = 0; for (const cs of S.cases) if (!cs.closed && cs.named !== false && cs.ev > 0) { cs.ev += 2; n++; } if (n) N.mail('Sterling PD', 'Request for interview', `Detectives would like to speak with you regarding an open matter.\n— Case officer ${d.c.name.split(' ').map(s => s[0]).join('.')}.`); }
-  if (kind === 'complaint') { const cs = { id: S.cases.length + 1, kind: `Complaint filed by ${d.c.name} (${d.why})`, sev: 1, day: Sim.dayIndex(), ev: 6.5, where: 'a formal complaint', district: M.lots[d.c.home].district, closed: false, named: true };
+  if (kind === 'caseOpened') { let n = 0; for (const cs of S.cases) if (!cs.closed && cs.named !== false && cs.ev > 0) { Sim.addEvidence(cs, 2, 'case officer assigned'); n++; } if (n) N.mail('Sterling PD', 'Request for interview', `Detectives would like to speak with you regarding an open matter.\n— Case officer ${d.c.name.split(' ').map(s => s[0]).join('.')}.`); }
+  if (kind === 'complaint') { const cs = { id: S.cases.length + 1, kind: `Complaint filed by ${d.c.name} (${d.why})`, sev: 1, day: Sim.dayIndex(), where: 'a formal complaint', district: M.lots[d.c.home].district, closed: false, named: true }; Sim.addEvidence(cs, 6.5, 'formal complaint');
     S.cases.push(cs); notify(`A letter from Sterling County: ${d.c.name} has filed a formal complaint about ${d.why}.`, 'warn'); }
   if (kind === 'promo') panel('Promotion', `You're now ${d.title}.`, [{ label: 'Good', fn: closePanel }], `<p>Reliable shifts got noticed. New wage: <b>${Sim.fmtMoney(d.wage)}/hr</b>.</p>`);
   if (kind === 'eviction' && d.stage === 'filed') panel('Eviction filed', 'Sterling County Courthouse', [{ label: 'Understood', fn: closePanel }], `<p>Your landlord filed for eviction. You have 15 days to pay what you owe before you're locked out. Friends with trust might take you in; Harbor Light Shelter in Morrow is open 24 hours.</p>`);
@@ -1168,7 +1168,7 @@ function wound(t, res) { const c = t.cit, isW = walkers.list.includes(t); if (!i
   else { P.playAct(t.g, 'flinch'); if (isW) { t.flee = 14; t.stop = 0; t.pose = null; } }
   const cop = !!t.cop, kind = fatal ? (cop ? 'Murder of a police officer' : 'Homicide') : (cop ? 'Shooting a police officer' : 'Aggravated assault with a firearm');
   const r = Sim.crime(kind, fatal ? 5 : 4, crimeCtx('the street', { victim: c.id, weapon: true }));
-  { const wp = interior ? worldPos() : t.g.position; /* where the body lies, not where the shooter stands */ LF.injure(c, { kind: 'gunshot', zone: res.zone, dmg: fatal ? 9 : c.shot, fatal, by: 'player', inc: r.inc, x: wp.x, z: wp.z }); if (interior && c.down) { c.down.lot = interior.lot.id; c.down.lx = t.g.position.x; c.down.lz = t.g.position.z; } if (down && !fatal) LF.incapacitate(c); if (fatal && t.ko) t.ko.dead = true; } if (cop) { const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; } if (chase) chase.armed = true;
+  { const wp = interior ? worldPos() : t.g.position; /* where the body lies, not where the shooter stands */ LF.injure(c, { kind: 'gunshot', zone: res.zone, dmg: fatal ? 9 : c.shot, fatal, by: 'player', inc: r.inc, x: wp.x, z: wp.z }); if (interior && c.down) { c.down.lot = interior.lot.id; c.down.lx = t.g.position.x; c.down.lz = t.g.position.z; } if (down && !fatal) LF.incapacitate(c); if (fatal && t.ko) t.ko.dead = true; } if (cop) { const cc = S.cases.find(x => x.id === r.id); if (cc) Sim.addEvidence(cc, 6, 'officer shot'); } if (chase) chase.armed = true;
   if (!fatal) Sim.makeNemesis(c, cop ? 'you shot them on duty' : 'you shot them', 4, { injured: true });
   if (chase && down && (chase.w === t || chase.backup.includes(t))) dropFromChase(t); const sh = shooters.find(s => s.w === t); if (sh && down) sh.t = 999;
   notify(fatal ? `${c.name} is dead.` : down ? `${c.name} is down, bleeding. They need a hospital.` : `You hit ${c.name} in the ${res.zone === 'limb' ? 'arm' : res.zone}. They run.`, 'bad'); }
@@ -1287,7 +1287,7 @@ async function carjack(c) { if (!traffic.list.includes(c) || driving) return; co
     drv.aff = Math.min(drv.aff, -40); drv.trust = Math.min(drv.trust, -50); Sim.makeNemesis(drv, 'you carjacked them', 3);
     // the car is still theirs: the record says whose it is; expensive cars have trackers
     if (hotMesh && hotMesh !== c.g) scene.remove(hotMesh); hotMesh = c.g; S.hot = { spec: spec.id, color: c.color ?? 0x777777, x: c.x, z: c.z, rot: c.rot, fuel: .35 + Math.random() * .5, owner: drv.id, inc: r.inc, tracker: spec.tier >= 3 };
-    { const I = LF.incById(r.inc); if (I) I.vehicle = { spec: spec.id, owner: drv.id, tracker: spec.tier >= 3 }; if (spec.tier >= 3) { const cs = S.cases.find(x => x.id === r.id); if (cs) cs.ev += 2; } }
+    { const I = LF.incById(r.inc); if (I) I.vehicle = { spec: spec.id, owner: drv.id, tracker: spec.tier >= 3 }; if (spec.tier >= 3) { const cs = S.cases.find(x => x.id === r.id); if (cs) Sim.addEvidence(cs, 2, 'vehicle tracker'); } }
     enterCar('hot', { mesh: c.g, spec: spec.id, data: S.hot }); A.sfx('bad'); shake = .3;
     return notify(gun && comply ? `${drv.name.split(' ')[0]} puts their hands up and gets out. You take the ${spec.model}.` : `You drag ${drv.name.split(' ')[0]} out and take the ${spec.model}.${r.seen ? ' People saw that.' : ''}`, 'warn'); }
   const r = Sim.crime('Attempted carjacking', 2, crimeCtx('the street', { victim: drv.id })); c.halt = false; c.v = 17; c.cur = 5; LF.note(drv, 'someone tried to carjack them', { kind: 'victim', inc: r.inc, perp: key }); LF.schedule(1 + Math.random() * 3, 'call', { by: drv.id, inc: r.inc }); Sim.makeNemesis(drv, 'you tried to carjack them', 2);
@@ -1444,13 +1444,13 @@ function updatePolice(dt) {
   if (reach && reach !== chase.w) { chase.backup.splice(chase.backup.indexOf(reach), 1, chase.w); chase.w = reach; }
   if (reach && !hold && !driving && !interior && !player.ko && !mgActive && chase.cool <= 0 && $('panel').classList.contains('hide')) return copStop();
   const dMin = Math.min(dLead, ...chase.backup.map(w => Math.hypot(tx - w.px, tz - w.pz)));
-  if (dMin > 65 || (driving && dMin > 22 && chase.t > 2) || chase.t > 75 || chase.lost > 8) { for (const c of chase.cs) c.ev += 1.5; endChase('lost'); } }
+  if (dMin > 65 || (driving && dMin > 22 && chase.t > 2) || chase.t > 75 || chase.lost > 8) { for (const c of chase.cs) Sim.addEvidence(c, 1.5, 'escaped a chase'); endChase('lost'); } }
 // the player puts an officer on the ground: a crime with a victim who saw your face, lying next to a car that stays put
 function koOfficer(w) { const bx = w.px - player.x, bz = w.pz - player.z, bl = Math.hypot(bx, bz) || 1; P.playAct(player.g, 'punch'); w.goal = null; P.knock(w, bx / bl * 2, bz / bl * 2, 1.4, { spin: -3, down: 3 }); dropFromChase(w); w.ctl = false; shake = .5; A.sfx('bad');
   // did they see who hit them? Only if the player was in front of them (a punch that turned them, a fight, a chase all do)
   const seen = (() => { const a = Math.atan2(player.x - w.px, player.z - w.pz) - (w.rot ?? w.g.rotation.y); return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < 1.92; })();
   const r = Sim.crime('Assaulting a police officer', 4, crimeCtx('the street', { victim: w.cit.id })); LF.note(w.cit, seen ? 'saw who hit them' : 'was hit from behind; never saw who', { kind: 'victim', perp: seen ? (S.masked ? 'desc:' + N.description().key : 'player') : null, inc: r.inc });
-  LF.injure(w.cit, { kind: 'blunt', ko: true, by: 'player', seen, inc: r.inc, x: w.px, z: w.pz }); const cc = S.cases.find(x => x.id === r.id); if (cc) cc.ev += 6; Sim.makeNemesis(w.cit, 'you assaulted them on duty', 4, { injured: true }); notify('The officer goes down. That will follow you.', 'bad'); return r; }
+  LF.injure(w.cit, { kind: 'blunt', ko: true, by: 'player', seen, inc: r.inc, x: w.px, z: w.pz }); const cc = S.cases.find(x => x.id === r.id); if (cc) Sim.addEvidence(cc, 6, 'officer knocked out'); Sim.makeNemesis(w.cit, 'you assaulted them on duty', 4, { injured: true }); notify('The officer goes down. That will follow you.', 'bad'); return r; }
 // The open stop panel belongs to the officer who made the stop. If that officer leaves the world (streamed out, downed, called
 // away) or the chase ends, the panel closes on its own: no stale prompt, and no arrest without an officer present.
 let stopTok = null;
@@ -1463,9 +1463,9 @@ function copStop() { const w = chase.w, cs = chase.cs.filter(c => !c.closed); if
   const live = () => { if (stopTok === tok && chase === tok.ch && copFit(w) && walkers.list.includes(w) && Math.hypot(w.px - player.x, w.pz - player.z) < 4) return true; closePanel(); stopTok = null; notify('The officer is no longer there.', 'warn'); return false; };
   const more = chase.backup.filter(b => Math.hypot(b.px - player.x, b.pz - player.z) < 12).length;
   panel(`Officer ${surname(w.cit)}${more ? ` and ${more} more` : ''}`, chase.why === 'warrant' ? `“${S.name}? There's a warrant out for you — ${main.kind.toLowerCase()} at ${main.where}. Turn around, hands behind your back.”` : `“Hands where I can see them. You're under arrest for ${main.kind.toLowerCase()}.”`, [
-    { label: 'Go quietly', right: 'cooperating counts', fn: () => { if (!live()) return; closePanel(); stopTok = null; endChase('caught'); for (const c of cs) if (c !== main) c.ev += 3; arrest(main, true); } },
+    { label: 'Go quietly', right: 'cooperating counts', fn: () => { if (!live()) return; closePanel(); stopTok = null; endChase('caught'); for (const c of cs) if (c !== main) Sim.addEvidence(c, 3, 'arrested on another charge'); arrest(main, true); } },
     { label: 'Twist free and run', right: 'Speed · Movement', fn: async () => { if (!live()) return; closePanel(); stopTok = null; const sc = await runMini('timing', 'Break free!', { skill: S.stats.Speed + S.skills.Movement - 1, reps: 2, straight: 'Give up' });
-      if (sc == null) { endChase('caught'); return arrest(main, true); } if (sc >= .5) { if (chase) { chase.stun = 2.2; chase.cool = 4; } P.playAct(w.g, 'flinch'); main.ev += 1; S.notoriety = Math.min(100, S.notoriety + 3); notify('You twist out of the grip. Run!', 'warn'); }
+      if (sc == null) { endChase('caught'); return arrest(main, true); } if (sc >= .5) { if (chase) { chase.stun = 2.2; chase.cool = 4; } P.playAct(w.g, 'flinch'); Sim.addEvidence(main, 1, 'resisted arrest'); S.notoriety = Math.min(100, S.notoriety + 3); notify('You twist out of the grip. Run!', 'warn'); }
       else { endChase('caught'); main.sev = Math.min(4, main.sev + 1); arrest(main); } } },
     { label: 'Fight the officer', right: 'Hand-to-Hand · a serious crime', fn: async () => { if (!live()) return; closePanel(); stopTok = null; const sc = await runMini('timing', 'Fight', { skill: S.skills['Hand-to-Hand'] + S.stats.Strength / 2 - 3, reps: 3, straight: 'Give up' });
       if ((sc ?? 0) >= .67) koOfficer(w); 
@@ -1532,7 +1532,7 @@ function checkArrest(dt) { arrestCooldown -= dt; if (arrestCooldown > 0) return;
     if (u) { open.knocked = true; const o = citizens[u.crew.find(id => citizens[id] && LF.canAct(citizens[id]))]; A.sfx('bad');
       return panel('Knocking at the door', `“${S.name}? ${o ? 'Officer ' + surname(o) + ', ' : ''}Port Sterling police. We have a warrant — open the door.”`, [
         { label: 'Open the door', right: 'cooperating counts', fn: () => { closePanel(); arrest(c, true); } },
-        { label: 'Keep quiet and wait', right: 'they may leave', fn: () => { closePanel(); c.ev += .5; notify('You hold your breath. Footsteps on the landing.', 'warn'); } }]); } }
+        { label: 'Keep quiet and wait', right: 'they may leave', fn: () => { closePanel(); Sim.addEvidence(c, .5, 'ignored a warrant knock'); notify('You hold your breath. Footsteps on the landing.', 'warn'); } }]); } }
   // a closed warrant visit: a neighbour mentions it soon after the officers leave (that's how you'd know)
   if (!open) for (const I of LF.L().inc) if (I.warrant && !I.open && I.served === 'nobody home' && !I.told && I.caseId === c.id) { I.told = true; if (Math.hypot(I.x - player.x, I.z - player.z) > 30) notify(`A neighbour messages you: police came to ${M.lots[I.lotId]?.name || 'your door'} asking for you.`, 'warn'); }
   if (open || S.t < S.warrant.next) return;
@@ -1668,7 +1668,7 @@ function postLoop() { const img = snap(); const [r, c] = M.toCell(player.x, play
   S.followers += gain; { const ob = interior && Sim.ownedBiz(interior.lot.id); if (ob) { ob.followers = (ob.followers || 0) + Math.round(gain * .8); ob.rep = Math.min(1.6, ob.rep + .01); } } S.fame = Math.min(100, Math.log10(S.followers + 1) * 18 - 18); if (S.misc.portfolio) S.misc.portfolio--;
   S.feed.unshift({ who: S.handle, text: `${place} ${onTrend ? tag : ['✨', '', 'tonight', 'no filter', 'home'][(Math.random() * 5) | 0]}`, img, t: S.t, likes: Math.round(gain * (3 + Math.random() * 4)) }); bumpNeed({ fun: 6, social: 4 }); Sim.addXp('Music & Art', 1);
   // a geotag is a public claim about where you were and when — and the evidence system reads it exactly that way
-  const near = S.cases.filter(cs => !cs.closed && cs.x != null && S.t - (cs.t ?? -1e9) < 120 && Math.hypot(cs.x - player.x, cs.z - player.z) < 220); for (const cs of near) cs.ev += 1.5;
+  const near = S.cases.filter(cs => !cs.closed && cs.x != null && S.t - (cs.t ?? -1e9) < 120 && Math.hypot(cs.x - player.x, cs.z - player.z) < 220); for (const cs of near) Sim.addEvidence(cs, 1.5, 'geotagged post');
   S.misc.lastPostWhy = `Place ${stars(fPlace)} · Timing ${stars(fTime)} · Look ${stars(fLook)} · Company ${stars(fPeople * (friend ? 1.1 : 1))}${onTrend ? ` · on trend ${tag}` : ''}${fFatigue < 1 ? ' · too soon after your last post' : ''}${S.misc.streak > 1 ? ` · ${S.misc.streak}-day streak` : ''}`;
   notify(`Posted to Loop. +${gain} followers. ${S.misc.lastPostWhy}`, 'gold'); if (near.length) setTimeout(() => notify('That geotag puts you right where something just happened. Somebody will notice.', 'warn'), 1800); openApp('Loop'); }
 function snap() { renderer.render(interior ? interior.scene : scene, camera); const c = document.createElement('canvas'); c.width = 320; c.height = 200; const src = renderer.domElement; const ar = src.width / src.height; let sw = src.width, sh = src.height; if (ar > 1.6) sw = sh * 1.6; else sh = sw / 1.6; c.getContext('2d').drawImage(src, (src.width - sw) / 2, (src.height - sh) / 2, sw, sh, 0, 0, 320, 200); return c.toDataURL('image/jpeg', .7); }
@@ -2145,7 +2145,7 @@ function lifeFrame(dt) { LF.update(dt); unitFrame(dt); lifeT -= dt; if (lifeT > 
       const wc = warrantCase(); if (wc && !S.masked && d < 16 && LF.canAct(c) && Math.random() < .3) { Sim.hooks.copSaw(wc, { w, why: 'warrant' }); continue; }
       const key = S.masked ? 'desc:' + N.description().key : 'player'; const m = (c.mem || []).find(m => m.kind === 'victim' && m.perp === key && !(m.acted > S.t - 10));
       if (m) { m.acted = S.t; const I = LF.incById(m.inc); let cs = I && I.caseId != null ? S.cases.find(x => x.id === I.caseId) : null;
-        if (!cs) cs = S.cases.filter(x => !x.closed && /police officer/i.test(x.kind)).pop(); if (cs) { cs.ev += 2; cs.named = cs.named || key === 'player'; Sim.hooks.copSaw(cs, { w }); notify(`Officer ${surname(c)} knows you — the one who put them down.`, 'bad'); } } } } }
+        if (!cs) cs = S.cases.filter(x => !x.closed && /police officer/i.test(x.kind)).pop(); if (cs) { Sim.addEvidence(cs, 2, 'officer recognised you'); cs.named = cs.named || key === 'player'; Sim.hooks.copSaw(cs, { w }); notify(`Officer ${surname(c)} knows you — the one who put them down.`, 'bad'); } } } } }
 
 // An officer hurt on duty (Phase 3 §5). While they wait for help they stay where they came to: radio first, then wait,
 // watching the attacker if they can see them and keeping their distance; they do not chase, fight or patrol. Once

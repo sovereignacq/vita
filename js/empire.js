@@ -8,7 +8,7 @@
 // Products: cannabis everywhere; the harder register (powder, rock, pills) is the mature setting, which the prototype
 // ships ON by default so the whole game can be tested (design ruling, Dec 6 2026). Settings can turn it off.
 // One hard line, unchanged: no selling to minors. Crew are adults; the simulation never generates a sale to a minor.
-import { S, hooks, dayIndex, hourOf, earn, pay, addXp, bizForecast, fmtMoney } from './sim.js';
+import { S, hooks, dayIndex, hourOf, earn, pay, addXp, bizForecast, fmtMoney, addEvidence } from './sim.js';
 import { citizens } from './people.js';
 import * as M from './map.js';
 import * as N from './nemesis.js';
@@ -58,8 +58,8 @@ const daily = k => Math.max(0, E().sales.filter(x => x.k === k && x.d > dayIndex
 
 // ---------- the file: one slow case, built only by what happens (no clock that fills by itself) ----------
 function file() { const e = E(); let c = S.cases.find(x => x.id === e.file && !x.closed);
-  if (!c) { c = { id: S.cases.length + 1, kind: 'Narcotics conspiracy', sev: 4, slow: true, day: dayIndex(), ev: 0, where: 'the street', district: 'Port Sterling', closed: false, named: true, desc: '', descText: '', t: S.t }; S.cases.push(c); e.file = c.id; } return c; }
-export function evidence(n, why) { if (n <= 0) return; const c = file(); c.ev += n; E().lastEv = dayIndex(); (c.notes = c.notes || []).push(why); if (c.notes.length > 12) c.notes.shift(); }
+  if (!c) { c = { id: S.cases.length + 1, kind: 'Narcotics conspiracy', sev: 4, slow: true, day: dayIndex(), where: 'the street', district: 'Port Sterling', closed: false, named: true, desc: '', descText: '', t: S.t }; addEvidence(c, 0, 'file opened'); S.cases.push(c); e.file = c.id; } return c; }
+export function evidence(n, why) { if (n <= 0) return; const c = file(); addEvidence(c, n, 'conspiracy: ' + why); E().lastEv = dayIndex(); (c.notes = c.notes || []).push(why); if (c.notes.length > 12) c.notes.shift(); }
 export function fileEv() { const c = S.cases.find(x => x.id === E().file && !x.closed); return c ? c.ev : 0; }
 const insulated = () => { const e = E(); return e.lt >= 0 && dayIndex() - e.touched > 14; };
 export const isInsulated = insulated; // a lieutenant runs it and your hands have been clean for two weeks
@@ -163,7 +163,7 @@ export function tick(day) { const e = E(); if (e.connect < 0 && !e.crew.length) 
   if (raw > 0) { earn(Math.round(raw), 'Cash'); e.unexplained += raw; }
   e.unexplained *= .985; if (e.unexplained > 20000) evidence(Math.min(.45, (e.unexplained - 20000) / 90000), 'money you can\'t explain');
   // a quiet operation cools: no new evidence for ten days and the file thins
-  const f = S.cases.find(x => x.id === e.file && !x.closed); if (f && day - e.lastEv > 10) f.ev = Math.max(0, f.ev - .05);
+  const f = S.cases.find(x => x.id === e.file && !x.closed); if (f && day - e.lastEv > 10) addEvidence(f, f.ev > .05 ? -.05 : -f.ev, 'conspiracy: going cold'); // = max(0, ev - .05)
   // rivals and police at the door
   const biggest = () => [...e.stashes].sort((a, b) => KINDS.reduce((x, k) => x + stashOf(b, k), 0) - KINDS.reduce((x, k) => x + stashOf(a, k), 0))[0];
   if (stashUnits() > 40 && S.notoriety > 35 && Math.random() < .015) { const s = biggest(); let lost = 0; for (const k of KINDS) { const q = Math.round(stashOf(s, k) * .5); s.u[k] = stashOf(s, k) - q; lost += q; } rep.events.push(`Somebody hit the stash at ${M.lots[s.lot].name}: ${lost} packages gone.`); }

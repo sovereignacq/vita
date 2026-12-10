@@ -8,7 +8,7 @@
 // `mem`. It owns S.life: incidents, responder units, home inventories, and scheduled reactions. game.js renders what this
 // module says (walkers, vehicles, crews) and reports physical facts back (positions, LOS, who is standing where).
 // Nothing here polls 1,400 files: it touches only the people in S.life.active and the units with work to do.
-import { S, hooks as SH, dayIndex, sunInfo } from './sim.js';
+import { S, hooks as SH, dayIndex, sunInfo, addEvidence } from './sim.js';
 import { citizens } from './people.js';
 import * as M from './map.js';
 import * as N from './nemesis.js';
@@ -282,7 +282,7 @@ export function report(incId, by, o = {}) { const I = incById(incId); if (!I || 
   if (c) { note(c, `called ${I.dead.length ? 'in a body' : 'it in'} (${I.type.toLowerCase()})`, { kind: 'report', inc: I.id }); host.called(c, I); }
   // the caller's description goes into the case: a name only if they actually knew who it was
   const w = I.witnesses.find(q => q.id === by); if (w && w.saw && w.perp) { if (w.perp === 'player') I.named = true; else if (!I.desc && String(w.perp).startsWith('desc:')) I.desc = w.perp.slice(5); }
-  if (I.caseId != null) { const cs = (S.cases || []).find(x => x.id === I.caseId); if (cs) { cs.ev += w && w.saw ? 1 : .4; if (I.named && w && w.perp === 'player') cs.named = true; cs.reported = true; } }
+  if (I.caseId != null) { const cs = (S.cases || []).find(x => x.id === I.caseId); if (cs) { addEvidence(cs, w && w.saw ? 1 : .4, w && w.saw ? 'report: eyewitness' : 'report');  if (I.named && w && w.perp === 'player') cs.named = true; cs.reported = true; } }
   const first = I.status === 'unreported'; if (first) { I.status = 'reported'; I.reportedAt = gmin(); log(`incident #${I.id} reported by ${by === 'player' ? 'the player' : c ? c.name : by}`); }
   dispatch(I); return I; }
 
@@ -354,7 +354,7 @@ export function nearestHospital(x, z, clinicOK = false) { let b = null, bd = 1e1
 // Police on scene take statements: each witness who saw adds to the case; the case gets the best description anyone gave
 function statements(I, u) { let n = 0; for (const w of I.witnesses) { const c = cit(w.id); if (!c || !conscious(c)) continue; n++; if (w.saw && w.perp === 'player') I.named = true; if (w.saw && w.perp && String(w.perp).startsWith('desc:') && !I.desc) I.desc = String(w.perp).slice(5); }
   I.statements = n; I.processed = true; I.evidence.push(...(I.dead.length ? ['body', 'scene photographs'] : []), ...(n ? [`${n} statement${n > 1 ? 's' : ''}`] : []));
-  if (I.caseId != null) { const cs = (S.cases || []).find(x => x.id === I.caseId); if (cs) { cs.ev += n * .6 + (I.dead.length ? 1.5 : 0); if (I.named) cs.named = true; } } log(`#${I.id} statements: ${n}`); }
+  if (I.caseId != null) { const cs = (S.cases || []).find(x => x.id === I.caseId); if (cs) { addEvidence(cs, n * .6 + (I.dead.length ? 1.5 : 0), 'statements');  if (I.named) cs.named = true; } } log(`#${I.id} statements: ${n}`); }
 // Hospital: the patient keeps their file, their wounds, and a recovery clock (§41: recovery is a state, not a reset)
 function admit(c, Lt) { const h = H(c); setState(c, 'hospital', 'admitted to ' + Lt.name); h.where = Lt.id; h.bleed = null; h.out = 0; h.care = null;
   const days = (h.wounds || []).reduce((a, w) => a + (w.kind === 'gunshot' ? (w.zone === 'limb' ? 2 : 5) : w.kind === 'vehicle' ? 3 : .5), 0); h.until = gmin() + Math.max(.4, days) * 1440; note(c, `admitted to ${Lt.name}`, { kind: 'care' }); c.down = null; }

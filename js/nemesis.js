@@ -8,7 +8,7 @@
 // Thin by design: reads people/cases/look through the calls below, writes only S.grudges and the player's mail.
 // Event-driven: wronging, encounter, entering a district, an application, a life change, an anniversary, the day tick
 // over this small set of records. The Director caps how many are awake.
-import { S, hooks, dayIndex } from './sim.js';
+import { S, hooks, dayIndex, addEvidence } from './sim.js';
 import { citizens } from './people.js';
 import * as M from './map.js';
 
@@ -230,6 +230,6 @@ export function unmasked(x, z, watchers, camChance) { let hit = 0;
   for (const c of S.cases || []) { if (c.closed || c.named !== false) continue; if (S.t - (c.t ?? -1e9) > 180 || Math.hypot((c.x ?? 1e9) - x, (c.z ?? 1e9) - z) > 150) continue; if (watchers > 0 || Math.random() < camChance) { identify(c.desc); hit++; break; } }
   return hit; }
 // cases merge on the description first; a name lands on all of them — and on every description-grudge — at once
-export function identify(descKey) { let n = 0; for (const c of S.cases || []) if (!c.closed && c.named === false && c.desc === descKey) { c.named = true; c.ev += 2; n++; }
+export function identify(descKey) { let n = 0; for (const c of S.cases || []) if (!c.closed && c.named === false && c.desc === descKey) { c.named = true; addEvidence(c, 2, 'identified from description'); n++; }
   for (const r of all()) if (live(r) && !r.named && r.desc === descKey) { r.named = true; r.reveal = true; for (const i of r.inc) if (i.perceived === 'desc:' + descKey) i.perceived = 'player'; climb(r, 3, true); promote(r); } sync(); return n; }
 export function eagerWitness(c) { const r = rec(c.id); return awake(r) && r.named && r.tier >= 2; }

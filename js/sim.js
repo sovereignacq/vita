@@ -361,17 +361,25 @@ export function crime(kind, severity, ctx) { // ctx: {district wealth, witnesses
   // the same incident against the same person (a second punch, the knockout that follows) is the same case, made worse — not a
   // new file. A different victim in the same scene (an officer stepping in, a bystander) is a separate charge with its own case.
   const prior0 = ctx.inc != null && hooks.caseOf ? hooks.caseOf(ctx.inc) : null; const prior = prior0 && (prior0.victim === undefined || (prior0.victim ?? null) === (ctx.victim ?? null)) ? prior0 : null;
-  if (prior && !prior.closed) { prior.ev += ev; prior.named = prior.named || named; if (severity > prior.sev) { prior.sev = severity; prior.kind = kind; } prior.counts = (prior.counts || 1) + 1; prior.t = S.t;
+  if (prior && !prior.closed) { addEvidence(prior, ev, 'crime:' + kind); prior.named = prior.named || named; if (severity > prior.sev) { prior.sev = severity; prior.kind = kind; } prior.counts = (prior.counts || 1) + 1; prior.t = S.t;
     if (ctx.cop) hooks.copSaw(prior, ctx.cop); return { inc: ctx.inc, ev, seen: seen.length + (ctx.cop ? 1 : 0), id: prior.id, cop: !!ctx.cop, named, merged: true }; }
-  const c = { id: S.cases.length + 1, kind, sev: severity, victim: ctx.victim ?? null, day: dayIndex(), ev, where: ctx.where, district: ctx.district, closed: false, named, desc: desc.key, descText: desc.text, t: S.t, x: ctx.x, z: ctx.z };
-  S.cases.push(c); S.notoriety = Math.min(100, S.notoriety + severity * (ev > 0 ? 2 : .5)); addXp('Street Smarts', 3 + severity);
+  const c = { id: S.cases.length + 1, kind, sev: severity, victim: ctx.victim ?? null, day: dayIndex(), where: ctx.where, district: ctx.district, closed: false, named, desc: desc.key, descText: desc.text, t: S.t, x: ctx.x, z: ctx.z };
+  addEvidence(c, ev, 'crime:' + kind); S.cases.push(c); S.notoriety = Math.min(100, S.notoriety + severity * (ev > 0 ? 2 : .5)); addXp('Street Smarts', 3 + severity);
   if (ev >= 1) hooks.feed({ who: 'The Wire', text: `${kind} reported at ${ctx.where}, ${ctx.district}. ${!named ? `Police are looking for ${desc.text}. ` : ''}${ctx.cop ? 'An officer on patrol witnessed it.' : seen.length ? seen.length + ' witness' + (seen.length > 1 ? 'es' : '') + ' gave statements.' : 'Police are reviewing footage.'}`, news: true });
   if (ctx.inc != null && hooks.linkCase) hooks.linkCase(ctx.inc, c.id);
   if (ctx.cop) hooks.copSaw(c, ctx.cop);
   return { inc: ctx.inc, ev, seen: seen.length + (ctx.cop ? 1 : 0), id: c.id, cop: !!ctx.cop, named };
 }
+// Phase 4.1B (DEC-006, VITA-BUG-0101): the ONLY writer of a case's evidence (`ev`). Every source names itself; the case keeps
+// a short ledger of where its evidence came from (last 12 entries; a repeat of the same source merges into the last entry so
+// daily investigation or decay cannot flush the record). Additive field: old saves without a ledger work unchanged.
+export const LEDGER_MAX = 12;
+export function addEvidence(cs, n, src) { if (!cs) return 0; cs.ev = (cs.ev || 0) + n;
+  if (n) { const L = cs.ledger || (cs.ledger = []), last = L[L.length - 1];
+    if (last && last.src === src) { last.n += n; last.t = S.t; } else { L.push({ t: S.t, n, src: src || 'unknown' }); if (L.length > LEDGER_MAX) L.splice(0, L.length - LEDGER_MAX); } }
+  return cs.ev; }
 function investigate() { // no automatic police: cases are built over days
-  for (const c of S.cases) { if (c.closed) continue; if (c.slow) { if (c.ev >= 6 + c.sev) S.waitingArrest = c.id; continue; } /* the conspiracy file only grows from what happens */ if (c.ev <= 0) { if (dayIndex() - c.day > 3) c.closed = true; continue; } const M2 = M.ZONES[Object.keys(M.ZONES).find(k => M.ZONES[k].name === c.district)]?.wealth ?? .4; c.ev += Math.random() * (.35 + M2 * .6) * (c.sev >= 3 ? 1.4 : 1) * (c.named === false ? .5 : 1);
+  for (const c of S.cases) { if (c.closed) continue; if (c.slow) { if (c.ev >= 6 + c.sev) S.waitingArrest = c.id; continue; } /* the conspiracy file only grows from what happens */ if (c.ev <= 0) { if (dayIndex() - c.day > 3) c.closed = true; continue; } const M2 = M.ZONES[Object.keys(M.ZONES).find(k => M.ZONES[k].name === c.district)]?.wealth ?? .4; addEvidence(c, Math.random() * (.35 + M2 * .6) * (c.sev >= 3 ? 1.4 : 1) * (c.named === false ? .5 : 1), 'investigation');
     if (c.named === false) { if (Math.random() < .025 * c.sev + (S.cases.filter(o => !o.closed && o.named === false && o.desc === c.desc).length - 1) * .02) N.identify(c.desc); if (c.named === false) { if (dayIndex() - c.day > 45) c.closed = true; continue; } }
     if (c.ev >= 6 + c.sev) { S.waitingArrest = c.id; } if (dayIndex() - c.day > 30 && c.ev < 4) c.closed = true; } }
 export function sentence(c) { const prior = S.record.length; const days = Math.round({ 1: 0, 2: 3, 3: 14, 4: 45, 5: 365 }[Math.min(5, c.sev)] * (1 + prior * .5)); const fine = c.sev === 1 ? 350 * (1 + prior * .5) : 0; return { days, fine }; }
