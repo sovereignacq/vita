@@ -2,7 +2,15 @@
 
 IDs are permanent: `VITA-BUG-NNNN`, never reused, never deleted. Resolved bugs stay listed with how they were resolved.
 Status values: **Open** · **In Progress** · **Fixed — Verified** (automated or input-driven test) · **Fixed — Unverified** · **Won't Fix** · **Historical — details missing**.
-Severity: P0 (blocks play) · P1 (breaks a core system) · P2 (wrong or degraded behaviour) · P3 (minor).
+Severity (scale set by the creative director on December 10, 2026):
+- **P0**: irreversible save loss, destructive save replacement, failed recovery mechanisms and other release-blocking data-integrity failures; also anything that blocks play.
+- **P1**: major simulation, architecture, gameplay and testing-integrity defects.
+- **P2**: significant localized defects.
+- **P3**: minor defects.
+
+Entries before VITA-BUG-0097 were rated on the earlier scale (P0 = blocks play); they are re-rated when next worked on.
+
+Verification terms for open entries: **source-confirmed** (visible in the code at the cited lines), **reproduced** (made to happen in the game or a test), **reported** (seen by the user, not yet confirmed).
 Detailed root-cause write-ups: Phase 1 → `VITA_PROTOTYPE_AUDIT.md` §1, Phase 2 → `VITA_PROTOTYPE_AUDIT.md` P2.1.
 
 ## Open
@@ -24,8 +32,219 @@ Detailed root-cause write-ups: Phase 1 → `VITA_PROTOTYPE_AUDIT.md` §1, Phase 
 | VITA-BUG-0059 | P3 | A storefront sign far from the camera shows its trade ("COFFEE", "BAR") rather than its name. Names stream in within about 130 m. | Side effect of the VITA-BUG-0044 fix, by design | — |
 | VITA-BUG-0060 | P2 | Real-device coverage is partial: one real device passed, desktop GPUs, other devices and long sessions not yet covered | Environment limit. **Real-device acceptance passed on December 7, 2026** for 1796673153-086e: the user's 17 manual checks all passed (loads past the loading screen, existing character loads, guns/money/belongings intact, 10+ minutes stable, close and reopen, portrait, landscape, minigames fit, no overlapping spawns, witnesses react, police respond to witnessed crimes and to an attacked officer, arrest prompt needs a nearby officer, paramedics treat the unconscious, no duplicate map places, signs load on approach; list in DEVELOPMENT_LOG.md). Stays Open for what that pass did not cover: (1) desktop with a real GPU, (2) other phones/tablets and browsers, (3) long sessions (an hour and more, memory over time). | user: desktop real-GPU pass, a second device/browser, a long session |
 | VITA-BUG-0075 | P3 | Intermittent: once in a startup-suite run (T7, phone portrait), after Continue the player did not move under a touch drag (0 m), with no page error, stable frames and the save intact | Seen once on December 8, 2026 in the full `startup.cjs` run on the Phase 3 build; not reproduced in the re-runs that followed. Cause not determined: the run had no diagnostic. Not known whether it is the game (input held, e.g. by a panel or a lock) or the test (touch events lost at about 1 fps). `startup.cjs` now records the player's state when a movement check fails | Investigate on next occurrence (diagnostic in place) |
-| VITA-BUG-0076 | **P0** | After exiting, the save was not recognised and Continue was disabled (Phase 4 obs. 6) | In Progress: resilient saves, generations, backups, export/import and a title screen that says *why* there is no save are built and tested (`phase4_save.cjs` 23/23); the device-side cause is **not confirmed**. Full entry: Resolved → Phase 4 | Real-device check: save, close the app, reopen in the same browser/app |
+| VITA-BUG-0076 | **P0** | After exiting, the save was not recognised and Continue was disabled (Phase 4 obs. 6) | In Progress: resilient saves, generations, backups, export/import and a title screen that says *why* there is no save are built and tested (`phase4_save.cjs` 23/23); the device-side cause is **not confirmed**. Full entry: Resolved → Phase 4 | Real-device check: save, close the app, reopen in the same browser/app Re-reported December 9, 2026 ("disappearing saves"). Code paths with the same symptom: VITA-BUG-0103, 0104, 0106, 0107. |
 | VITA-BUG-0096 | P3 | Startup at the slowest CPU setting (6× throttled, phone landscape) is slower than 1796700742-0656: title +0.6 to +5.6 s, longest task +0.5 to +2.7 s across three comparisons; desktop and 4× unchanged | Found by the Phase 4 before/after timings (TEST_RESULTS Phase 4 §4). Cause not investigated; the stage timings at normal speed are within 100 ms of the live build. Every 6× run still passes its startup checks. Not a real-device observation | Profile the 6× startup (which task grew); ROADMAP B |
+| VITA-BUG-0097 | P1 | The pause menu and speed 0 freeze only part of the world: walkers, traffic, police, arrests, grudges, red lights and gig checks keep running; at ×6/×30 police units move faster but walkers and traffic stay at ×1 | Source-confirmed, not reproduced. `js/game.js` `frameInner` 1818, 1848–1852; `updatePolice` 1318–1337. Includes the user's audit observation 4. Details below | Phase 4.1 candidate: one `simStep` |
+| VITA-BUG-0098 | P1 | Test-integrity: the step the browser tests drive (`worldStep`) is not the loop the game runs (ignores the pause menu, skips grudge, red-light and gig checks, scales arrests differently) | Source-confirmed. `js/game.js` `worldStep` 2010–2013 vs `frameInner` 1818–1852. Details below | Same fix as 0097 |
+| VITA-BUG-0099 | P1 | One citizen can have two bodies: people placed in an interior never get `cit.body`, so the street can draw the same person as a walker, and two cached rooms can hold the same person | Source-confirmed, not reproduced. `js/game.js` `populateInterior` `add()` 757; `js/people.js` `spawnNear` 410–411. Details below | Embodiment registry (ARCH GAP §9.7) |
+| VITA-BUG-0100 | P1 | A citizen's whereabouts are not kept off-screen: a walker removed from view forgets where they were, and who is inside a building follows the timetable, not who walked in | Source-confirmed, not reproduced. `js/people.js` `remove` 524, `spawnNear` 402–411, `w.arrived` 450 never read. Breaks the CLAUDE.md simulation-intelligence rule. Details below | Far-tier location record |
+| VITA-BUG-0101 | P1 | Shared state has no owners: case evidence `ev` is written at 14 places in 5 modules; systems are joined by 27 single-slot callbacks and 8 functions patched over in `game.js` | Source-confirmed. Details below | Owner registry + evidence writer + event journal (ARCH GAP §9.1, B1) |
+| VITA-BUG-0102 | P3 | Closing any panel clears the pause (`closePanel` sets `menuPause = false`) | Source-confirmed. `js/game.js` 336. Details below | — |
+| VITA-BUG-0103 | **P0** | A failed save is ignored on three exits: Load game (which promises the game "is saved first and kept"), Settings → Save & quit, and Export. Progress since the last good save is lost without warning | Source-confirmed, not reproduced (needs a storage failure). `js/game.js` `chooseLoad` 390, `sQuit` 1538, `exportMenu` 395. Details below | Phase 4.1 candidate |
+| VITA-BUG-0104 | **P0** | A full store deletes every rolling backup and the previous save, and the save still fails; earlier-life archives are never cleaned up | Source-confirmed, not reproduced. `js/saves.js` `put` 32–35, `writeMain` 44–46, `archive` 73–74. Details below | Phase 4.1 candidate |
+| VITA-BUG-0105 | **P0** | An imported code that is valid JSON but malformed passes `checkSave`, becomes the main save, then fails to load; automatic recovery is never tried and the error panel says the save "has not been changed" | Source-confirmed, not reproduced. `js/sim.js` `checkSave` 408–414, `applySave` 424; `js/saves.js` `importText` 78–80; `js/game.js` 117–121. Details below | Phase 4.1 candidate |
+| VITA-BUG-0106 | **P0** | Two open copies of the game (tabs or windows of one origin) overwrite each other: the last one to save or close wins, with no warning | Source-confirmed, not reproduced. `js/game.js` 1272–1278; `js/saves.js` `writeMain` 41–49; no `storage` listener or lock in `js/`. Details below | Phase 4.1 candidate |
+| VITA-BUG-0107 | P1 | A save made by a newer build is silently relabelled as the current schema, and the next autosave drops the fields this build does not know | Source-confirmed, latent (no schema-4 build exists). `js/sim.js` `migrate` 434. **Must be fixed before the first build that raises `SCHEMA`.** Details below | Before any schema change |
+| VITA-BUG-0108 | P1 | The copy of an unreadable save is kept only once, bypasses `saves.js`, ignores a failed write, and still says "The unreadable copy was kept" | Source-confirmed, not reproduced. `js/sim.js` `load` 428–430. Weakens the VITA-BUG-0046 guarantee. Details below | Phase 4.1 candidate |
+| VITA-BUG-0109 | P1 (provisional) | Failed backup imports (user, audit request, obs. 2) | Reported, not reproduced. Import was only tested with codes the game exported itself. Details below | Needs the failing code or steps |
+| VITA-BUG-0110 | P1 (provisional) | Autosave selection problems (user, audit request, obs. 3) | Reported, not reproduced. Possible contributors: 0106, 0107. Details below | Needs steps |
+| VITA-BUG-0111 | P1 (provisional) | Starting partners disappear (user, audit request, obs. 5) | Reported after the VITA-BUG-0081 fix, not reproduced; verified headless only. Possible regression of 0081. Details below | Needs steps |
+| VITA-BUG-0112 | P2 | Family members stay where they are (user, audit request, obs. 6) | Confirmed gap: family routines were never built (`ARCHITECTURE.md` §9.9); the missing far-tier location (0100) is the underlying cause. Details below | ROADMAP Phase 4 follow-ups |
+| VITA-BUG-0113 | P2 | A "With family" start can put five people in a one-bedroom home (user, audit request, obs. 7) | Source-confirmed. `js/sim.js` 64: the home is picked only from `projects` or `apartment` lots, regardless of household size | — |
+| VITA-BUG-0114 | P3 | Who owns or rents the household home is unclear in play (user, audit request, obs. 8) | Reported. `S.house` and `S.lease` are separate fields, and nothing in the game explains them | — |
+| VITA-BUG-0115 | P2 | Relationships can be bought: "Give them $50" adds affection and trust on every use with no limit, and "help" can then pay more than the gift cost (user, audit request, obs. 9) | Source-confirmed. `js/sim.js` `gift` 314, `help` 316–317; `gift` is not in `SOCIAL_ACTS` (334) | — |
+| VITA-BUG-0116 | P3 | Apartments have no walled bathroom (user, audit request, obs. 11) | Partly a confirmed gap: houses, condos, ranches and mansions get one (`js/interiors.js` 93–95), apartments do not | — |
+| VITA-BUG-0117 | P2 | The Drift car passes through objects (user, audit request, obs. 12) | Reported, not reproduced. The Drift car follows the road graph; its collision with parked cars and props is not tested | Needs steps |
+| VITA-BUG-0118 | P2 | The player can walk on water (user, audit request, obs. 13) | Reported, not reproduced. Walking checks `M.walkable` (`js/game.js` 544), and the water plane is at y = −0.6 (`js/world.js` 160) | Needs a location |
+| VITA-BUG-0119 | P2 | Entering and leaving buildings behaves inconsistently (user, audit request, obs. 14) | Reported, not reproduced. There are two entry systems: seamless walk-in rooms (`updateSeam`) and loaded interiors with a cut. Related to 0099 | Needs steps |
+
+## Open findings of December 10, 2026: details
+
+Sources:
+- the two read-only specialist investigations of December 10, 2026: the persistence engineer (0103–0108) and the independent technical reviewer (0097–0102);
+- the user's audit-request observations of December 9, 2026 (0109–0119), as classified in the audit package's `LATEST_GAMEPLAY_OBSERVATIONS_AND_OUTSTANDING_ISSUES.md`.
+
+The primary session re-read the cited lines of every agent finding (game build at commit `eabba12`, live version 1796782298-e584) before recording it.
+
+**Severity scale used here.** The scale was set on December 10, 2026. It is also given at the top of this file.
+
+**Verification terms.**
+- **Source-confirmed**: the defect is visible in the code at the cited lines.
+- **Reproduced**: it has been made to happen in the running game or a test.
+- **Reported**: the user saw it; it is not yet confirmed in code or reproduced.
+
+**None of 0097–0119 has been reproduced. None is fixed.**
+
+### Reconciliation with existing entries
+| Existing | Relation |
+|---|---|
+| VITA-BUG-0076 (P0, In Progress, saves not recognised) | Re-reported by the user as "disappearing saves" (audit obs. 1). No new ID. 0103, 0104, 0106 and 0107 are code paths that can produce the same symptom; none is proven to be the device cause. |
+| VITA-BUG-0077 (pause menu, resolved) | Its resolution says "time stops". 0097 shows only part of the simulation stops. The pause menu itself exists and works, so 0077 is not reopened; the remaining defect is 0097. |
+| VITA-BUG-0081 (starting family, resolved) | 0111 is the same symptom reported after the fix. It gets a separate ID because the cause is not established; if it proves to be a regression of 0081, the two will be linked. |
+| VITA-BUG-0092 (clothing, Fixed — Unverified) | Re-reported as "distorted clothing geometry" (audit obs. 10). No new ID. It stays Fixed — Unverified, and the re-report is noted here. |
+| VITA-BUG-0046 (unreadable save, resolved) | 0108 is a gap in the preservation 0046 introduced. |
+| VITA-BUG-0049 (random evidence growth) | It is one of the 14 uncontrolled evidence writers in 0101; 0101 is the structural defect behind it. |
+| VITA-BUG-0083 / 0084 (stacking, staff identity) | These are symptoms of the same missing embodiment owner as 0099. Both stay resolved. |
+| Audit obs. 4 (NPCs moving while paused) | Merged into 0097. No separate ID. |
+
+### P0: save integrity
+
+**VITA-BUG-0103: failed saves ignored on three exits (P0)**
+- **Why P0:** irreversible save loss, and the game says the opposite ("Your current game is saved first and kept").
+- **Evidence:**
+  - `js/game.js` `chooseLoad` 390: `if (mode === 'play') { notePos(); Sim.save(); }`. The result is discarded; then `SV.promote` and `location.reload()`.
+  - `js/game.js` 1538: `$('sQuit').onclick = () => { Sim.save(); location.reload(); }`.
+  - `js/game.js` `exportMenu` 395: `Sim.save()` is unchecked, then `SV.exportText()` exports whatever is stored, which may be the stale previous save.
+  - Only `leave()` (377–381) checks the result.
+- **Consequence:**
+  1. Storage is full or blocked when the player loads another life or quits.
+  2. Everything since the last good save is lost. A toast is shown, but the reload removes it at once.
+  3. Export hands out an outdated code labelled "This save".
+- **Reproduction needs:** a storage write that fails (quota filled or `setItem` blocked), then Load game, Save & quit, or Export.
+- **Verification:** source-confirmed; not reproduced. No test covers a failed save on these paths.
+
+**VITA-BUG-0104: a full store deletes every backup and still fails (P0)**
+- **Why P0:** the recovery mechanism destroys itself. Backups are deleted irreversibly even when deleting them cannot make the save fit.
+- **Evidence:**
+  - `js/saves.js` `put` 32–35. On `QuotaExceededError`, it loops, deleting each rolling generation and then `vita_save_v2_prev` until nothing is left, then returns an error. It never checks first whether freeing space could be enough.
+  - `writeMain` 44–46 calls `put(free, cur); put(PREV, cur)`. Each can evict the other copy just written, and `PREV` duplicates the newest generation.
+  - `archive` 73–74: one archive is added per new life, import and promote (each Load game of a slot or backup). No archive is ever removed.
+- **Consequence:**
+  1. After enough lives, imports and loads, the archives fill the browser's quota (about 5 MB; a save is about 109 KB per `TEST_RESULTS.md`).
+  2. The next autosave deletes all rolling backups and the previous save, then fails.
+  3. Only a stale main save remains.
+- **Reproduction needs:** fill `localStorage` close to its quota (or create many archives), then autosave.
+- **Verification:** source-confirmed; not reproduced.
+
+**VITA-BUG-0105: a malformed import replaces the main save and defeats recovery (P0)**
+- **Why P0:** the automatic recovery fails, the game shows a false message, and Continue stops working.
+  - The previous save is archived first, so it can be recovered by hand from Load game → "Earlier life". Data is not destroyed, but recovering it requires the player to know where to look.
+- **Evidence:**
+  - `js/sim.js` `checkSave` 408–414 checks only `S.name` (string), `S.look` (truthy), `S.t` (number) and that `cit` is an array.
+  - `js/saves.js` `importText` 78–80 archives the current save and writes the import to the main key without trying to apply it.
+  - `js/sim.js` `applySave` changes `citizens` and then can throw, for example `for (const id of d.stolen || [])` at 424 when `stolen` is a number.
+  - `js/game.js` 117: `Sim.load()` is not wrapped in `try`, so the Continue click does nothing.
+  - With a bad `look`, the failure comes later inside `beginPlay`. `startFailed` then says the save "has not been changed".
+  - `SV.newestAuto` is never consulted, because `checkSave` passed.
+- **Reproduction needs:** an import code that is parseable JSON with a wrong-typed field (`"stolen":1`, `"look":1`). Such a code can come from a hand-edited code, or from a future build whose fields differ.
+  - A truncated paste is **not** enough: it fails JSON parsing and is rejected safely.
+- **Verification:** source-confirmed; not reproduced. `tests/phase4_save.cjs` only imports codes the game exported itself.
+
+**VITA-BUG-0106: two open copies of the game overwrite each other (P0)**
+- **Why P0:** destructive save replacement with no warning.
+- **Evidence:**
+  - `js/game.js` 1272 (`autosave`) and 1277–1278 (`saveNow` on `pagehide`, `visibilitychange`, `beforeunload`).
+  - `js/saves.js` `writeMain` 41–49 writes unconditionally. It keeps the replaced save as a rolling generation only if more than 10 minutes have passed since that tab last made one (`GEN_EVERY`, line 16).
+  - There is no `storage` event listener, `BroadcastChannel` or `navigator.locks` anywhere in `js/`.
+- **Consequence:**
+  1. The player plays in tab B for an hour while tab A sits in the background.
+  2. Closing tab A writes its hour-old state over the main save.
+  3. Continue then loads the old life. B's progress survives only if A happened to make a rolling generation at that moment.
+- **Reproduction needs:** two tabs or windows of the same origin with the game loaded. It is unknown whether the Claude app's artifact viewer can hold two at once; a desktop or mobile browser can.
+- **Verification:** source-confirmed; not reproduced.
+
+### P1: save integrity (conditional or latent)
+
+**VITA-BUG-0107: a newer build's save is silently relabelled (P1)**
+- **Why P1 and not P0:** the consequence would be irreversible field loss, but the trigger cannot happen yet, because no build has `SCHEMA` above 3.
+  - **Release gate:** this must be fixed before the first build that raises `SCHEMA`, or before any rollback across a schema change.
+- **Evidence:**
+  - `js/sim.js` `migrate` 434 sets `d.schema = SV.SCHEMA` without checking whether the save is newer.
+  - `save()` (396) writes only the citizen fields this build knows.
+  - `checkSave` and `SV.list` do not flag `schema > 3`.
+- **Consequence:**
+  1. After a rollback, the older build loads the newer save.
+  2. Within 30 seconds it autosaves without the newer fields.
+  3. Rolling generations push the last newer copies out after a few sessions.
+- **Verification:** source-confirmed; latent.
+
+**VITA-BUG-0108: the unreadable-save copy is kept once, and its message can be false (P1)**
+- **Why P1 and not P0:**
+  - It needs a second independent corruption, or a full store, on top of an existing failure.
+  - The data at risk is already unreadable.
+  - The main harm is the false statement "The unreadable copy was kept".
+- **Evidence:** `js/sim.js` `load` 428–430.
+  - It writes `vita_save_v2_unreadable` straight to `localStorage`, bypassing `saves.js`, and only if that key is empty.
+  - A failed write is swallowed by `catch (e) {}`.
+  - The copy is not shown in Load game, Diagnostics or Export.
+- **Reproduction needs:** a corrupted main save on a nearly full store, or two corruptions in a row.
+- **Verification:** source-confirmed; not reproduced.
+
+### P1: simulation, architecture and testing integrity
+
+**VITA-BUG-0097: pause and speed control only part of the simulation (P1)**
+- **Evidence:** `js/game.js` `frameInner` 1818: `paused = mgActive || speed === 0 || menuPause` gates only `advance()` and `lifeFrame()`. Every frame, paused or not, on unscaled `dt`:
+  - `walkers.update` (1848) and `traffic.update` (1850);
+  - `checkArrest(dt)`, `staleStop`, `updatePolice(dt)`, `updateGrudges`, `checkRedLight` and `updateGig` (1852).
+  - `updatePolice` (1318–1337) stops officers only for `mgActive`. During a chase, `chase.t` keeps counting; after 75 s the chase ends as "lost" and adds `ev += 1.5` to each case.
+  - At ×6 and ×30, `lifeFrame(dt * speed)` steps life-simulation units at that speed while walkers and traffic stay at ×1.
+- **Consequence:**
+  - While "Time is stopped", people and cars keep moving (the user's audit obs. 4).
+  - A chase can be lost, and evidence added, while paused.
+  - At ×30, police cars race through traffic moving at ×1.
+- **Reproduction needs:** open the pause menu on a street with walkers (any time), or during a chase (wait more than 75 s).
+- **Verification:** source-confirmed; the user observed the moving-while-paused symptom; not reproduced in a test.
+
+**VITA-BUG-0098: tests drive a different loop from the game (P1, testing integrity)**
+- **Evidence:** `js/game.js` `worldStep` 2010–2013 is exposed as `window.__vita.worldStep` and used by `tests/phase2.cjs`, `phase3.cjs`, `phase4_e2e.cjs`, `phase4_police.cjs` and `scenarios.cjs`. Its comment says it runs "the same code the frame runs". Compared with `frameInner`, it:
+  - ignores `menuPause`;
+  - gates `checkArrest`/`staleStop` on `!paused` and scales them by `speed`;
+  - skips `updateGrudges`, `checkRedLight` and `updateGig`.
+- **Consequence:** tests can pass for behaviour the shipped loop does not have, and miss defects the shipped loop does have. No test covers pause.
+- **Note:** the root cause is shared with 0097 (no single simulation-step function). It has its own ID because it is a test-integrity failure with its own acceptance check: the frame and the tests must call the same step.
+- **Verification:** source-confirmed.
+
+**VITA-BUG-0099: one citizen can have two bodies (P1)**
+- **Evidence:**
+  - `cit.body` is set only in `js/people.js` (`spawnNear` 411, `addAt` 514) and cleared in `remove` (524).
+  - `js/game.js` `populateInterior`'s `add()` (757) builds a body with `P.makeHuman` but never sets `cit.body`.
+  - Patrons come from `patronsAt` (`people.js` 377–379). The street spawners draw from the same people and check only `cc.body`, `inCar`, alive, jailed and health.
+  - Seamless rooms are populated while the player is still outside (`updateSeam` → `openSeam`, 721–728). Up to 6 walk-in and 4 loaded rooms stay cached with their people (`cacheInterior` 677).
+  - `avail()` (756) checks only within one interior.
+- **Consequence:** the same named person can be seen seated in a diner and walking past its window, or in two nearby cached rooms.
+- **Reproduction needs:** stand near an open walk-in shop with patrons; compare walker and patron identities. A headless identity check is possible.
+- **Verification:** source-confirmed; not reproduced.
+
+**VITA-BUG-0100: citizens' whereabouts are not kept off-screen (P1)**
+- **Evidence:**
+  - Citizens have no stored position. `js/people.js` `remove` (524) clears the body and writes nothing back, except for downed bodies (435).
+  - `spawnNear` (402–411) draws a random citizen whose state is "out" and places them 140–200 m from the player.
+  - `w.arrived = w.dest.id` (450) is never read. A walker entering a door is removed (457), and interiors fill from the timetable (`game.js` 764–773).
+  - `ARCHITECTURE.md` §9.9 says far citizens are "derived from schedule … not stepped". Life-simulation units (`js/life.js` `travel` 324, `u.drawn`) do keep one continuous position; people do not.
+- **Consequence:** someone followed into a bar is not inside, and reappears elsewhere minutes later. Witnesses, the nemesis system and household routines inherit the gap. This breaks the CLAUDE.md rule that existence never depends on rendering distance.
+- **Reproduction needs:** follow one named walker to a door and enter.
+- **Verification:** source-confirmed; not reproduced.
+
+**VITA-BUG-0101: shared state with no owners or event bus (P1, architecture)**
+- **Evidence:**
+  - Case evidence `ev` is written directly at 14 places:
+    - `js/game.js` 325, 1065, 1184, 1337, 1343, 1356, 1425, 1561 and 2038;
+    - `js/life.js` 285 and 357;
+    - `js/sim.js` 374;
+    - `js/empire.js` 62;
+    - `js/nemesis.js` 233.
+  - `sim.js` `dayTick` turns `ev` into warrants, with no cap and no record of where evidence came from.
+  - There are 27 single-slot callbacks (`LF.host.*`, `Sim.hooks.*`, `P.WH.*`, `P.TH.*`), all assigned in `game.js`.
+  - Eight functions (`doAct`, `talkTo`, `enterLot`, `exitLot`, `togglePhone`, `enterCar`, `exitCar`, `postLoop`) are patched over at `game.js` 2085–2092 to feed the story system.
+- **Consequence:**
+  - Evidence that leads to a warrant cannot be traced.
+  - A second listener for any hook silently replaces the first.
+  - The simulation cannot run or be tested without `game.js`.
+- **Verification:** source-confirmed (static count).
+
+### P3
+
+**VITA-BUG-0102: closing any panel unpauses (P3)**
+- **Evidence:** `js/game.js` `closePanel` 336 always sets `menuPause = false`.
+- **Consequence:**
+  - Closing a panel reached from the pause menu, or one opened during pause, resumes the game without the player choosing Resume.
+  - Combined with 0097, a police panel opened during pause (police keep running) unpauses the game when closed.
+- **Verification:** source-confirmed.
+
+### User-reported (December 9, 2026 audit request)
+0109–0119 are as summarised in the Open table. For each, the next step is reproduction steps or a save from the user's device. Severities marked "provisional" will be re-rated once the cause is known.
+
+The user's real-device save code (VITA1) was not available for the audit, so 0109–0111 cannot be investigated against it yet.
 
 ## Resolved
 
@@ -47,11 +266,11 @@ Test commits are listed in CHANGELOG.md.
 | ID | Sev | Player observation | Root cause | Resolution | Status |
 |---|---|---|---|---|---|
 | VITA-BUG-0076 | **P0** | After exiting, the save was not recognised and Continue was disabled (obs. 6) | **Not confirmed on the device.** Code-side causes found: a save lives only in the storage of the browser or app that made it (the artifact viewer, another browser or a private window each start empty), and cleared site data removes it; the title screen then greyed out Continue with no explanation; a failed write was only warned about once; there was no way to move a save | `js/saves.js`: a save is checked before it is stored and read back after; rolling generations (`vita_gen_0..2`) plus `vita_save_v2_prev`; manual slots; earlier lives archived instead of overwritten; a metadata record (`vita_save_meta`) so the title screen says why there is no save (empty storage, blocked storage, or "a save for X was written on … and is gone"); saves on `pagehide`/`visibilitychange`; export/import code (`VITA1:`) | **In Progress**: code side Fixed — Verified (`phase4_save.cjs` 23/23); the real-device cause still needs the user's check |
-| VITA-BUG-0077 | P1 | No save or pause menu (obs. 11) | Never built: Esc only closed panels | Pause menu (Esc or the Menu button): time stops, the player stops; Resume, Save game, Save to a slot, Load game, Export or import, Settings, Controls, Diagnostics, Return to title, Save and exit ("you can close this page") | Fixed — Verified (`phase4_save.cjs`) |
+| VITA-BUG-0077 | P1 | No save or pause menu (obs. 11) | Never built: Esc only closed panels | Pause menu (Esc or the Menu button): time stops, the player stops; Resume, Save game, Save to a slot, Load game, Export or import, Settings, Controls, Diagnostics, Return to title, Save and exit ("you can close this page") | Fixed — Verified (`phase4_save.cjs`) · December 10, 2026: the pause freezes only part of the simulation; see VITA-BUG-0097. |
 | VITA-BUG-0078 | **P1** | A walking officer ignored an assault they witnessed (obs. 9) | `Sim.hooks.perceive` (game.js): an officer who only *heard* the fight (back turned, a few metres away) was added as backup but could never become the lead, because only `p.saw` could make the lead; their statement also said they had not seen who did it | An officer within 12 m with a clear line who hears a violent act turns to it: their witness record becomes "saw, turned", and they can lead (ranked after anyone who saw it directly). Officers 45 m away with their back turned still learn nothing (not omniscient) | Fixed — Verified (`phase4_police.cjs` A–D) |
 | VITA-BUG-0079 | **P1** | A driving officer ignored an assault they witnessed (obs. 8) | Found by `phase4_police.cjs` E: the driver *did* see it and the car braked with lights on, but the same officer also "called it in"; dispatch picked the nearest unit on patrol, which was **their own car**, detached it from traffic to become the dispatch vehicle, and the stop ended as "lost" | `LF.host.engaged(u)`: dispatch (`nearestFree`, life.js) passes over a unit whose patrol car is stopped for its own officer (chase, boarding or stranded); the call brings the next car as backup | Fixed — Verified (`phase4_police.cjs` E: brakes, lights, officer gets out, seat empty) |
 | VITA-BUG-0080 | P3 | — (found while investigating 0079) | When a patrol car detaches from traffic to answer a call, the old traffic record still listed its driver in the seat | The detached record's seats are cleared | Fixed — Unverified (one-line change; no test reads the detached record) |
-| VITA-BUG-0081 | **P1** | The partner or family chosen in character creation did not exist in play (supplement) | "With family" / "With a partner" only set a label or relabelled an existing friend; no relatives were created, no two-sided partner record existed, and nothing about them was saved | `buildHousehold` (sim.js): real citizens are chosen (no one with kin or a partner first; never gang members, business owners or unhoused people), linked both ways (`kin`, `kinRel`, `partner = PLAYER`), given family memories, placed in the home (`S.house`), and saved. The Read previews and undoes exactly. Older saves are **not** given invented relatives: a "with family" life gets a one-time question instead | Fixed — Verified (`phase4_family.mjs` 38/38, headless); the intake screens with family chosen were not driven in a browser |
+| VITA-BUG-0081 | **P1** | The partner or family chosen in character creation did not exist in play (supplement) | "With family" / "With a partner" only set a label or relabelled an existing friend; no relatives were created, no two-sided partner record existed, and nothing about them was saved | `buildHousehold` (sim.js): real citizens are chosen (no one with kin or a partner first; never gang members, business owners or unhoused people), linked both ways (`kin`, `kinRel`, `partner = PLAYER`), given family memories, placed in the home (`S.house`), and saved. The Read previews and undoes exactly. Older saves are **not** given invented relatives: a "with family" life gets a one-time question instead | Fixed — Verified (`phase4_family.mjs` 38/38, headless); the intake screens with family chosen were not driven in a browser · December 9, 2026: the user reports starting partners disappearing; see VITA-BUG-0111. |
 | VITA-BUG-0082 | P2 | — (found) | Gang affiliations were regenerated at every load, so a member recruited or a member who left in play reverted | `affiliations()` / `restoreAffiliations()` (gangs.js) save and restore membership exactly; a pre-Phase-4 save keeps the generated membership and records a migration | Fixed — Verified (`phase4_world.mjs`) |
 | VITA-BUG-0083 | P2 | NPCs stand on top of each other (obs. 2) | Walkers on the same pavement segment were placed by path position only; nothing kept two bodies apart | `walkers.separate()` every frame (spatial hash): any two people closer than 0.75 m are pushed apart, half each; two at exactly the same spot are split in a direction fixed by their ids | Fixed — Verified (`phase4_e2e.cjs` H: 0 pairs within 0.35 m among 28–29 walkers in runs 3, 4 and 5; `phase2.cjs` overlap checks: 0 on top of each other at four loads) |
 | VITA-BUG-0084 | P2 | The barbershop employee's identity was inconsistent (obs. 14) | Interior staff were taken from whoever was nearby when the roster was empty, so a different person "worked" there on each visit | `P.staffFor(L, hour, day)`: whoever is on shift → a roster member covering → otherwise one unemployed adult from nearby is **hired** (workplace, job title, shift and hire date saved), so the same person is there next time; the manager is the owner or a shift worker | Fixed — Verified (`phase4_world.mjs`; `phase4_e2e.cjs` C) |
@@ -62,7 +281,7 @@ Test commits are listed in CHANGELOG.md.
 | VITA-BUG-0089 | P2 | A house used a studio interior (obs. 3) | One open-room layout for every home | Rooms by kind of home: an apartment has its own bedroom; a house, condo, ranch or mansion has a walled bedroom and bathroom (bigger ones a second bedroom), with doorways; project flats stay one room. Inner walls fold down when they block the camera | Fixed — Verified (rendered screenshot inspected; `phase4_visual.cjs`) |
 | VITA-BUG-0090 | P3 | Windows intersected doors (obs. 4) | Windows are part of the facade texture, so they showed through around a door | Each door has a solid surround in front of the facade | Fixed — Verified (rendered screenshots of a shop, two houses and an apartment front inspected) |
 | VITA-BUG-0091 | P3 | Water looked like recoloured ground (obs. 1) | A flat colour with no surface detail | A shared ripple normal map (one canvas texture), darker reflective material, scrolling with time and the camera | Fixed — Verified (rendered screenshot inspected) |
-| VITA-BUG-0092 | P3 | Clothes looked like leotards (obs. 5) | Garment shells sat 4.5 mm off the body, so tops read as painted skin | Tops stand further off the body and drape below the waist (coats most) | **Fixed — Unverified visually**: rendered at street distance, tops and trousers read as separate garments, but a close inspection at this resolution was inconclusive; needs the user's eye |
+| VITA-BUG-0092 | P3 | Clothes looked like leotards (obs. 5) | Garment shells sat 4.5 mm off the body, so tops read as painted skin | Tops stand further off the body and drape below the waist (coats most) | **Fixed — Unverified visually**: rendered at street distance, tops and trousers read as separate garments, but a close inspection at this resolution was inconclusive; needs the user's eye · December 9, 2026: re-reported as "distorted clothing geometry"; still unverified. |
 | VITA-BUG-0093 | P2 | NPCs wandered aimlessly (obs. 7) | At every corner a walker took a random turn | A destination from the person's schedule (work, an errand, a leisure place, home); greedy route toward it at most corners; at the door they go in; they give up after 7 minutes | Fixed — Verified (`phase4_e2e.cjs` B; logic in `people.js`) |
 | VITA-BUG-0094 | P2 | — (found by `phase4_e2e.cjs` I, extended session) | NPC bodies that left the world were taken out of the scene but never disposed: each kept 6–10 geometries of its own and a bone texture (its skeleton) on the GPU, so memory grew with every person met (I: geometries 960 → 1,733, textures 181 → 294 over six moves across town) | `disposeCitizen()` (human.js) frees a body's own geometries and skeleton when it leaves the world, the interior, the character preview or the look editor; the uv / skin attributes every body shares are taken off for the dispose so their GL buffers survive | Fixed — Verified (`phase4_leak.cjs`: before FAIL, after PASS; bodies still drawn correctly, screenshot inspected) |
 | VITA-BUG-0095 | P2 | — (found by `phase4_e2e.cjs` I run 5, while checking what was left after 0094) | Walk-in rooms (built when you pass an open shop's door, so you can walk in without a loading cut) were cached forever under `'s' + id`, and the loaded-interior cache dropped rooms past four without freeing them: every room kept its geometry, materials, canvas textures and its people's bodies for the rest of the session | Both caches are kept most-recently-used first and bounded (6 walk-in rooms, 4 loaded rooms); a room that falls out is freed by `disposeInterior()` (interiors.js) and its people by `disposeBody()`. The unit box, the colour-material cache and showroom cars are shared and left alone; the room you are in, or the open walk-in, is never dropped | Fixed — Verified (`phase4_leak2.cjs`: before FAIL, after PASS; 6 walk-in rooms cached after 40 different shops) |

@@ -106,6 +106,12 @@ A working button is not a finished gameplay system.
   - off-screen activity;
   - slower devices.
 - Record every newly found defect in `KNOWN_ISSUES.md` with the next sequential `VITA-BUG-` ID. Rank it by severity and dependencies, even when it is not fixed in the same session.
+  - Severity (DECISIONS.md DEC-004):
+    - P0: irreversible save loss, destructive save replacement, failed recovery and other release-blocking data-integrity failures;
+    - P1: major simulation, architecture, gameplay and testing-integrity defects;
+    - P2: significant localized defects;
+    - P3: minor defects.
+  - Mark each entry as source-confirmed, reproduced or reported. Never present a source reading as a reproduction.
 
 ### Testing integrity
 - Passing automated tests is necessary but not sufficient.
@@ -151,12 +157,12 @@ Never present implementation as acceptance. Every completion claim cites its evi
 |---|---|
 | Master Development Log | Google Doc + `DEVELOPMENT_LOG.md` |
 | Architecture | `ARCHITECTURE.md`, `ARCHITECTURE_GAP_ANALYSIS.md` |
-| Concept coverage | `VITA_PROTOTYPE_AUDIT.md`, `ARCHITECTURE_GAP_ANALYSIS.md`. A dedicated concept coverage matrix does not exist yet; propose it before creating it. |
+| Concept coverage | `CONCEPT_COVERAGE.md` (created December 10, 2026; structure and first rows only, most sections not yet audited) |
 | Roadmap | `ROADMAP.md` |
 | Known issues and bug registry | `KNOWN_ISSUES.md` |
 | Changelog and version history | `CHANGELOG.md`, version table |
 | Test results and performance benchmarks | `TEST_RESULTS.md` |
-| Technical decisions | `DEVELOPMENT_LOG.md` session entries and `ARCHITECTURE.md`. A dedicated decision log does not exist yet; propose it before creating it. |
+| Technical decisions | `DECISIONS.md` (context, options, rationale, consequences, approval status) |
 
 Never silently remove an unresolved requirement. Close it with a reason, or keep it open.
 
@@ -176,18 +182,30 @@ Never silently remove an unresolved requirement. Close it with a reason, or keep
 ### The agents
 Defined in `.claude/agents/`. Each runs as a native Claude Code subagent with its own context window, and loads this file.
 
-| Agent | Area | Edits files? |
-|---|---|---|
-| `systems-architect` | Architecture, Mesh Rule, dependencies, scalability, technical debt, Unreal readiness | No (read-only) |
-| `simulation-engineer` | NPC intelligence, persistent citizens, population, households, relationships, schedules, off-screen simulation | Yes, when assigned |
-| `gameplay-engineer` | Mechanics, progression, jobs, economy, combat, education, businesses, player experience | Yes, when assigned |
-| `persistence-engineer` | Save/load, import/export, migrations, recovery, storage durability, world-state integrity | Yes, when assigned |
-| `graphics-physics-engineer` | Characters, clothing, animation, environments, buildings, interiors, collision, navigation, vehicle physics | Yes, when assigned |
-| `performance-engineer` | CPU, GPU, memory, startup, mobile, resource lifetimes, scalability | Yes, when assigned |
-| `qa-engineer` | Automated, regression and adversarial tests, exploit discovery, acceptance criteria, scenarios | Test files only |
-| `independent-technical-reviewer` | Challenges decisions, reviews code, checks concept compliance, judges release readiness | No (read-only) |
+| Agent | Area | Tools (enforced) | Limits that are only instructions |
+|---|---|---|---|
+| `systems-architect` | Architecture, Mesh Rule, dependencies, scalability, technical debt, Unreal readiness | Read, Grep, Glob (read-only is enforced) | — |
+| `simulation-engineer` | NPC intelligence, persistent citizens, population, households, relationships, schedules, off-screen simulation | Read, Grep, Glob, Bash, Edit, Write | Assigned files only; no commit, push or publish |
+| `gameplay-engineer` | Mechanics, progression, jobs, economy, combat, education, businesses, player experience | Read, Grep, Glob, Bash, Edit, Write | Assigned files only; no commit, push or publish |
+| `persistence-engineer` | Save/load, import/export, migrations, recovery, storage durability, world-state integrity | Read, Grep, Glob, Bash, Edit, Write | Assigned files only; no commit, push or publish |
+| `graphics-physics-engineer` | Characters, clothing, animation, environments, buildings, interiors, collision, navigation, vehicle physics | Read, Grep, Glob, Bash, Edit, Write | Assigned files only; no commit, push or publish |
+| `performance-engineer` | CPU, GPU, memory, startup, mobile, resource lifetimes, scalability | Read, Grep, Glob, Bash, Edit, Write | Assigned files only; no commit, push or publish |
+| `qa-engineer` | Automated, regression and adversarial tests, exploit discovery, acceptance criteria, scenarios | Read, Grep, Glob, Bash, Edit, Write | `tests/` only; no game edits; no commit, push or publish |
+| `independent-technical-reviewer` | Challenges decisions, reviews code, checks concept compliance, judges release readiness | Read, Grep, Glob (read-only is enforced) | — |
 
 No agent may publish, push, tag, change the Google Docs or start a new phase. Those stay with the primary session.
+
+**What is enforced** (DECISIONS.md DEC-003):
+- When an agent runs as its custom type, Claude Code enforces:
+  - its tool list;
+  - the absence of MCP tools, so no agent can publish or change the Google Docs;
+  - the session's permission mode.
+- These are **not** enforced:
+  - path limits for Edit and Write;
+  - what a Bash command may do.
+- An agent started as `general-purpose` with an agent file as its brief has **no** enforced limits.
+- After every agent run, check `git status` and `git diff` before accepting its work.
+- Give the two read-only agents diffs and command output as files in the scratchpad, because they have no Bash.
 
 ### Workflow for an assignment
 1. The primary session investigates the assignment.
@@ -226,5 +244,26 @@ No agent may publish, push, tag, change the Google Docs or start a new phase. Th
 - Storefront signs: 7,979 unique names. Do not create one texture per name at build time (that was VITA-BUG-0044). Names are streamed near the camera by `signStream()` in `js/world.js`.
 - Browser tests run on software GL at about 1 fps: use generous timeouts and log progress; never block on an indefinite wait.
 - Cloud sessions:
-  - Custom agents in `.claude/agents/` are found by walking up from the working directory, so start sessions in the repository folder.
+  - Custom agents in `.claude/agents/` are found by walking up from the working directory, so start sessions in the repository folder (see "Starting a session" below).
   - The container restarts every 30–40 minutes during long runs. Run long suites with `setsid nohup` and resumable step markers.
+
+## Starting a session so the specialist agents load
+
+Claude Code loads `.claude/agents/` only from the folder a session starts in, or a folder above it. A session that starts outside the repository cannot use the agents by name. This happened on December 10, 2026: the session started in `/home/user` and got "Agent type 'persistence-engineer' not found".
+
+- **Claude app or claude.ai/code (cloud):**
+  1. Start a new session.
+  2. Select the repository `sovereignacq/vita`, and the branch `develop` where offered, **before** sending the first message.
+  3. Do not start without a repository and add it later. Adding it later does not move the starting folder.
+- **Terminal or desktop:** run `cd` into the checkout, then `claude`.
+
+**Check (costs one short agent call):**
+1. Ask Claude to run `pwd` and `ls .claude/agents`.
+   - Expected: the repository root, and eight `.md` files.
+2. Ask Claude to start the `qa-engineer` agent with the prompt "Reply with your agent name only; use no tools."
+   - Success: the call runs and replies.
+   - Failure: the error "Agent type … not found" lists the types that are available.
+3. In a terminal session, `/agents` also lists the project agents.
+
+Until this check passes in a session, say that the custom types have not been shown to load. Fall back to `general-purpose` agents briefed with the agent file, and say so.
+

@@ -6,6 +6,17 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
 
 ---
 
+## Records and configuration only — December 10, 2026 (no new build)
+- **Live build:** unchanged, **1796782298-e584**. `main` is unchanged; `develop` only.
+- **Commits:**
+  - `f1c316c`: CLAUDE.md engineering standards and eight project agents;
+  - the records commit that adds this entry: findings, `CONCEPT_COVERAGE.md`, `DECISIONS.md`, agent enforcement, session-start instructions.
+- **Game code:** not changed. **Tests:** not changed, not run.
+- **Bugs registered:** VITA-BUG-0097 to 0119. P0: 0103, 0104, 0105, 0106. None fixed.
+- **Rollback checkpoint:** not needed; no publish.
+
+---
+
 ## 1796782298-e584 — Phase 4: saves you can trust, police who act on what they see, households, a living street, services played through
 - **Date:** December 9, 2026, 02:11 UTC
 - **Commits on `develop`:**

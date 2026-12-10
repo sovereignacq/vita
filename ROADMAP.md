@@ -16,6 +16,19 @@ Each phase keeps every existing test green and adds its own.
 | **Real-device acceptance of Phase 4**: save after closing the app, Continue, pause menu, police, family from character creation, Drift, rooms, water, clothing | Needs the user's device (checklist in DEVELOPMENT_LOG.md, Phase 4 session) |
 | **A2. Real-device check** on a phone (portrait and landscape) and on a desktop with a real GPU: frame time, loading time, minigame layout, save after closing the tab | Needs the user's device (VITA-BUG-0060) |
 
+## Phase 4.1 — candidates (not authorized; awaiting Christian)
+Order proposed in DECISIONS.md. Each item needs authorization before work starts.
+
+| Item | Fixes | Status |
+|---|---|---|
+| **Release blockers: save safety** (DEC-P04) | VITA-BUG-0103, 0104, 0105, 0106 (P0); 0107, 0108 | Not started |
+| One simulation step for the game and the tests (DEC-P01) | 0097, 0098, 0102 | Not started |
+| Embodiment registry and citizen locations off-screen (DEC-P02) | 0099, 0100, 0112 | Not started |
+| State owners and evidence ledger (DEC-P03, roadmap B1/B2) | 0101, 0049 | Not started |
+| Reproduce the user's reported items | 0109 to 0111, 0114, 0116 to 0119 | Blocked on steps or the device save |
+| Localized defects | 0113, 0115 | Not started |
+| Concept coverage audit, one section at a time (`CONCEPT_COVERAGE.md`) | — | Not started |
+
 ## Phase A — finish Phase 2 QA
 - A1. Phase 2 desktop and mobile runs, regressions, reports, publish: **done** (1796620710-48f9).
 - A2. Real-device check: **open** (above).

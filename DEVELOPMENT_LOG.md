@@ -19,11 +19,68 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 |---|---|
 | Live artifact version | **1796782298-e584** (game files of `99ff497`): Phase 4, saves and pause menu, police perception, households, a living street, Drift, college, rooms, water, door surrounds, GPU memory fixes (VITA-BUG-0076 to 0095, 0073) |
 | Previous versions | 1796700742-0656 (`c887415`, Phase 3); 1796673153-086e (`cab8856`, passed the user's 17 real-device checks); 1796671549-df56 (`b05318a`, crash fix); 1796620710-48f9 (`a88039f`, had the crash). Full list: `CHANGELOG.md` |
-| Current priority | **The user's manual acceptance of the Phase 4 build 1796782298-e584** (20-item checklist in the latest session entry); the real-device cause of VITA-BUG-0076 and the clothing look (0092) need the user's report. VITA-BUG-0060 stays Open for desktop GPU, other devices and long sessions |
+| Current priority | **Release blockers first: four P0 save-integrity defects (VITA-BUG-0103 to 0106, source-confirmed December 10, 2026) block any new publish.** Then the P1 simulation and test-integrity defects (0097 to 0101, 0107, 0108). The user's manual acceptance of 1796782298-e584 and the device cause of VITA-BUG-0076 are still open. **Development is paused until Christian authorizes Phase 4.1.** |
 | Rollback checkpoint | live build: commit `6c72294` (local tag `checkpoint-v1796782298-e584`); previous live build `c887415` (`checkpoint-v1796700742-0656`, the one to roll back to); `cab8856` (`checkpoint-v1796673153-086e`); `b05318a` (`checkpoint-v1796671549-df56`); before the crash fix `a88039f` (`checkpoint-v1796620710-48f9`) |
 | GitHub | `main` = production (the published build), `develop` = development; both pushed at the end of each session. Tags are local only (proxy 403) |
 | Open bugs | see `KNOWN_ISSUES.md` (Open section) |
-| Next steps | the user runs the Phase 4 checklist → triage reports (new IDs from VITA-BUG-0097) → Phase 4 follow-ups (off-screen simulation levels, family routines, remaining services) and the reachability-based GPU memory check (ROADMAP) |
+| Next steps | Christian authorizes Phase 4.1 → start a session **in the repository** and confirm the eight custom agents load (CLAUDE.md "Starting a session") → save safety (DECISIONS.md DEC-P04) → one simulation step (DEC-P01) → embodiment registry and citizen locations (DEC-P02) → the user's reported items 0109 to 0119 as steps arrive |
+
+---
+
+## Session — December 10, 2026: engineering standards, specialist agents, findings registered (no game changes)
+
+### Input
+Two assignments from Christian, the creative director:
+1. **"Permanent Engineering Standards and Multi-Agent Configuration"**: extend CLAUDE.md, create eight project agents, verify native subagents with two read-only investigations, and commit only configuration.
+2. **Follow-up approval:**
+   - register every finding and reconcile it with existing IDs, under a new severity scale;
+   - create `CONCEPT_COVERAGE.md` and `DECISIONS.md`;
+   - state which agent restrictions are actually enforced;
+   - write session-start instructions;
+   - sync the records.
+
+   No gameplay code, no test changes, no publish, no Phase 4.1.
+
+### Attempted and implemented
+- **CLAUDE.md**, with every earlier rule kept. Added:
+  - roles;
+  - engineering standards (investigation, Mesh Rule, simulation intelligence, gameplay quality, defect discovery, testing integrity, independent review);
+  - the status vocabulary, the documentation map and release discipline;
+  - the agent roster with enforced and unenforced limits;
+  - the 12-step workflow;
+  - delegation rules (at most 2–3 agents at a time on Claude Pro);
+  - how to start a session so the agents load.
+- **`.claude/agents/`:** eight project agents (commit `f1c316c`).
+  - All use `model: inherit`; `effort: high` on the architect and the reviewer only.
+  - The architect and the reviewer were then reduced to Read, Grep and Glob, so their read-only role is enforced (DECISIONS.md DEC-003).
+- **Native subagent check:**
+  - Asking for the custom types failed with "Agent type 'persistence-engineer' not found". The session had started in `/home/user`, and project agents are discovered upward from the starting folder.
+  - The two investigations ran as real `general-purpose` subagents, each told to load its agent file. They ran in parallel, about 119k and 141k tokens, read-only.
+  - `git status` was clean afterwards.
+- **Findings registered:** VITA-BUG-0097 to 0119 in `KNOWN_ISSUES.md`.
+  - From the agents: 0097 to 0108 (four P0: 0103 to 0106).
+  - From the user's audit-request observations of December 9: 0109 to 0119.
+  - The audit request's pause observation was merged into 0097; "disappearing saves" went to 0076, and clothing to 0092.
+  - The primary session re-read every cited line before recording.
+- **New records:**
+  - `CONCEPT_COVERAGE.md`: structure, 8 concept rows and 2 engineering rows; every other section marked "Not audited".
+  - `DECISIONS.md`: DEC-001 to DEC-004; the proposals DEC-P01 to P04 for Phase 4.1; DEC-R01 to R04 recorded retroactively.
+
+### Verified
+- **Every agent finding is source-confirmed:** the cited lines were re-read in the code at `eabba12`.
+- **None was reproduced:** no game or test was run in this session.
+- **The custom agent types have not been shown to load.** This needs a session started in the repository.
+
+### Unresolved
+- The four P0 save defects, 0103 to 0106, block any publish.
+- 0109 to 0119 need reproduction steps, or the user's device save, which was not available to the audit.
+- Hook-based path enforcement and worktree isolation for implementing agents are proposed (DEC-003) but not built.
+- The full concept audit has not been done.
+
+### Next steps
+Wait for Christian's authorization. Then:
+1. start a session in the repository and run the agent-loading check;
+2. Phase 4.1, beginning with save safety.
 
 ---
 
