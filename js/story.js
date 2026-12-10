@@ -105,7 +105,7 @@ function wantEvent(e, data) { if (!S.wants) return; let changed = false;
   for (const w of S.wants) { if (w.done) continue; const d = WANTS.find(x => x.id === w.id); if (!d) continue; let hit = false;
     if (d.ev === e) { if (d.id === 'visit') hit = data === w.d; else if (d.id === 'earn') { w.p += data; hit = w.p >= d.n; changed = true; } else if (d.n) { w.p++; hit = w.p >= d.n; changed = true; } else hit = true; }
     if (hit) { w.done = true; changed = true; for (const k in d.boost || {}) S.needs[k] = Math.min(100, S.needs[k] + d.boost[k]); banner('WANT FULFILLED', d.text.replace('{d}', w.d || ''), boostText(d)); G.feed({ who: 'You', text: `Did it: ${d.text.replace('{d}', w.d || '').toLowerCase()}.` });
-      setTimeout(() => { S.wants = S.wants.filter(x => x !== w); rollWants(); }, 2500); } }
+      (G.later || ((sec, fn) => setTimeout(fn, sec * 1000)))(2.5, () => { S.wants = S.wants.filter(x => x !== w); rollWants(); }); } } // simulation time (DEC-006): waits through pause
   if (changed) drawWants(); }
 
 // ---------- Public ----------

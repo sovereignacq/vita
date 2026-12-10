@@ -374,9 +374,9 @@ export function crime(kind, severity, ctx) { // ctx: {district wealth, witnesses
 // a short ledger of where its evidence came from (last 12 entries; a repeat of the same source merges into the last entry so
 // daily investigation or decay cannot flush the record). Additive field: old saves without a ledger work unchanged.
 export const LEDGER_MAX = 12;
-export function addEvidence(cs, n, src) { if (!cs) return 0; cs.ev = (cs.ev || 0) + n;
+export function addEvidence(cs, n, src) { if (!cs) return 0; cs.ev = (cs.ev ?? 0) + n;
   if (n) { const L = cs.ledger || (cs.ledger = []), last = L[L.length - 1];
-    if (last && last.src === src) { last.n += n; last.t = S.t; } else { L.push({ t: S.t, n, src: src || 'unknown' }); if (L.length > LEDGER_MAX) L.splice(0, L.length - LEDGER_MAX); } }
+    const t = S ? S.t : 0; if (last && last.src === src) { last.n += n; last.t = t; } else { L.push({ t, n, src: src || 'unknown' }); if (L.length > LEDGER_MAX) L.splice(0, L.length - LEDGER_MAX); } }
   return cs.ev; }
 function investigate() { // no automatic police: cases are built over days
   for (const c of S.cases) { if (c.closed) continue; if (c.slow) { if (c.ev >= 6 + c.sev) S.waitingArrest = c.id; continue; } /* the conspiracy file only grows from what happens */ if (c.ev <= 0) { if (dayIndex() - c.day > 3) c.closed = true; continue; } const M2 = M.ZONES[Object.keys(M.ZONES).find(k => M.ZONES[k].name === c.district)]?.wealth ?? .4; addEvidence(c, Math.random() * (.35 + M2 * .6) * (c.sev >= 3 ? 1.4 : 1) * (c.named === false ? .5 : 1), 'investigation');
