@@ -66,6 +66,8 @@ Two assignments from Christian, the creative director:
   - `CONCEPT_COVERAGE.md`: structure, 8 concept rows and 2 engineering rows; every other section marked "Not audited".
   - `DECISIONS.md`: DEC-001 to DEC-004; the proposals DEC-P01 to P04 for Phase 4.1; DEC-R01 to R04 recorded retroactively.
 
+- **Master Development Log Google Doc:** mirrored the same day. That covered the dashboard (current priority, next steps), this session entry, the bug-tracker block for VITA-BUG-0097 to 0119, the Phase 4.1 candidates in the roadmap, and a maintenance-protocol note. The doc was re-read afterwards to check placement.
+
 ### Verified
 - **Every agent finding is source-confirmed:** the cited lines were re-read in the code at `eabba12`.
 - **None was reproduced:** no game or test was run in this session.

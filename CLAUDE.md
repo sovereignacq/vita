@@ -37,7 +37,7 @@ Maintain these records after every change, without being asked.
 - Report test-script changes separately from game fixes.
 - Make a rollback checkpoint (a commit, plus a tag where the tooling allows) before every publish. Record the checkpoint in `CHANGELOG.md`.
 - Git: no force-push, no rewriting published history, no deleting branches. Commit as `VITA dev <dev@localhost>`.
-  Keep personal data (emails, surnames, account names) out of commits, code and docs. The one exception is the creative director's first name in the Roles section above, which he asked for.
+  Keep personal data (emails, surnames, account names) out of commits, code and docs. The creative director's first name, Christian, may appear in the project's instructions and records, because he asked for it; nothing else personal does.
 - Design constraints from the concept doc:
   - no omniscient police, wanted stars or arbitrary police spawns: police act on what someone saw or reported;
   - no flattened global reputation;
