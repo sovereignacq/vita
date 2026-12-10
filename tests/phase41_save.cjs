@@ -5,7 +5,7 @@
 // Usage: VITA_THREE_DIR=…/node_modules/three/ node tests/phase41_save.cjs
 //   QA_FROM=<step> resumes from that step (steps: roundtrip failexit twotabs import inside newer mobile); results of every step
 //   are appended to QA_RESULTS (jsonl), and the summary at the end covers the latest result of each check of every step,
-//   with steps that never ran listed as NOT RUN. Exit 1 on any failure.
+//   with steps that never ran listed as NOT RUN. Exit 1 on any failure. QA_ONLY=a,b runs only those steps (with QA_FROM=a to keep the file).
 const fs = require('fs');
 const boot = require('./boot.cjs');
 const { chromium } = require('playwright');
@@ -22,7 +22,8 @@ const check = (what, ok, detail = '') => { ok = !!ok; fs.appendFileSync(RES, JSO
 const INJECT = () => { const orig = Storage.prototype.setItem; window.__qaFail = null; window.__qaFailN = 0;
   Storage.prototype.setItem = function (k, v) { if (window.__qaFail && new RegExp(window.__qaFail).test(k)) { window.__qaFailN++; throw new DOMException('INJECTED failure for ' + k, 'QuotaExceededError'); } return orig.call(this, k, v); }; };
 let B = null;
-async function newCtx(opts = {}) { const ctx = await B.newContext({ viewport: opts.viewport || { width: 1100, height: 700 }, ...(opts.ctx || {}) }); await ctx.addInitScript(INJECT); return ctx; }
+const OPEN = new Set(); // contexts of the current step, closed even when a step fails part-way (open tabs slow every later step)
+async function newCtx(opts = {}) { const ctx = await B.newContext({ viewport: opts.viewport || { width: 1100, height: 700 }, ...(opts.ctx || {}) }); await ctx.addInitScript(INJECT); ctx.setDefaultTimeout(180000); OPEN.add(ctx); return ctx; } // software GL at ~1 fps: two rendering tabs make single actions slow
 async function openTitle(ctx, errs) { const p = await ctx.newPage(); await boot.wireOnly(p, errs); await p.goto('http://localhost:8765/index.html', { timeout: 240000 }); await p.waitForSelector('#title:not(.hide)', { timeout: 300000 }); await p.waitForTimeout(1500); return p; }
 const tapOrClick = async (p, sel, touch) => touch ? p.tap(sel, { timeout: 60000 }) : p.click(sel, { timeout: 60000 });
 async function newGame(p, o = {}) { await p.click('#bNew'); await p.waitForTimeout(800);
@@ -42,7 +43,7 @@ const panelText = p => p.evaluate(() => document.querySelector('#panel:not(.hide
 async function pause(p) { for (let i = 0; i < 4; i++) { if ((await panelTitle(p)) === 'Paused') return true; if (await p.$('#panel:not(.hide)')) { await p.evaluate(() => window.__vita.closePanel()); await p.waitForTimeout(400); } await p.keyboard.press('Escape'); await p.waitForTimeout(900); } return (await panelTitle(p)) === 'Paused'; }
 const mainRaw = p => p.evaluate(() => localStorage.getItem('vita_save_v2'));
 const playing = p => p.evaluate(() => !!(window.__vita && window.__vita.S) && document.getElementById('title').classList.contains('hide'));
-async function continueGame(p) { await p.waitForFunction(() => !document.getElementById('bCont').disabled, null, { timeout: 60000 }); await p.click('#bCont'); await p.waitForFunction(() => window.__vita && window.__vita.S && document.getElementById('title').classList.contains('hide'), null, { timeout: 300000 }); await p.waitForTimeout(2500); }
+async function continueGame(p) { await p.waitForFunction(() => !document.getElementById('bCont').disabled, null, { timeout: 60000 }); await p.click('#bCont', { timeout: 180000 }); await p.waitForFunction(() => window.__vita && window.__vita.S && document.getElementById('title').classList.contains('hide'), null, { timeout: 300000 }); await p.waitForTimeout(2500); }
 const rich = p => p.evaluate(() => { const v = window.__vita, S = v.S, C = v.P.citizens, pl = v.player();
   const aff = v.GG.affiliations(); const partner = S.partner >= 0 ? C[S.partner] : null;
   return { name: S.name, t: Math.round(S.t), money: Math.round(S.money), x: Math.round(pl.x), z: Math.round(pl.z), home: S.home, items: JSON.stringify((S.items || []).map(i => i.id + ':' + i.name)), groceries: S.groceries, guns: JSON.stringify(S.guns || null),
@@ -60,7 +61,8 @@ S.roundtrip = async () => { const errs = []; const ctx = await newCtx(); const p
   await p.evaluate(() => { const v = window.__vita, S = v.S, C = v.P.citizens; v.setSpeed(1); S.money += 4321; S.t += 125; S.groceries = (S.groceries || 0) + 4;
     (S.items ||= []).push({ id: 'qa' + Math.round(S.t), kind: 'watch', name: 'Watch (bought)', value: 120, owner: 'player', t: S.t });
     const p = S.partner >= 0 ? C[S.partner] : null; if (p) p.aff = 77;
-    const other = C.find(c => c.alive && !c.gang && !c.ties && !c.formerGang && c.age > 25 && !S.contacts.includes(c.id)); if (other) { other.ties = 1; other.touched = true; }
+    // a coherent affiliation change (coherence.js allows ties only for an officer who is not a member): an officer gets ties to a set
+    const other = C.find(c => c.alive && c.job === 'officer' && !c.gang && !c.ties && !c.formerGang && !S.contacts.includes(c.id)); if (other) { other.ties = 'morrow'; other.arch = 'corrupt officer'; other.touched = true; }
     const pl = v.player(); pl.x += 3; pl.z += 2; });
   await p.waitForTimeout(1500);
   check('partner household made by the intake (a partner lives with you)', await p.evaluate(() => { const S = window.__vita.S; return S.partner >= 0 && S.house.members.includes(S.partner); }));
@@ -78,7 +80,7 @@ S.roundtrip = async () => { const errs = []; const ctx = await newCtx(); const p
       memberHomes: JSON.stringify((S.house && S.house.members || []).map(id => (d.cit.find(c => c.id === id) || C[id]).home)), gangs: JSON.stringify(d.gangs), lifeId: S.lifeId }; }, saved);
   const dd = diffs(want, got).filter(s => !/^t: /.test(s) || Math.abs(want.t - got.t) > 2);
   check('reopen → Continue: money, time, position, inventory, partner, relationships, household, gang affiliations as saved', !dd.length, dd.join('; ') || `money ${got.money}, partner ${got.partner}, members ${got.members}`);
-  check('…including the edits made before saving (money +4321, watch, partner affection 77, ties)', got.money === want.money && /Watch \(bought\)/.test(got.items) && /\|77$/.test(got.partner || '') && JSON.parse(got.gangs).some(a => a[3] === 1 && !a[1]), got.partner);
+  check('…including the edits made before saving (money +4321, watch, partner affection 77, ties)', got.money === want.money && /Watch \(bought\)/.test(got.items) && /\|77$/.test(got.partner || '') && JSON.parse(got.gangs).some(a => a[3] === 'morrow' && !a[1]), got.partner);
   const pe = errs.filter(e => e.startsWith('PAGEERR')); check('no page errors', !pe.length, pe.slice(0, 2).join(' | ').slice(0, 300)); await ctx.close(); };
 
 S.failexit = async () => { const errs = []; const ctx = await newCtx(); const p = await openTitle(ctx, errs); await newGame(p); log('new game');
@@ -183,7 +185,7 @@ S.mobile = async () => { let code = null; try { code = fs.readFileSync(CODEF, 'u
   { const errs = []; const ctx = await newCtx(MOB); const p = await openTitle(ctx, errs); log('phone viewport: empty browser, title');
     const pasted = '﻿ ' + code.replace(/(.{76})/g, '$1\r\n').replace(/(.{900})/g, '$1​') + '\n';
     await p.tap('#bImport'); await p.waitForTimeout(1000); await p.fill('#svIn', pasted);
-    const len = await p.$eval('#svIn', t => t.value.length); check(`phone: the textarea took the whole long code (${(code.length / 1024).toFixed(0)} KB + line breaks)`, len === pasted.length, `${len} vs ${pasted.length}`);
+    const len = await p.$eval('#svIn', t => t.value.length); check(`phone: the textarea took the whole long code (${(code.length / 1024).toFixed(0)} KB + line breaks)`, len === pasted.replace(/\r\n/g, '\n').length, `${len} vs ${pasted.replace(/\r\n/g, '\n').length} (a textarea's value turns CR LF into LF, per the HTML spec)`);
     const b = (await p.$$('#panel:not(.hide) .opts button')); let tapped = false; for (const x of b) if ((await x.textContent()).trim().startsWith('Load the pasted code')) { await x.tap(); tapped = true; break; }
     await p.waitForFunction(() => document.querySelector('#panel:not(.hide) h3')?.textContent === 'Imported', null, { timeout: 300000 }).catch(() => {});
     const r = await p.evaluate(() => ({ name: window.__vita && window.__vita.S && window.__vita.S.name, main: localStorage.getItem('vita_save_v2') && JSON.parse(localStorage.getItem('vita_save_v2')).S.name, ttl: document.querySelector('#panel:not(.hide) h3')?.textContent }));
@@ -203,9 +205,10 @@ S.mobile = async () => { let code = null; try { code = fs.readFileSync(CODEF, 'u
 
 (async () => {
   B = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  let on = !FROM;
-  for (const name of STEPS) { if (!on && name === FROM) on = true; if (!on) continue; STEP = name; log('=== step ' + name + ' ===');
+  let on = !FROM; const ONLY = process.env.QA_ONLY ? process.env.QA_ONLY.split(',') : null;
+  for (const name of STEPS) { if (!on && name === FROM) on = true; if (!on || (ONLY && !ONLY.includes(name))) continue; STEP = name; log('=== step ' + name + ' ===');
     try { await S[name](); } catch (e) { check('step finished without a script error', false, 'SCRIPT ERROR: ' + (e && e.stack || e).toString().slice(0, 500)); }
+    for (const c of OPEN) await c.close().catch(() => {}); OPEN.clear();
     fs.appendFileSync(RES, JSON.stringify({ step: name, done: true, at: Date.now() }) + '\n'); }
   await B.close();
   // summary over every step (latest result per check); steps never run are NOT RUN

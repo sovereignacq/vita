@@ -395,7 +395,7 @@ function diagMenu(tab) { const row = (k, v) => `<dt>${esc(k)}</dt><dd>${esc(Stri
       ${row('This window', 'based on revision ' + ses.base + (ses.stale ? ' · out of date (another window saved revision ' + ses.stale.rev + ')' : '') + (ses.trial ? ' · import being tried' : ''))}
       ${row('Last save (this session)', sr ? (sr.ok ? 'ok, revision ' + sr.rev : sr.code + ': ' + sr.why) : 'none yet')}${row('Last load (this session)', lr ? lr.code + (lr.why ? ': ' + lr.why : '') : 'none')}
       ${row('Last good save', m.lastOk ? new Date(m.lastOk).toLocaleString() : 'never')}${row('Last error', m.lastErr ? (m.lastErr.code ? m.lastErr.code + ': ' : '') + m.lastErr.why + ' (' + new Date(m.lastErr.at).toLocaleTimeString() + ')' : 'none')}
-      ${row('This life', grp(0))}${row('Slots', grp(1))}${row('Earlier lives', L.filter(x => x.group === 2).length + ' of ' + SV.ARCH_MAX)}${row('Recovery', grp(3))}
+      ${row('This life', grp(0))}${row('Slots', grp(1))}${row('Earlier lives', L.filter(x => x.kind === 'archive').length + ' of ' + SV.ARCH_MAX)}${row('Recovery', grp(3))}
       ${m.evicted ? row('Removed to make room', m.evicted.keys.join(', ') + ' (' + new Date(m.evicted.at).toLocaleString() + ')') : ''}${row('Saves in storage', (L.reduce((s, x) => s + (x.bytes || 0), 0) / 1024).toFixed(0) + ' KB')}
       <dt>Browser storage</dt><dd id="svEst">checking…</dd>${row('Migrations recorded', (S.migrated || []).map(x => x.v).join(', ') || 'none')}</dl>`;
     setTimeout(() => { const el = document.getElementById('svEst'), ns = navigator.storage; if (!el) return; if (!ns || !ns.estimate) { el.textContent = 'not reported by this browser'; return; }

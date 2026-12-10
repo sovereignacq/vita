@@ -85,11 +85,13 @@ function evictable(k) { const prev = get(PREV), prevOk = valid(prev), prevAt = p
 // room (needed ≈ new length − current length of this key, in characters); if not, nothing is deleted and the write fails.
 // -> null on success, or { code, why, evicted }
 let lastEvicted = [];
-function put(k, text, evict = true) { let plan = null; lastEvicted = [];
+function put(k, text, evict = true) { let plan = null; lastEvicted = []; const removed = [];
+  // the write failed even after evicting: put back what was removed, so nothing is lost for a write that cannot succeed
+  const undo = () => { while (removed.length) { const x = removed.pop(); try { LS().setItem(x.key, x.raw); } catch (e) {} } lastEvicted = []; };
   for (;;) { try { LS().setItem(k, text); }
-    catch (e) { const code = errCode(e); if (code !== 'quota' || !evict) return fail(code);
-      if (!plan) { plan = evictable(k); const need = Math.max(1, text.length - (get(k) || '').length), can = plan.reduce((s, x) => s + x.size, 0); if (can < need) return fail('quota'); }
-      const x = plan.shift(); if (!x) return fail('quota', null, { evicted: lastEvicted }); del(x.key); lastEvicted.push(x.key); continue; }
+    catch (e) { const code = errCode(e); if (code !== 'quota' || !evict) { undo(); return fail(code); }
+      if (!plan) { plan = evictable(k); const old = get(k), need = Math.max(1, text.length - (old == null ? -k.length : old.length)), can = plan.reduce((s, x) => s + x.size, 0); if (can < need) return fail('quota'); }
+      const x = plan.shift(); if (!x) { undo(); return fail('quota'); } removed.push(x); del(x.key); lastEvicted.push(x.key); continue; }
     if (lastEvicted.length) { getMeta(); meta.evicted = { at: Date.now(), keys: lastEvicted.slice() }; putMeta(); }
     return get(k) === text ? null : fail('readback'); } }
 
@@ -117,7 +119,7 @@ export function writeMain(text, check, info = {}) { CHK = check; const now = Dat
   const revNo = Math.max(+get(REVKEY) || 0, env(cur).rev, session.base) + 1;
   const out = '{"rev":' + revNo + ',"sid":"' + session.sid + '",' + text.slice(1);
   const e = put(MAIN, out);
-  if (e) { if (e.code === 'readback' && cur != null) { try { LS().setItem(MAIN, cur); } catch (er) {} } return done(fail(e.code, e.why)); }
+  if (e) { if (e.code === 'readback' && cur != null && curOk) { try { LS().setItem(MAIN, cur); } catch (er) {} } return done(fail(e.code, e.why)); }
   try { LS().setItem(REVKEY, String(revNo)); } catch (er) {}
   session.lastText = out; session.base = revNo; session.claim = null; session.active = true;
   getMeta(); meta.main = { ...info, savedAt: now, bytes: out.length, schema: SCHEMA, rev: revNo }; meta.lastOk = now; meta.rev = revNo; meta.lastErr = null;
@@ -154,6 +156,8 @@ export function list(check) { CHK = check;
   for (const k of archKeys()) out.push(one(k, 'archive', 'Earlier life'));
   for (const k of unreadKeys()) out.push(one(k, 'recovery', 'Unreadable copy', 'unreadable'));
   { const s = one(STAGED, 'recovery', 'Import not started yet', 'staged'); if (s) out.push(s); }
+  { const m = out[0], life = m && m.ok ? m.lifeId : null; // a backup of a different life is not "this life"
+    if (life) for (const x of out) if (x && x.kind === 'backup' && x.ok && x.lifeId && x.lifeId !== life) { x.group = GROUP.archive; x.label = x.label + ' (earlier life)'; } }
   const rank = x => x.role === 'main' ? 0 : x.role === 'prev' ? 1 : 2;
   return out.filter(Boolean).sort((a, b) => a.group - b.group || rank(a) - rank(b) || (b.savedAt || 0) - (a.savedAt || 0)); }
 
@@ -210,12 +214,23 @@ export function remove(key) { if (key === MAIN || key === PREV || key === META) 
 export function exportText(text = get(MAIN)) { return text ? 'VITA1:' + text : null; }
 // a pasted or loaded code, cleaned of what phones and chat apps add: spaces around it, a byte-order mark, zero-width
 // characters, line breaks anywhere (a save has none of its own), the VITA1: prefix once, twice or not at all
-export function normaliseCode(text) { let t = String(text == null ? '' : text).replace(/[﻿​-‍⁠­]/g, '').replace(/[\r\n]+/g, '').trim();
-  while (/^VITA1:/i.test(t)) t = t.slice(6).trim(); return t; }
+// Paste debris (BOM, zero-width spaces/joiners, word joiners, soft hyphens, line breaks) is removed outside JSON strings;
+// inside a string only line breaks go (JSON forbids raw ones), so names such as emoji ZWJ sequences survive a round trip.
+// aggressive: remove the debris everywhere (fallback for a code that does not check out the gentle way).
+const JUNK = /[\uFEFF\u200B-\u200D\u2060\u00AD]/;
+export function normaliseCode(text, aggressive) { let t = String(text == null ? '' : text);
+  if (aggressive) t = t.replace(/[\uFEFF\u200B-\u200D\u2060\u00AD]/g, '').replace(/[\r\n]+/g, '');
+  else { let o = '', inStr = false;
+    for (let i = 0; i < t.length; i++) { const ch = t[i];
+      if (ch === '\r' || ch === '\n') continue;
+      if (inStr) { o += ch; if (ch === '\\') { let n = i + 1; while (n < t.length && (t[n] === '\r' || t[n] === '\n')) n++; if (n < t.length) { o += t[n]; i = n; } } else if (ch === '"') inStr = false; continue; }
+      if (JUNK.test(ch)) continue; if (ch === '"') inStr = true; o += ch; }
+    t = o; }
+  t = t.trim(); while (/^VITA1:/i.test(t)) t = t.slice(6).trim(); return t; }
 // Import only checks and stages the code (verified write). The game then reloads, starts the staged save for real, and only
 // if that worked commits it (commitImport). -> { ok, staged, name, gameT, savedAt } or { ok:false, code, why, errors }
-export function importText(text, check) { CHK = check; const raw = normaliseCode(text); if (!raw) return fail('import-invalid', 'the box is empty');
-  const r = check(raw); if (!r.ok) return fail(r.code === 'newer-schema' ? 'newer-schema' : 'import-invalid', r.code === 'newer-schema' ? 'that save was made by a newer version of VITA and cannot be loaded by this one' : 'that is not a complete VITA save (' + r.why + ')', { errors: r.errors || [] });
+export function importText(text, check) { CHK = check; let raw = normaliseCode(text); if (!raw) return fail('import-invalid', 'the box is empty');
+  let r = check(raw); if (!r.ok && r.code !== 'newer-schema') { const raw2 = normaliseCode(text, true), r2 = check(raw2); if (r2.ok) { raw = raw2; r = r2; } } if (!r.ok) return fail(r.code === 'newer-schema' ? 'newer-schema' : 'import-invalid', r.code === 'newer-schema' ? 'that save was made by a newer version of VITA and cannot be loaded by this one' : 'that is not a complete VITA save (' + r.why + ')', { errors: r.errors || [] });
   const e = put(STAGED, raw); if (e) return fail(e.code, 'the save could not be prepared for loading (' + e.why + ')');
   return { ok: true, staged: true, name: r.d.S.name, gameT: r.d.S.t, savedAt: r.d.savedAt || null }; }
 // the staged import started: keep the current main save as an earlier life, then commit the import as the main save
