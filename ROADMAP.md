@@ -20,18 +20,24 @@ Each phase keeps every existing test green and adds its own.
 - A storage-management screen (sort by size, bulk delete with confirmation, per-life folders), DEC-007. Deferred as non-critical UI; the core save hierarchy is done in Phase 4.1A.
 - An optional accessibility setting so that the phone or the map pauses the game, DEC-006. To be considered later; by default the phone and the map do not pause.
 
-## Phase 4.1 — candidates (not authorized; awaiting Christian)
-Order proposed in DECISIONS.md. Each item needs authorization before work starts.
+## Phase 4.1 — authorized December 10, 2026 (4.1A and 4.1B done on `develop`, not published)
 
 | Item | Fixes | Status |
 |---|---|---|
-| **Release blockers: save safety** (DEC-P04) | VITA-BUG-0103, 0104, 0105, 0106 (P0); 0107, 0108 | Not started |
-| One simulation step for the game and the tests (DEC-P01) | 0097, 0098, 0102 | Not started |
-| Embodiment registry and citizen locations off-screen (DEC-P02) | 0099, 0100, 0112 | Not started |
-| State owners and evidence ledger (DEC-P03, roadmap B1/B2) | 0101, 0049 | Not started |
-| Reproduce the user's reported items | 0109 to 0111, 0114, 0116 to 0119 | Blocked on steps or the device save |
-| Localized defects | 0113, 0115 | Not started |
+| **4.1A: persistence foundation** (DEC-005, DEC-007) | VITA-BUG-0103 to 0108; 0130 | **Automatically verified** (Node and software-GL browser; see TEST_RESULTS.md). Real-device acceptance: open |
+| **4.1B: simulation kernel** (DEC-006) | 0097, 0098, 0102, 0123; 0120 (partial); 0101 (first step) | **Automatically verified** if the final browser chain passes (TEST_RESULTS.md, Phase 4.1B). Real-device acceptance: open |
+| Reported real-device save problems | 0076, 0109, 0110 | Need Christian's device check, steps, or the VITA1 fixture |
+| **4.1C (not authorized): embodiment and citizen locations** | 0099, 0100, 0112, 0121, 0122, 0134 | Not started. Prerequisites below |
+| Remaining localized defects | 0113, 0115, 0124 to 0129, 0131 to 0133, 0135, 0136 | Not started |
 | Concept coverage audit, one section at a time (`CONCEPT_COVERAGE.md`) | — | Not started |
+
+**Recommended prerequisites for Phase 4.1C** (primary session):
+1. **Real-device acceptance of 4.1A and 4.1B by Christian** (checklist in DEVELOPMENT_LOG.md, December 10 session). This includes the VITA1 fixture and the storage-durability hypotheses H1–H4 (DEC-005).
+2. **Fix the rest of VITA-BUG-0120:** a warrant served during sleep or skip must be answered by the person who is inside.
+3. **Write ownership contracts before writing code:** `Embody.claim/release`, a `cit.loc` record and `whereIs`, so that one record decides where a citizen is (the 0099 and 0100 interfaces sketched by systems-architect). Also make the invariant "one body per citizen" fail on purpose today, and pass after 4.1C.
+4. **Settle chases and confrontations on entering an interior** (0134), and gate the action keys while frozen (0132).
+5. **Profile on a throttled CPU and on a phone** (`tests/perf_kernel.cjs`): save cost (0127), and street substeps on slow frames.
+6. **Decide the remaining product questions:** whether speed 0 is a full pause for actions (0132), and the storage-management screen (deferred).
 
 ## Phase A — finish Phase 2 QA
 - A1. Phase 2 desktop and mobile runs, regressions, reports, publish: **done** (1796620710-48f9).

@@ -308,3 +308,76 @@ anything else loads.
   stepped.
 - Family routines beyond "at home when the schedule says so".
 - Services beyond the barber, diner, college and Drift were not reworked.
+
+## 10. Phase 4.1 foundations (December 10, 2026): persistence and the simulation kernel
+
+### 10.1 Save commit protocol (`saves.js`, DEC-005)
+- **Envelope.** Every committed record starts `{"rev":N,"sid":"…",`. `rev` increases with each commit, and `sid` identifies the page session that made it. `S.lifeId` identifies the character. Schema stays 3; these fields are additive, and the live build ignores them.
+- **`writeMain(text, check)`** runs these steps in order:
+  1. validate the full structure (`Sim.checkSave`);
+  2. if the main save is protected (could not be set aside), keep it first or refuse;
+  3. compare-and-swap: a newer record from another window makes this window *stale*, and it refuses;
+  4. refuse to overwrite a newer schema;
+  5. keep the pre-migration copy;
+  6. write the previous main to PREV (always), plus a rolling generation every 10 minutes;
+  7. write main and read it back, restoring the old main on a mismatch;
+  8. write `vita_rev` and the advisory meta.
+- **Quota.** Only redundant rolling generations may be evicted, and only when evicting them can make room. If the write still fails, they are put back.
+- **Continue (`pickContinue`).** The highest `rev` wins. If `rev` is absent, the newest `savedAt` wins. A tie goes to main. Records that failed to start in this tab (`vita_skip`) are skipped.
+- **Import.** The code is normalised, validated and staged (`vita_import_staged`). The page then reloads and starts the staged save for real, and only then commits it.
+- **Exits.** Every exit goes through `guardedExit`: Stay, Export or Leave without saving. Export uses the game in memory.
+
+### 10.2 Save hierarchy (`saves.js`, DEC-007)
+
+| Tier | Keys | Removed automatically? |
+|---|---|---|
+| **Current progress** | main | never; only replaced by a verified commit |
+| **Autosave backups** | PREV, `vita_gen_0..2` | rolling generations only |
+| **Manual saves** | `vita_slot_*` | never |
+| **Kept progress** (archives of the current life) | `vita_archive_*` | never; 10 per life, then `keep-full` asks the player |
+| **Earlier lives** (archives of other lives) | `vita_archive_*` | never; 6 distinct lives, then `archive-full` asks the player |
+| **Recovery** | unreadable copies, pre-migration copies, a staged import | never |
+
+`usage()` reports storage use by tier against a budget of 5,000,000 characters. Load game shows it.
+
+### 10.3 Simulation kernel (`game.js`, DEC-006)
+- **Pause holds.** `Pause.hold(reason)` returns a token; `release(token)` is idempotent. The reasons are `menu`, `minigame`, `skip`, `user` (speed 0) and `test`. The world is frozen while any hold is held, or while `mode !== 'play'`.
+  - Closing a panel never releases a hold.
+  - Esc, pad B and the touch close button resume only from the pause menu itself.
+- **`simStep(realDt, caller)`.** This is the one simulation step. The frame calls it with `frame`, and `worldStep` calls it with `test`. The order is:
+  1. clock (`advance`, game minutes);
+  2. far tier (`LF.update`);
+  3. player, ride, guns and effects;
+  4. `later()` timers (simulation time);
+  5. drawn units (`unitFrame`, street dt);
+  6. street tier: signals, walkers, traffic and police, in substeps of at most 1/30 s for frames longer than .05 s;
+  7. rules, in every interior: warrant, stale stop, alarm, perception, castings, collapse.
+- **What the frame keeps.** `frameInner` keeps only presentation: camera, streaming, render, HUD and audio.
+- **Test hold.** With the `test` hold taken, real frames do not step the world, so tests never double-step.
+- **Time domains.** The street runs at ×1 real time at every speed. The clock and the far tier scale by `min(chosen speed, speedCap())`.
+- **`speedCap()`** (Christian, December 10, 2026) gives automatic ×1 for:
+  - combat (10 s window);
+  - a chase or police stop, or drawn police near the player;
+  - driving;
+  - an encounter panel;
+  - an emergency involving the player.
+
+  The chosen speed comes back 3 s after the reason clears. Inside non-seamless interiors, street-only state is ignored.
+- **Evidence.** `Sim.addEvidence(case, n, src)` is the only writer of `ev`. Its ledger holds the last 12 entries, and repeated sources merge.
+- **Invariants.** `js/invariants.js` checks:
+  - one street body per citizen (interior duplicates are reported as the known VITA-BUG-0099);
+  - seats against `inCar`;
+  - capable actors (no minors);
+  - household coherence;
+  - reciprocal partners;
+  - that a failed save keeps the last commit;
+  - that the world stays frozen.
+
+  Tests run them on demand (`__vita.invariants()`). A 1/s sampler runs only with `localStorage.vita_debug_inv = '1'`.
+- **Not done in 4.1B** (Phase 4.1C or later):
+  - full off-screen citizen simulation;
+  - a citizen location record (`cit.loc`, `whereIs`; VITA-BUG-0100);
+  - one body per citizen (VITA-BUG-0099);
+  - ownership contracts for households and businesses (VITA-BUG-0121, 0122);
+  - the event bus.
+
