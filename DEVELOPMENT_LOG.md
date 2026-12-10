@@ -92,6 +92,8 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
   - The first kernel chain log was contaminated by two concurrent runs and is not used.
   - Recovery of ×30 after the player fires is NOT RUN, because a street shooter kept the combat reason live.
 
+- **Master Development Log Google Doc:** this entry and the dashboard state were appended at the end of the document, mirroring commit `17e3544`.
+
 ### Unresolved
 - **Real-device acceptance of everything** (checklist below).
 - The VITA1 fixture from the device was not supplied, so VITA-BUG-0109 is not confirmed fixed. 0076 and 0110 are not confirmed either.
