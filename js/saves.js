@@ -226,13 +226,18 @@ export function writeMain(text, check, info = {}) { CHK = check; const now = Dat
     if (cur === session.lastText) curOk = true; // what this window committed last: known good
     else { const c = check(cur), claimed = session.claim && session.claim === hash(cur);
       if (c.ok) { curOk = true; const e = { rev: Number.isInteger(c.d.rev) ? c.d.rev : 0, sid: typeof c.d.sid === 'string' ? c.d.sid : null, ep: Number.isInteger(c.d.ep) ? c.d.ep : null };
-        if (!claimed && e.sid && e.sid !== session.sid && e.rev > session.base) {
-          // R1: written by a window that was fenced out (an older writer epoch than this writer's): not another window's newer
-          // work in progress, but a late write from the window this one took over from. It is kept (this life's kept progress)
-          // before it is replaced; if it cannot be kept, this window stops (DEC-005 stale) rather than overwrite it.
-          const late = W.mode !== 'unmanaged' && W.role === 'writer' && W.ep != null && e.ep != null && e.ep < W.ep;
+        if (!claimed && e.sid && e.sid !== session.sid) {
+          // Another window's record where this window's own last commit should be. Two cases:
+          // - a higher revision than this window is based on, from a window that is not fenced out: newer work elsewhere →
+          //   this window is out of date (DEC-005 stale), nothing is written;
+          // - a late write: from a fenced-out writer (older epoch, R1), or with a revision at or below this window's base.
+          //   The second is what a window with a stale storage view writes (reproduced in a real browser at 4bacc22: a tab busy
+          //   400 s numbered its commit from the rev it last saw, 7, while the other tab was at 19, so the revision check
+          //   passed it and the other tab then overwrote it). It was acknowledged to its window, so it is kept (this life's
+          //   kept progress) before it is replaced; if it cannot be kept, this window stops (stale) rather than overwrite it.
+          const late = (W.mode !== 'unmanaged' && W.role === 'writer' && W.ep != null && e.ep != null && e.ep < W.ep) || e.rev <= session.base;
           const k = late ? archive(check, cur, lifeOf(text)) : null;
-          if (k && k.ok) { getMeta(); meta.fenced = { at: now, rev: e.rev, ep: e.ep, kept: k.key || null }; putMeta(); }
+          if (k && k.ok) { getMeta(); meta.fenced = { at: now, rev: e.rev, ep: e.ep, sid: e.sid, kept: k.key || null }; putMeta(); }
           else { session.stale = { rev: e.rev, savedAt: c.d.savedAt || null, name: c.d.S.name }; return done(fail('conflict')); } } }
       else if (c.code === 'newer-schema') { if (!claimed) return done(fail('newer-schema')); }
       else { const k = keepUnreadable(cur); if (!k.ok) return done(fail(k.code === 'quota' ? 'quota' : k.code, 'the damaged save already in storage could not be set aside first (' + k.why + '); nothing was overwritten')); } } }

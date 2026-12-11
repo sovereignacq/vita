@@ -191,13 +191,29 @@ resetAll();
   check('S2b without Web Locks: lease mode, recorded as degraded (writerInfo and meta)', rc.ok && C.writerInfo().mode === 'lease' && C.writerInfo().degraded && !rd.ok && D.isReadOnly() && J(raw(SV.META)).writerMode === 'lease', JSON.stringify(C.writerInfo()));
   const life = Sim.newState(file({})); C.adopt({ key: 'none', raw: null, rev: 0 }); const w = C.writeMain(textOf(life), chk); C.heartbeat();
   check('S2b the lease holder commits; the reader is refused', w.ok && D.writeMain(textOf(life), chk).code === 'read-only');
-  clock += 60e3; const rd2 = await D.claim(); // C's heartbeat stopped (a frozen background tab): the lease expires and D takes it
+  bus.muted.add('C'); // C is frozen in the background: it neither renews its lease nor hears the BroadcastChannel notice
+  clock += 60e3; const rd2 = await D.claim(); // the lease expires and D takes it
   const wc = C.writeMain(textOf(life, d => { d.S.money = 3; }), chk);
-  check('S2b an expired lease is taken; the old holder is fenced by the epoch at its next write (read-only), nothing written', rd2.ok && D.writerInfo().role === 'writer' && !wc.ok && wc.code === 'read-only' && C.writerInfo().lost === 'fenced' && moneyOf(raw(SV.MAIN)) !== 3, JSON.stringify([rd2, wc.code, C.writerInfo()])); }
-{ const bus = new Bus(); const E = await fresh(); E.setCoordinator(coOf(null, bus, 'E', { locks: { request() { throw new DOMException('blocked in this frame', 'SecurityError'); } } }));
+  check('S2b an expired lease is taken; the old holder (which missed the notice) is fenced by the epoch at its next write: read-only, nothing written', rd2.ok && D.writerInfo().role === 'writer' && !wc.ok && wc.code === 'read-only' && C.writerInfo().lost === 'fenced' && moneyOf(raw(SV.MAIN)) !== 3, JSON.stringify([rd2, wc.code, C.writerInfo()]));
+  clock += 60e3; const F2 = await fresh(); F2.setCoordinator(coOf(null, bus, 'F2')); await F2.coordinate({}); const G = await fresh(); G.setCoordinator(coOf(null, bus, 'G')); await G.coordinate({}); clock += 60e3; await G.claim(); await tick(5);
+  check('S2b a holder that hears the BroadcastChannel notice stops at once (stolen), before any write', F2.isReadOnly() && F2.writerInfo().lost === 'stolen' && G.writerInfo().role === 'writer', JSON.stringify(F2.writerInfo())); }
+{ resetAll(); const bus = new Bus(); const E = await fresh(); E.setCoordinator(coOf(null, bus, 'E', { locks: { request() { throw new DOMException('blocked in this frame', 'SecurityError'); } } }));
   const r = await E.coordinate({}); check('S2b Web Locks present but unusable (SecurityError): falls back to the lease and says so', r.ok && E.writerInfo().mode === 'lease' && /not usable/.test(E.writerInfo().why || ''), JSON.stringify(E.writerInfo())); }
-{ const X = await fresh(); const life = Sim.newState(file({})); X.adopt({ key: 'none', raw: null, rev: 0 }); resetAll(); const w = X.writeMain(textOf(life), chk);
+{ resetAll(); const X = await fresh(); const life = Sim.newState(file({})); X.adopt({ key: 'none', raw: null, rev: 0 }); const w = X.writeMain(textOf(life), chk);
   check('S2b without coordinate() (headless tools, earlier tests): unmanaged, writes as before R1, no "ep" in the record', w.ok && X.writerInfo().mode === 'unmanaged' && /^\{"rev":1,"sid":"[A-Za-z0-9]+","schema":3,/.test(raw(SV.MAIN))); }
+
+section('S2c. stale-view write numbered below the other window (real two-tab run at 4bacc22): never overwritten silently');
+resetAll();
+{ const A = await fresh(), Bw = await fresh(); const life = Sim.newState(file({})); A.adopt({ key: 'none', raw: null, rev: 0 }); A.writeMain(textOf(life, d => { d.S.money = 6; }), chk);
+  const aView = raw(SV.MAIN), aRev = raw('vita_rev'); Bw.adopt({ key: SV.MAIN, raw: aView, rev: J(aView).rev });
+  for (let i = 0; i < 12; i++) Bw.writeMain(textOf(life, d => { d.S.money = 100 + i; }), chk); // B autosaves on
+  const stale = new Map([[SV.MAIN, aView], ['vita_rev', aRev]]); // A was busy: its storage view still shows its own last commit
+  globalThis.localStorage = { getItem: k => stale.has(k) ? stale.get(k) : realLS.getItem(k), setItem: (k, v) => { stale.delete(k); realLS.setItem(k, v); }, removeItem: k => { stale.delete(k); realLS.removeItem(k); }, key: i => realLS.key(i), get length() { return realLS.length; } };
+  let wa; try { wa = A.writeMain(textOf(life, d => { d.S.money = 4242; }), chk); } finally { globalThis.localStorage = realLS; }
+  const aText = raw(SV.MAIN), bBase = Bw.sessionInfo().base;
+  check('S2c (setup) the stale window\'s write landed with a revision below the other window\'s', wa.ok && moneyOf(aText) === 4242 && J(aText).rev <= bBase, `A rev ${J(aText).rev}, B base ${bBase}`);
+  const wb = Bw.writeMain(textOf(life, d => { d.S.money = 200; }), chk);
+  check('S2c the other window\'s next save keeps that acknowledged write aside before replacing it (it is not lost)', wb.ok && moneyOf(raw(SV.MAIN)) === 200 && holdsBare(aText) && J(raw(SV.META)).fenced && J(raw(SV.META)).fenced.rev === J(aText).rev, JSON.stringify(wb)); }
 
 // =====================================================================================================================
 section('S3. interrupted commits: killed after each step of writeMain, boot picks a valid record, never older than the last acknowledged');
@@ -205,7 +221,7 @@ async function killEach(label, mk) { const { W, run, ackOld } = await mk(); cons
   for (const sp of snaps) { restoreStore(sp.m); const X = await fresh(); const p = X.pickContinue(Sim.checkSave); if (!p) { bad.push(sp.k + ': nothing'); continue; }
     const b = B(p.raw); if (!(b === B(ackOld) || b === B(fin))) bad.push(sp.k + ': picked $' + moneyOf(p.raw)); }
   check(`S3 ${label}: ${snaps.length} kill points (${order.join(' → ')}); every one boots to the acknowledged or the new commit`, r.ok && bad.length === 0 && snaps.length >= 3, bad.join(' | ')); void W; }
-await killEach('unmanaged commit (PREV, generation, main, rev, meta)', async () => { build(); clock += 700e3; life0.money = 1234; return { run: () { return Sim.save() ? { ok: true } : { ok: false }; }, ackOld: raw(SV.MAIN) }; }).catch(e => check('S3 unmanaged', false, e.message));
+await killEach('unmanaged commit (PREV, generation, main, rev, meta)', async () => { build(); clock += 700e3; life0.money = 1234; return { run: () => ({ ok: Sim.save() }), ackOld: raw(SV.MAIN) }; });
 await killEach('writer after a forced takeover (journal, PREV, main, …)', async () => { resetAll(); const locks = new Locks(), bus = new Bus(); const A = await fresh(); A.setCoordinator(coOf(locks, bus, 'A2')); await A.coordinate({}); const O = await fresh(); O.setCoordinator(coOf(locks, bus, 'O2')); await O.coordinate({});
   await O.claim({ steal: true }); const life = Sim.newState(file({})); O.adopt({ key: 'none', raw: null, rev: 0 }); O.writeMain(textOf(life, d => { d.S.money = 10; }), chk); const ackOld = raw(SV.MAIN);
   return { run: () => O.writeMain(textOf(life, d => { d.S.money = 11; }), chk), ackOld }; });
@@ -270,7 +286,7 @@ section('S6. housekeeping and compatibility of the new record envelope');
   check('S6 a managed record ("ep" after sid) still matches the 4.1A envelope reader and passes this build\'s checkSave', ENV41A.test(rec) && /"ep":\d+,/.test(rec.slice(0, 80)) && Sim.checkSave(rec).ok);
   if (liveCheck) check('S6 the live build (e584) checkSave accepts a managed record', liveCheck(rec).ok); else NOTRUN('S6 live build checkSave on a managed record', 'tests/fixtures/live_e584_sim.js not found'); }
 
-console.log('\n  NOT RUN (browser only, by design of this headless suite): game.js panels (ownership, takeover, read-only), the import trial frame gate (IMPORT_FRAMES), real Web Locks / BroadcastChannel / sandboxed iframe behaviour.');
+console.log('\n  Out of scope for this headless suite (covered only by browser suites, not counted here): game.js panels (ownership, takeover, read-only), the import trial frame gate (IMPORT_FRAMES), real Web Locks / BroadcastChannel / sandboxed iframe behaviour.');
 const { done } = await import('./lib.mjs');
 if (notRun) { console.log(`\n${notRun} check(s) NOT RUN — this run does not count as passed`); check('no required check was NOT RUN', false, notRun + ' not run'); }
 done();
