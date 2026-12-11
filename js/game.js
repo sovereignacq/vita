@@ -608,21 +608,23 @@ function archiveFull(retry, code) { const kept = code === 'keep-full', all = SV.
   panel(kept ? 'Kept saves of this life are full' : 'Earlier lives are full', kept ? `This browser keeps up to ${SV.KEEP_MAX} earlier saves of the same life. Export or delete one you no longer need to make room. Nothing is deleted without your say.` : `This browser keeps up to ${SV.ARCH_MAX} earlier lives (other characters). Export or delete one you no longer need to make room. Nothing is deleted without your say.`,
     L.map(x => ({ label: rowText(x), right: rowRight(x), fn: () => panel(rowText(x), kept ? 'What should happen to this kept save?' : 'What should happen to this earlier life?', [{ label: 'Export it', fn: () => exportMenu(SV.read(x.key), rowText(x)) }, { label: 'Delete it…', fn: () => confirmDelete(x, () => archiveFull(retry, code)) }, { label: 'Back', fn: () => archiveFull(retry, code) }]) })).concat([
       { label: 'Try again', fn: retry }, { label: 'Cancel', fn: back }])); over(); }
-// VITA-BUG-0137: the row the player picked is bound at once (saves.js select: its exact text and hash, and a verified copy
+// VITA-BUG-0137: the row the player picked is bound when the load is confirmed (saves.js select: its exact text and hash, and a verified copy
 // under Recovery) before the pre-load save can rotate the backups; promote then commits exactly those bytes. A failure at any
 // step leaves both the current save (and this game in memory, which Export still offers) and the chosen save in storage.
 function chooseLoad(x, held) { if (mode !== 'play' && !held) return asWriter(() => chooseLoad(x, true));
   if (x.role === 'staged') { const go = () => { try { sessionStorage.setItem('vita_import_trial', JSON.stringify({ key: x.key, hash: x.hash })); } catch (e) { return tell('Couldn\'t load it: this browser blocks the session record the import needs. Nothing was changed.'); } leaving = true; location.reload(); };
     if (mode !== 'play') return go(); return panel('Load ' + x.name + '?', 'Your current game is saved first. The imported save is then started; only if it runs does it become your current save.', [{ label: 'Load', fn: () => guardedExit('load', go) }, { label: 'Back', fn: loadMenu }]); }
-  const sel = x.kind === 'main' ? { ok: true, key: x.key, hash: x.hash } : SV.select(x.key, Sim.checkSave, x.hash);
-  if (!sel.ok) { if (sel.code === 'read-only') return mode === 'play' ? readOnlyPanel(SV.writerInfo().lost) : ownedElsewhere(() => chooseLoad(x, true)); return tell('Couldn\'t load: ' + sel.why + (sel.code === 'changed' ? '' : '. Nothing was changed.'), loadMenu); }
-  const go = () => { const r = x.kind === 'main' ? { ok: true } : SV.promote(sel, Sim.checkSave);
-    if (!r.ok) { if (r.code === 'archive-full' || r.code === 'keep-full') return archiveFull(() => go(), r.code); if (r.code === 'conflict') return stalePanel(); if (r.code === 'read-only') return readOnlyPanel(SV.writerInfo().lost);
-      const kept = sel.copy ? ' The save you chose is kept under Load game' + (sel.copy !== x.key ? ' → Recovery' : '') + '.' : '';
+  // bound when the player confirms, before the pre-load save (a row older than the last autosave is refused as 'changed')
+  const bind = () => { const sel = x.kind === 'main' ? { ok: true, key: x.key, hash: x.hash } : SV.select(x.key, Sim.checkSave, x.hash); if (sel.ok) return sel;
+    if (sel.code === 'read-only') { if (mode === 'play') readOnlyPanel(SV.writerInfo().lost); else ownedElsewhere(() => chooseLoad(x, true)); return null; }
+    tell('Couldn\'t load: ' + sel.why + (sel.code === 'changed' ? '. Open Load game again to see what is stored now.' : '. Nothing was changed.'), loadMenu); return null; };
+  const go = sel => { const r = x.kind === 'main' ? { ok: true } : SV.promote(sel, Sim.checkSave);
+    if (!r.ok) { if (r.code === 'archive-full' || r.code === 'keep-full') return archiveFull(() => go(sel), r.code); if (r.code === 'conflict') return stalePanel(); if (r.code === 'read-only') return readOnlyPanel(SV.writerInfo().lost);
+      const kept = sel.copy && SV.read(sel.copy) != null ? ' The save you chose is kept under Load game' + (sel.copy !== x.key ? ' → Recovery' : '') + '.' : '';
       return tell('Couldn\'t load: ' + r.why + '. Your current save was not replaced.' + kept + (mode === 'play' ? ' The game you are playing is still running; Export keeps it.' : '')); }
     try { sessionStorage.setItem('vita_auto', '1'); } catch (e) {} leaving = true; location.reload(); };
-  if (mode !== 'play') return go();
-  panel('Load ' + x.name + '?', 'Your current game is saved first and kept, so you can come back to it from Load game.', [{ label: 'Load', fn: () => guardedExit('load', go) }, { label: 'Back', fn: loadMenu }]); }
+  if (mode !== 'play') { const sel = bind(); return sel && go(sel); }
+  panel('Load ' + x.name + '?', 'Your current game is saved first and kept, so you can come back to it from Load game.', [{ label: 'Load', fn: () => { const sel = bind(); if (sel) guardedExit('load', () => go(sel)); } }, { label: 'Back', fn: loadMenu }]); }
 // Export: while playing, the game as it is in memory now (works when storage fails and is never stale); on the title, the
 // stored current save; from Load game, the chosen copy. Import goes through saves.js importText (check and stage only).
 function exportMenu(text, label) { let raw = text, what = label;

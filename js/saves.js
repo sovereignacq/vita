@@ -208,7 +208,7 @@ const archLives = () => archKeys().map(k => ({ key: k, life: lifeOf(get(k)) }));
 // ---------- Commit ----------
 // -> { ok, code, why, rev }. text is the whole save from sim.js serialize(); check is sim.js checkSave.
 export function writeMain(text, check, info = {}) { CHK = check; const now = Date.now();
-  const done = r => { if (!r.ok) noteError(r.why, r.code); return r; };
+  const done = r => { if (!r.ok && r.code !== 'read-only') noteError(r.why, r.code); return r; }; // a read-only window writes nothing, not even the advisory record
   if (session.stale) return done(fail('conflict'));
   if (isReadOnly() || fenced()) return done(fail('read-only'));
   if (session.trial) return done(fail('trial'));
@@ -273,7 +273,8 @@ export function adopt(o) { const cur = get(MAIN); session.active = true; session
 export function notePremig(raw, schema, savedAt) { session.premig = { key: PREMIG + schema + '_' + (savedAt || hash(raw)), raw, done: false }; }
 // another window wrote the main save (storage event, or this window became visible again)
 export function observe(text = get(MAIN)) { if (!session.active || session.stale || text == null || text === session.lastText) return session.stale;
-  const e = env(text); if (e.sid && e.sid !== session.sid && e.rev > session.base) session.stale = staleOf(text);
+  const e = env(text), late = W.mode !== 'unmanaged' && W.role === 'writer' && W.ep != null && e.ep != null && e.ep < W.ep; // a fenced-out window's late write: writeMain keeps it aside
+  if (e.sid && e.sid !== session.sid && e.rev > session.base && !late) session.stale = staleOf(text);
   return session.stale; }
 function staleOf(text) { let name = null, savedAt = null; try { const d = JSON.parse(text); name = d.S && d.S.name; savedAt = d.savedAt; } catch (er) {} return { rev: env(text).rev, savedAt, name }; }
 
@@ -378,7 +379,7 @@ export function tidy(check) { if (isReadOnly()) return { removed: [] }; CHK = ch
   for (const k of selKeys()) { const v = get(k); if (v == null) continue; if ((mb != null && bare(v) === mb) || stable().includes(v)) { del(k); removed.push(k); } }
   for (const k of wjKeys()) { if (k === WJ + session.sid) continue; const v = get(k); if (v == null) continue; const e = env(v);
     // superseded: MAIN is the same commit, or a later one (a higher writer epoch, or the same epoch and a higher revision)
-    const sup = main === v || (main != null && valid(main) && me.ep != null && e.ep != null && (me.ep > e.ep || (me.ep === e.ep && me.rev >= e.rev)));
+    const sup = main === v || (main != null && valid(main) && (me.ep != null && e.ep != null ? me.ep > e.ep || (me.ep === e.ep && me.rev >= e.rev) : me.ep == null && me.rev > e.rev));
     if (sup) { del(k); removed.push(k); } }
   return { removed }; }
 // Keep an unreadable record aside with a verified write: vita_save_v2_unreadable first, then one more different copy.

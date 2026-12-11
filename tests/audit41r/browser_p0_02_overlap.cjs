@@ -61,7 +61,8 @@ const envOf = t => { const m = /^\{"rev":(\d+),"sid":"([A-Za-z0-9]*)",/.exec(t |
     log('tab B save', JSON.stringify(bRes));
     const aRes = await aRun; log('tab A save after its busy task', JSON.stringify(aRes));
     const overlap = bRes.at > aRes.start && bRes.at < aRes.end; log('B saved inside A\'s busy window: ' + overlap);
-    if (!overlap) { console.log('NOT RUN — tab B\'s save did not fall inside tab A\'s busy window (raise BUSY_MS)'); code = 2; return; }
+    // B's explicit save need not fall inside A's window: in QA_ORDER=early, B's autosaves do. The verdict below is about acknowledged
+    // commits, whatever their order: each tab's last acknowledged commit must survive in some stored record.
     // 5. a fresh tab reads every record
     await A.close({ runBeforeUnload: false }); await Bp.close({ runBeforeUnload: false });
     const C = await ctx.newPage(); await boot.wireOnly(C, errs); await C.goto('http://localhost:8765/index.html', { timeout: 240000 }); await C.waitForTimeout(3000);
@@ -71,7 +72,10 @@ const envOf = t => { const m = /^\{"rev":(\d+),"sid":"([A-Za-z0-9]*)",/.exec(t |
     for (const x of scan.out) log(`  key ${x.k} money=${x.money} len=${x.len} ${x.head}`);
     const main = scan.out.find(x => x.k === 'vita_save_v2');
     log(`main: money=${main && main.money}; tab B's money ${bRes.want} survives in: ${scan.survives.join(', ') || 'NOWHERE'}`);
+    const aKept = scan.out.filter(x => x.money === 1).map(x => x.k); log(`tab A's acknowledged money 1 survives in: ${aKept.join(', ') || 'NOWHERE'}`);
+    const lostA = aRes.ok && aKept.length === 0;
     const lost = bRes.ok && scan.survives.length === 0;
+    if (lostA && !lost) { console.log(`REPRODUCED — tab A's acknowledged save (${aRes.code}, made from a stale view: it saw ${aRes.main}) survives in no stored record; tab B ${bRes.ok ? 'overwrote it without a conflict' : 'did not save'}`); code = 1; return; }
     if (errs.length) log('page errors: ' + errs.slice(0, 3).join(' | '));
     if (lost && aRes.ok) { console.log(`REPRODUCED — both tabs reported a successful save (A ${aRes.code}, B ${bRes.code}); tab B's acknowledged progress survives in no stored record`); code = 1; }
     else if (lost) { console.log(`REPRODUCED — tab B's acknowledged save (${bRes.code}) survives in no stored record (A: ${JSON.stringify({ ok: aRes.ok, code: aRes.code })})`); code = 1; }
