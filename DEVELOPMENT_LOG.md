@@ -19,11 +19,62 @@ This file replaces the old `PROGRESS.md`, whose content is preserved below in "P
 |---|---|
 | Live artifact version | **1796782298-e584** (game files of `99ff497`): Phase 4, saves and pause menu, police perception, households, a living street, Drift, college, rooms, water, door surrounds, GPU memory fixes (VITA-BUG-0076 to 0095, 0073) |
 | Previous versions | 1796700742-0656 (`c887415`, Phase 3); 1796673153-086e (`cab8856`, passed the user's 17 real-device checks); 1796671549-df56 (`b05318a`, crash fix); 1796620710-48f9 (`a88039f`, had the crash). Full list: `CHANGELOG.md` |
-| Current priority | **Phase 4.1A and 4.1B are implemented and automatically verified on `claude/sweet-cray-zqn9ht` (final game files `4bacc22`). Nothing is published; `main` is unchanged.** Awaiting executive review, the Codex audit findings and Christian's real-device acceptance (checklist in the session entry of December 10, 2026: Phase 4.1A/4.1B). The P0 save defects 0103–0106 are fixed and automatically verified, not accepted on a device |
+| Current priority | **Phase 4.1R reconciliation is complete (investigation only).** Engineering acceptance of 4.1A/4.1B is withheld: the Codex audit findings are reproduced on `4bacc22` (P0: VITA-BUG-0137, and 0138, which is provisional). Awaiting Christian's authorization of the remediation plan (`AUDIT_RECONCILIATION_4_1R.md` section 16). Nothing is published; `main` and `develop` are unchanged |
 | Rollback checkpoint | Phase 4.1 work (not published): before 4.1 `2f4ffcc`; 4.1A gate `3a788f3`; final 4.1B game files `4bacc22`. | live build: commit `6c72294` (local tag `checkpoint-v1796782298-e584`); previous live build `c887415` (`checkpoint-v1796700742-0656`, the one to roll back to); `cab8856` (`checkpoint-v1796673153-086e`); `b05318a` (`checkpoint-v1796671549-df56`); before the crash fix `a88039f` (`checkpoint-v1796620710-48f9`) |
 | GitHub | `main` = production (the published build), `develop` = development. Phase 4.1 is on `claude/sweet-cray-zqn9ht` (pushed); `develop` and `main` are not updated with it until authorized. Tags are local only (proxy 403) |
 | Open bugs | see `KNOWN_ISSUES.md` (Open section) |
-| Next steps | Executive review and the Codex findings → real-device acceptance → decision on VITA-BUG-0132 → authorization of Phase 4.1C (embodiment registry 0099, citizen locations 0100, ownership contracts 0101) → publish only when authorized |
+| Next steps | Executive decisions on the 4.1R report (section 16) → R0 harness and R1 persistence stage P (recommended first) → R2 commands and ordered events → R3 citizen store → R4 IndexedDB (if approved) → R5 embodiment (former 4.1C) → R6 → R7 qualification and real-device acceptance |
+
+---
+
+## Session — December 11, 2026: Phase 4.1R, independent audit reconciliation (investigation and planning only; no game change)
+
+### Input
+Christian's executive directive "Phase 4.1R — Independent Audit Reconciliation":
+- Engineering acceptance of 4.1A and 4.1B is withheld after the Codex audit (scored 41/100 on `2be0e9b`).
+- Reconcile every finding against the latest code, and reopen DEC-005.
+- Evaluate controlled reconstruction.
+- No implementation, publishing or merging; 4.1C withheld.
+- **His decision:** speed 0 is a full simulation pause (VITA-BUG-0132), recorded as DEC-011.
+
+### Checkpoint
+Game files `4bacc22`, unchanged in this phase. Records and test files are committed on `claude/sweet-cray-zqn9ht` (see CHANGELOG.md "Phase 4.1R").
+
+### Attempted, implemented, verified
+- **Reproduction** (`tests/audit41r/`):
+  - persistence-engineer reproduced P0-01, P0-02, P1-01, P1-09 and P2-02 in Node;
+  - simulation-engineer reproduced P1-02, P1-03, P1-05, P1-06 (street), P1-07, P1-08, P2-01, P2-03 and P2-04 in Node;
+  - the primary session reproduced P1-04 in the browser and reran every script.
+- **Classification:**
+  - Four scripts exercise faithful copies of `js/game.js` code, so they are not yet regression tests.
+  - 0143 (skip under the menu hold) was reproduced through a test hook only.
+  - 0138 (two windows) is reproduced at protocol level and stays a provisional P0.
+- **Test integrity:**
+  - The corrected pause probe shows needs and stats do freeze: 56 passed, 0 failed, 10 NOT RUN (injury and health have no moving control).
+  - 0152 and 0153 are open.
+  - The intermittent two-tab failure has its root cause established; its trigger is unconfirmed.
+- **Architecture:**
+  - systems-architect: portability assessment and the retain/refactor/replace/reserve matrix. Its key claims were checked in the code: three.js reaches every simulation module through `tex.js`, and `Math.random` has 116 textual uses.
+  - It also found 0165 (a save inside `advance`).
+- **Report:** `AUDIT_RECONCILIATION_4_1R.md`, reviewed by independent-technical-reviewer.
+  - Verdict: not ready, with 3 blocking findings: determinism gates came before seeded runs; copy-based scripts; missing evidence records.
+  - All corrections were applied.
+- **Bug registry:**
+  - VITA-BUG-0137 to 0165 registered;
+  - 0132 raised to P1 (decided; includes unlimited XP farming at speed 0);
+  - 0131 raised to P2.
+- **Records:**
+  - DECISIONS: DEC-011; proposals DEC-005R, DEC-008, DEC-009, DEC-010.
+  - Stale statuses reconciled in ROADMAP, CHANGELOG, TEST_RESULTS, CONCEPT_COVERAGE and DECISIONS. "develop only" was wrong: nothing was merged into `develop`.
+
+### Unresolved
+- Every reproduced defect is open. The release blockers are P0 0137 and the provisional P0 0138.
+- No real-device evidence.
+- Unreal parity is unverified.
+- Performance is unqualified at population scale.
+
+### Next steps
+Stop for executive authorization. The decisions are in `AUDIT_RECONCILIATION_4_1R.md` section 16. The recommended first steps are R0 (harness, seeded runs, real fixtures) and R1 (localStorage stage P, closing P0 0137).
 
 ---
 
