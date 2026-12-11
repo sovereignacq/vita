@@ -20,18 +20,34 @@ Each phase keeps every existing test green and adds its own.
 - A storage-management screen (sort by size, bulk delete with confirmation, per-life folders), DEC-007. Deferred as non-critical UI; the core save hierarchy is done in Phase 4.1A.
 - An optional accessibility setting so that the phone or the map pauses the game, DEC-006. To be considered later; by default the phone and the map do not pause.
 
-## Phase 4.1 — authorized December 10, 2026 (4.1A and 4.1B done on `develop`, not published)
+## Phase 4.1R — independent audit reconciliation (December 11, 2026; investigation and planning only)
+Full report: `AUDIT_RECONCILIATION_4_1R.md`.
+- **Outcome:** every Codex finding is mapped to a bug ID (VITA-BUG-0137 to 0165, plus 0099, 0100, 0131, 0132). Nearly all are reproduced by scripts in `tests/audit41r/`. **Nothing is fixed in this phase.**
+- **Proposed plan.** Each step needs executive authorization:
+
+| Step | Content | Status |
+|---|---|---|
+| R0 Harness | pure rng/hash module, import lint, snapshot hash, fixtures in the repo, no exit 0 on NOT RUN, corrected pause categories | Designed |
+| R1 Persistence stage P | hash-bound loads, copy-aside, re-read before write, Web Locks single writer, per-session staging, deep validation | Designed (closes P0 0137; mitigates P0 0138) |
+| R2 Commands and ordered events (DEC-008, DEC-011) | command admission, event queue, commit-point saves, occurrence identities, tier timers, Wants on events | Designed |
+| R3 Citizen store and stable ids (DEC-009) | mutation API, dirty tracking, birth-day age, ids, genVersion | Designed; needs a migration decision |
+| R4 Persistence stage R (DEC-005R) | IndexedDB revisions and head pointer, chunked citizens, journal, dual-write migration | Designed; needs authorization |
+| R5 Embodiment and whereabouts (former 4.1C) | registry, eligibility, journeys, nearby discovery, incident retention | Designed |
+| R6 RNG streams and event journal (DEC-010) | seeded streams, journal, retire hooks | Designed |
+| R7 Qualification | performance at 120 / 1,000 / 2,600 / 10,000 citizens; real-device acceptance | Designed |
+
+## Phase 4.1 — authorized December 10, 2026 (4.1A and 4.1B implemented on branch `claude/sweet-cray-zqn9ht`, final game files `4bacc22`; `develop` and `main` not updated; not published; engineering acceptance withheld after the Codex audit, see Phase 4.1R)
 
 | Item | Fixes | Status |
 |---|---|---|
-| **4.1A: persistence foundation** (DEC-005, DEC-007) | VITA-BUG-0103 to 0108; 0130 | **Automatically verified** (Node and software-GL browser; see TEST_RESULTS.md). Real-device acceptance: open |
-| **4.1B: simulation kernel** (DEC-006) | 0097, 0098, 0102, 0123; 0120 (partial); 0101 (first step) | **Automatically verified** if the final browser chain passes (TEST_RESULTS.md, Phase 4.1B). Real-device acceptance: open |
+| **4.1A: persistence foundation** (DEC-005, DEC-007) | VITA-BUG-0103 to 0108; 0130 | **Automatically verified** for the paths tested (Node and software-GL browser; see TEST_RESULTS.md). **Not accepted:** the Codex audit reproduced new non-atomic paths (VITA-BUG-0137, 0138, 0139) and the scale limit (0150). Real-device acceptance: open |
+| **4.1B: simulation kernel** (DEC-006) | 0097, 0098, 0102, 0123; 0120 (partial); 0101 (first step) | **Automatically verified** (kernel suite 71 passed, 0 failed, 1 NOT RUN on `4bacc22`; TEST_RESULTS.md Phase 4.1B), with a test-integrity gap (0152: needs were not asserted). **Not accepted:** remaining leaks and timing defects 0131, 0132, 0143, 0155, 0165. Real-device acceptance: open |
 | Reported real-device save problems | 0076, 0109, 0110 | Need Christian's device check, steps, or the VITA1 fixture |
-| **4.1C (not authorized): embodiment and citizen locations** | 0099, 0100, 0112, 0121, 0122, 0134 | Not started. Prerequisites below |
+| **4.1C (withheld by Christian, December 11, 2026): embodiment and citizen locations** | 0099, 0100, 0112, 0121, 0122, 0134 | Not started. Proposed to be folded into step R5 of the 4.1R plan |
 | Remaining localized defects | 0113, 0115, 0124 to 0129, 0131 to 0133, 0135, 0136 | Not started |
 | Concept coverage audit, one section at a time (`CONCEPT_COVERAGE.md`) | — | Not started |
 
-**Recommended prerequisites for Phase 4.1C** (primary session):
+**Recommended prerequisites for Phase 4.1C** (primary session, December 10; superseded by the Phase 4.1R plan below — kept for the record):
 1. **Real-device acceptance of 4.1A and 4.1B by Christian** (checklist in DEVELOPMENT_LOG.md, December 10 session). This includes the VITA1 fixture and the storage-durability hypotheses H1–H4 (DEC-005).
 2. **Fix the rest of VITA-BUG-0120:** a warrant served during sleep or skip must be answered by the person who is inside.
 3. **Write ownership contracts before writing code:** `Embody.claim/release`, a `cit.loc` record and `whereIs`, so that one record decides where a citizen is (the 0099 and 0100 interfaces sketched by systems-architect). Also make the invariant "one body per citizen" fail on purpose today, and pass after 4.1C.

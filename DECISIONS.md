@@ -96,7 +96,7 @@ Entries are never deleted. A reversed decision is marked Superseded and points t
 
 ## DEC-005 — Persistence architecture: revisioned commits in localStorage, staged imports, file export (Phase 4.1A)
 - **Date:** December 10, 2026.
-- **Status:** Adopted (technical), within Christian's Phase 4.1A authorization of December 10, 2026. Supersedes the proposal DEC-P04 and extends DEC-R03. No schema change, no destructive migration.
+- **Status:** Adopted (technical), within Christian's Phase 4.1A authorization of December 10, 2026. Supersedes the proposal DEC-P04 and extends DEC-R03. No schema change, no destructive migration. **Reopened December 11, 2026 (Phase 4.1R):** the Codex audit reproduced non-atomic commit defects in this design (VITA-BUG-0137, 0138, 0139, 0150); see DEC-005R.
 - **Problem:** VITA-BUG-0103 to 0108 (source-confirmed) and the reported 0076, 0109, 0110.
 - **Evidence:** `KNOWN_ISSUES.md` P0/P1 entries; `js/saves.js` and `js/sim.js` 393–434 at `2f4ffcc`.
 
@@ -139,7 +139,7 @@ Each line is marked **[documented]** (browser specifications or vendor documenta
 
 ## DEC-006 — Simulation kernel: pause holds, one shared simStep, time domains (Phase 4.1B)
 
-Status: **Accepted.** Implementation is in progress within the Phase 4.1B authorization. Christian decided the two product questions on December 10, 2026 (below).
+Status: **Accepted and implemented** (Phase 4.1B, final game files `4bacc22`; automatically verified, not accepted on a device). Christian decided the two product questions on December 10, 2026 (below); speed 0 is refined by DEC-011. The Codex audit (Phase 4.1R) found remaining leaks and timing defects: VITA-BUG-0131, 0132, 0143, 0155, 0165 (see DEC-008).
 
 **Problem.**
 - VITA-BUG-0097: pause and speed 0 freeze only part of the world.
@@ -242,10 +242,97 @@ Status: **Decided by Christian (December 10, 2026).** He decided the direction; 
 
 **Rollback.** These are additive keys and fields. The live build ignores `lifeId` and reads every record.
 
+## DEC-011 — Speed 0 is a full simulation pause (VITA-BUG-0132)
+- **Date:** December 11, 2026 (Phase 4.1R executive directive).
+- **Status:** **Decided by Christian.** Not yet implemented.
+- **Decision:**
+  - Speed 0 freezes gameplay movement, combat, interactions, physics, NPC activity, needs, progression and simulation timers.
+  - Camera navigation, settings, save management and permitted interface operations stay available.
+- **Enforcement:** gameplay command admission and pending-effect execution, not only the frame loop. Planned in step R2 of `AUDIT_RECONCILIATION_4_1R.md`, with DEC-008.
+- **Evidence it is needed:** `tests/audit41r/browser_p1_04_pause.cjs` shows that jump at speed 0 sets vy 4.2 and awards 0.2 Movement XP.
+- **Relation to DEC-006:** this supersedes the earlier reading of the `user` hold as "the world stops, actions still allowed". The phone and the map still do not pause (DEC-006 is unchanged there).
+
+## Proposed in Phase 4.1R (not in effect; awaiting executive authorization)
+Full reasoning, evidence, migration and rollback: `AUDIT_RECONCILIATION_4_1R.md`, sections 5–16.
+
+### DEC-005R — Persistence: close the non-atomic commit (reopens DEC-005)
+- **Problem:**
+  - P0 VITA-BUG-0137 (loading a backup loads a different save or destroys the chosen one);
+  - P0 VITA-BUG-0138 (two windows: an acknowledged commit lost);
+  - VITA-BUG-0139 (import staging and validation);
+  - VITA-BUG-0150 (whole-world record cannot hold the intended population);
+  - VITA-BUG-0156.
+  All are reproduced in Node at `4bacc22`.
+- **Options:**
+  - (a) Local localStorage patches only.
+  - (b) **Stage P:** hash-bound loads, copy-aside before rotation, re-read before write, per-session staging, deep validation with a detached trial tick, deterministic legacy ids, and a Web Locks single writer with a fallback. No format change.
+  - (c) **Stage R:** IndexedDB immutable revisions with a transactional head pointer, chunked citizen storage, bounded checkpoints, a synchronous pagehide journal, and a migration with dual-write of a `vita_save_v2` mirror.
+- **Recommendation:** (b) now, then (c) after the citizen store (DEC-009), so there is one migration.
+  - (a) alone cannot close 0138 across processes and cannot fix 0150.
+- **Consequences:**
+  - Async exit paths.
+  - A new format that older builds read only through the mirror.
+  - A test fake for IndexedDB.
+  - Same-origin eviction risk unchanged.
+- **Rollback:** localStorage records untouched for two releases; revert commits.
+
+### DEC-008 — Ordered simulation time and command admission
+- **Problem:**
+  - VITA-BUG-0140 (a skip changes survival);
+  - 0141 and 0142 (shift and arrest settlement);
+  - 0143 (a skip under the menu hold);
+  - 0132 and 0131 (mutations while frozen);
+  - 0155 (tier timer rates);
+  - 0157 (Wants timers);
+  - 0165 (a save inside `advance`).
+- **Options:**
+  - (a) Local fixes per call site.
+  - (b) **One tick and an ordered event queue** keyed `(t, seq)`, under `simStep`:
+    - skips process events in order;
+    - saves only at commit points;
+    - occurrence identities for shifts, payroll and sentences;
+    - input as commands admitted at tick start;
+    - drawn units' timers on street dt.
+- **Recommendation:** (b).
+  - It keeps DEC-006: the Pause holds, the ×1 street tier and Christian's automatic ×1 rules.
+  - The defect class "mutation outside the kernel" has recurred twice.
+- **Consequences:**
+  - Calibrated outcomes may shift.
+  - Tests that relied on particular random draws must assert properties; any failure is reported, never weakened.
+
+### DEC-009 — Authoritative citizen store, stable identity, embodiment registry
+- **Problem:** VITA-BUG-0144, 0149, 0158, 0160–0162, 0099, 0100, 0145–0148.
+- **Options:**
+  - (a) Widen the sparse save filter and patch each transition.
+  - (b) **A citizen store:**
+    - mutation API and dirty tracking;
+    - age from birth day;
+    - stable persistent ids, `genVersion`, city seed and size;
+    - a whereabouts and embodiment registry with shared eligibility;
+    - discovery and witnesses only from nearby perceivers.
+- **Recommendation:** (b), designed with DEC-005R stage R. Fixing sparse saves makes saves larger, so storage and store must be designed together.
+- **Needs authorization:**
+  - a citizen-id migration;
+  - the target population that sets the storage budget.
+
+### DEC-010 — Engine-independent simulation core (Unreal reference boundary)
+- **Problem:** VITA-BUG-0151.
+  - Simulation modules load three.js and the DOM through `tex.js` and `people.js`.
+  - There are 116 textual `Math.random` uses in people, nemesis, sim, empire and life.
+  - Time domains are mixed and ids are array indices.
+  - Unreal parity cannot be demonstrated.
+- **Proposal:**
+  - a `core/` layer with an import lint;
+  - seeded named RNG streams saved with the state;
+  - the DEC-008 tick;
+  - a units table;
+  - a canonical snapshot hash as the parity contract.
+- **Consequence:** the browser build becomes a reproducible gameplay reference. Rendering stays reserved for Unreal.
+
 ## Proposed for Phase 4.1 (not in effect; awaiting authorization)
 
 ### DEC-P01 — One simulation step for the game and the tests
-- **Status:** Proposed.
+- **Status:** Superseded by DEC-006 (implemented in Phase 4.1B).
 - **Problem:** VITA-BUG-0097, 0098, 0102.
 - **Proposal:**
   - A single `simStep(simDt)` owns every simulation call, with an explicit time scale per tier.
@@ -257,7 +344,7 @@ Status: **Decided by Christian (December 10, 2026).** He decided the direction; 
   - Every test that drives `worldStep` must be re-run.
 
 ### DEC-P02 — An embodiment registry and far-tier citizen locations
-- **Status:** Proposed.
+- **Status:** Proposed; not started. Folded into DEC-009 (Phase 4.1R).
 - **Problem:** VITA-BUG-0099, 0100 and 0112 (`ARCHITECTURE_GAP_ANALYSIS.md` §9.7).
 - **Proposal:**
   - `embody(cit, where)` and `disembody(cit)` become the only way any system gives a citizen a body.
@@ -268,7 +355,7 @@ Status: **Decided by Christian (December 10, 2026).** He decided the direction; 
   - Save schema: if locations are saved, a migration is needed. That makes VITA-BUG-0107 a prerequisite.
 
 ### DEC-P03 — State owners and an evidence ledger
-- **Status:** Proposed.
+- **Status:** Partly implemented (the evidence ledger, `Sim.addEvidence`, Phase 4.1B); the rest is folded into DEC-010 and step R6 (Phase 4.1R).
 - **Problem:** VITA-BUG-0101 and 0049 (`ARCHITECTURE_GAP_ANALYSIS.md` §9.1, roadmap B1/B2).
 - **Proposal:**
   - `Sim.addEvidence(case, amount, source)` becomes the only writer of evidence, and it records the source.

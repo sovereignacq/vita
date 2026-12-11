@@ -5,7 +5,7 @@ Rules for this record:
 - Changes to test scripts are listed separately from game fixes.
 - Every browser result comes from headless Chromium with software GL (swiftshader) in a container. There is no real GPU and no real phone (see "Environment limits").
 
-## Phase 4.1B — simulation kernel (December 10, 2026; develop only, not published)
+## Phase 4.1B — simulation kernel (December 10, 2026; branch `claude/sweet-cray-zqn9ht` only, `develop` not updated, not published)
 
 All runs are automated, in this container: headless Chromium with software GL (about 1 fps), or Node. **None of this is real-device acceptance.**
 
@@ -80,7 +80,7 @@ Notes:
 - `updateSeam` driven through `worldStep` (VITA-BUG-0133);
 - **real-device acceptance** (Christian).
 
-## Phase 4.1A — persistence foundation (December 10, 2026; develop only, not published)
+## Phase 4.1A — persistence foundation (December 10, 2026; branch `claude/sweet-cray-zqn9ht` only, `develop` not updated, not published)
 
 All runs are automated, in this container: headless Chromium with software GL (about 1 fps), or Node with a fake `localStorage`. **Neither is real-device acceptance.**
 

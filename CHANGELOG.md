@@ -6,7 +6,7 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
 
 ---
 
-## Phase 4.1B — simulation kernel, and DEC-007 save hierarchy — December 10, 2026 (develop only; no new build, not published)
+## Phase 4.1B — simulation kernel, and DEC-007 save hierarchy — December 10, 2026 (branch `claude/sweet-cray-zqn9ht` only; `develop` and `main` not updated; no new build, not published)
 - **Live build:** unchanged, **1796782298-e584**. `main` is unchanged.
 - **Commits** on `claude/sweet-cray-zqn9ht`:
 
@@ -55,9 +55,9 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
 
 ---
 
-## Phase 4.1A — persistence foundation — December 10, 2026 (develop only; no new build, not published)
+## Phase 4.1A — persistence foundation — December 10, 2026 (branch `claude/sweet-cray-zqn9ht` only; `develop` and `main` not updated; no new build, not published)
 - **Live build:** unchanged, **1796782298-e584**. `main` is unchanged.
-- **Commits** on `claude/sweet-cray-zqn9ht`, pushed to the develop line:
+- **Commits** on `claude/sweet-cray-zqn9ht` (pushed; not merged into `develop`):
 
   | Commit | What |
   |---|---|
