@@ -251,11 +251,23 @@ Status: **Decided by Christian (December 10, 2026).** He decided the direction; 
 - **Enforcement:** gameplay command admission and pending-effect execution, not only the frame loop. Planned in step R2 of `AUDIT_RECONCILIATION_4_1R.md`, with DEC-008.
 - **Evidence it is needed:** `tests/audit41r/browser_p1_04_pause.cjs` shows that jump at speed 0 sets vy 4.2 and awards 0.2 Movement XP.
 - **Relation to DEC-006:** this supersedes the earlier reading of the `user` hold as "the world stops, actions still allowed". The phone and the map still do not pause (DEC-006 is unchanged there).
+- **Refinement (Christian, December 11, 2026, executive decision 8):** during a full pause the player may still move the camera,
+  inspect the map, navigate the phone read-only (read messages, browse contacts and stores), change settings, manage saves,
+  and plan waypoints. Anything that changes authoritative state needs the game to resume first: purchases, transfers, calls,
+  sending messages, accepting jobs, combat, movement and interactions. Enforced at the command-admission boundary (R2), not per button.
 
-## Proposed in Phase 4.1R (not in effect; awaiting executive authorization)
-Full reasoning, evidence, migration and rollback: `AUDIT_RECONCILIATION_4_1R.md`, sections 5–16.
+## Phase 4.1R decisions (approved by Christian, December 11, 2026: "Controlled Architectural Reconstruction" directive)
+Full reasoning, evidence, migration and rollback: `AUDIT_RECONCILIATION_4_1R.md`, sections 5–16. Approval authorizes the
+architecture as the intended direction; implementation is authorized step by step (this directive: R0 and limited R1 only).
 
 ### DEC-005R — Persistence: close the non-atomic commit (reopens DEC-005)
+- **Status:** **Approved by Christian** (December 11, 2026): IndexedDB transactional persistence (option c) is the intended
+  architecture, **subject to qualification** (the migration gates in section "Migration gates" below). Stage P (option b) is
+  authorized as limited R1. No indefinitely writable legacy mirror where it would create two authorities: the localStorage
+  originals are preserved read-only, with a defined compatibility window, recovery and export.
+- **Migration gates before any permanent migration (executive directive):** legacy readability; interrupted-migration
+  recovery; transactional integrity; concurrent-session safety; nested validation; stable identity mapping; restoration after
+  process termination; capacity at the qualified population levels.
 - **Problem:**
   - P0 VITA-BUG-0137 (loading a backup loads a different save or destroys the chosen one);
   - P0 VITA-BUG-0138 (two windows: an acknowledged commit lost);
@@ -277,6 +289,7 @@ Full reasoning, evidence, migration and rollback: `AUDIT_RECONCILIATION_4_1R.md`
 - **Rollback:** localStorage records untouched for two releases; revert commits.
 
 ### DEC-008 — Ordered simulation time and command admission
+- **Status:** **Approved by Christian** (December 11, 2026). Implementation is step R2 (not authorized yet).
 - **Problem:**
   - VITA-BUG-0140 (a skip changes survival);
   - 0141 and 0142 (shift and arrest settlement);
@@ -304,6 +317,9 @@ Full reasoning, evidence, migration and rollback: `AUDIT_RECONCILIATION_4_1R.md`
   - Tests that relied on particular random draws must assert properties; any failure is reported, never weakened.
 
 ### DEC-009 — Authoritative citizen store, stable identity, embodiment registry
+- **Status:** **Approved by Christian** (December 11, 2026). Implementation is step R3 (not authorized yet). Embodiment
+  reconstruction is on the roadmap. Population is qualified separately at 120, 1,000, 2,600 and 10,000 persistent named
+  citizens; growth must keep every existing identity, relationship, location, history and saved state (DEC-014).
 - **Problem:** VITA-BUG-0144, 0149, 0158, 0160–0162, 0099, 0100, 0145–0148.
 - **Options:**
   - (a) Widen the sparse save filter and patch each transition.
@@ -319,6 +335,9 @@ Full reasoning, evidence, migration and rollback: `AUDIT_RECONCILIATION_4_1R.md`
   - the target population that sets the storage budget.
 
 ### DEC-010 — Engine-independent simulation core (Unreal reference boundary)
+- **Status:** **Approved by Christian** (December 11, 2026). R0 started it: `js/rand.js` (pure seeded helpers) and
+  `js/clock.js` (clock advance loadable in Node). Portability means specifications, data, tests and a reference
+  implementation; no literal code compatibility with Unreal is promised. R8 (Unreal portability proof) is future, not authorized.
 - **Problem:** VITA-BUG-0151.
   - Simulation modules load three.js and the DOM through `tex.js` and `people.js`.
   - There are 116 textual `Math.random` uses in people, nemesis, sim, empire and life.
@@ -333,6 +352,36 @@ Full reasoning, evidence, migration and rollback: `AUDIT_RECONCILIATION_4_1R.md`
 - **Consequence:** the browser build becomes a reproducible gameplay reference. Rendering stays reserved for Unreal.
 
 ## Proposed for Phase 4.1 (not in effect; awaiting authorization)
+
+### DEC-012 — One writer per save profile; read-only secondary windows; coordinated takeover
+- **Date / status:** December 11, 2026. **Decided by Christian** (executive decision 9). Implementation: limited R1.
+- **Decision:** a save profile has one writing window. Other windows are read-only by default. Ownership moves only by an
+  explicit, confirmed takeover that asks the owner to save and yield, protects unsaved progress, detects a stale, suspended or
+  crashed owner, and revokes the old writer safely. Not an advisory localStorage flag alone: Web Locks where available, with
+  fencing; a documented degraded fallback elsewhere. Export and recovery are offered whenever ownership cannot be established.
+- **Consequence:** the DEC-005 stale-window detection stays as a second layer. Full fencing comes with R4 (IndexedDB transactions).
+
+### DEC-013 — Incident retention and witness provenance are authoritative architecture
+- **Date / status:** December 11, 2026. **Decided by Christian** (executive decision 10). Implementation: R3/R5 (not authorized).
+- **Decision:** open incidents are never compacted away (VITA-BUG-0146); witnesses keep what they actually perceived, including
+  through incapacitation (0147); whether and when they report depends on consciousness and medical condition, retained memory,
+  actual sensory exposure, identification confidence, opportunity to communicate, willingness, relationships, fear and personal
+  circumstances. No omniscient witnesses, no guaranteed reporting (0148). World truth, citizen knowledge, police knowledge and
+  player knowledge stay separate. Not to be solved by temporary patches; the R1b interim fixes in the 4.1R plan are withdrawn.
+
+### DEC-014 — Population qualification levels and identity-preserving growth
+- **Date / status:** December 11, 2026. **Decided by Christian.**
+- **Decision:** separate qualification levels of 120, 1,000, 2,600 and 10,000 persistent named citizens. Expanding the population
+  preserves identities, relationships, locations, histories and saved state (VITA-BUG-0149). Baselines: `tests/perf_scale.mjs` (R0).
+
+### DEC-015 — Controlled reconstruction, feature freeze and the R0–R8 roadmap
+- **Date / status:** December 11, 2026. **Decided by Christian.**
+- **Decision:** controlled architectural reconstruction (no full rewrite), with a temporary freeze on new gameplay features. Roadmap:
+  R0 qualification; R1 emergency save protection; R2 simulation foundation; R3 authoritative world state; R4 permanent persistence;
+  R5 living world; R6 integration; R7 production qualification; R8 Unreal portability proof (future, not authorized). Each step
+  needs its own authorization. No interim build is published; the live build stays an experimental reference whose reliability
+  limits are stated in tester-facing documentation. Presentation keeps functional interiors, characters, movement, animation,
+  controls, UI, readability and feedback; high fidelity is reserved for Unreal.
 
 ### DEC-P01 — One simulation step for the game and the tests
 - **Status:** Superseded by DEC-006 (implemented in Phase 4.1B).

@@ -20,21 +20,26 @@ Each phase keeps every existing test green and adds its own.
 - A storage-management screen (sort by size, bulk delete with confirmation, per-life folders), DEC-007. Deferred as non-critical UI; the core save hierarchy is done in Phase 4.1A.
 - An optional accessibility setting so that the phone or the map pauses the game, DEC-006. To be considered later; by default the phone and the map do not pause.
 
-## Phase 4.1R — independent audit reconciliation (December 11, 2026; investigation and planning only)
-Full report: `AUDIT_RECONCILIATION_4_1R.md`.
-- **Outcome:** every Codex finding is mapped to a bug ID (VITA-BUG-0137 to 0165, plus 0099, 0100, 0131, 0132). Nearly all are reproduced by scripts in `tests/audit41r/`. **Nothing is fixed in this phase.**
-- **Proposed plan.** Each step needs executive authorization:
+## Controlled Architectural Reconstruction (executive directive, December 11, 2026; DEC-015)
+Approved by Christian: controlled reconstruction (no full rewrite), a temporary **freeze on new gameplay features**, no interim
+build (the live build stays an experimental reference, its reliability limits stated for testers), embodiment reconstruction on
+the roadmap. Decisions: DEC-005R, DEC-008, DEC-009, DEC-010 approved; DEC-011 refined; DEC-012 to DEC-015 decided.
+Each step needs its own executive authorization. **Authorized now: R0 and limited R1 only.**
 
-| Step | Content | Status |
-|---|---|---|
-| R0 Harness | pure rng/hash module, import lint, snapshot hash, fixtures in the repo, no exit 0 on NOT RUN, corrected pause categories | Designed |
-| R1 Persistence stage P | hash-bound loads, copy-aside, re-read before write, Web Locks single writer, per-session staging, deep validation | Designed (closes P0 0137; mitigates P0 0138) |
-| R2 Commands and ordered events (DEC-008, DEC-011) | command admission, event queue, commit-point saves, occurrence identities, tier timers, Wants on events | Designed |
-| R3 Citizen store and stable ids (DEC-009) | mutation API, dirty tracking, birth-day age, ids, genVersion | Designed; needs a migration decision |
-| R4 Persistence stage R (DEC-005R) | IndexedDB revisions and head pointer, chunked citizens, journal, dual-write migration | Designed; needs authorization |
-| R5 Embodiment and whereabouts (former 4.1C) | registry, eligibility, journeys, nearby discovery, incident retention | Designed |
-| R6 RNG streams and event journal (DEC-010) | seeded streams, journal, retire hooks | Designed |
-| R7 Qualification | performance at 120 / 1,000 / 2,600 / 10,000 citizens; real-device acceptance | Designed |
+| Step | Content | Bugs | Status |
+|---|---|---|---|
+| **R0 Qualification** | real code loadable in Node (`js/clock.js`, `Sim.settleShift`, pure `js/rand.js`); seeded test runs; fixtures in the repo; no exit 0 on NOT RUN; one runner separating expected failures from regression checks; kernel pause categories with moving controls; baselines at 120 / 1,000 / 2,600 / 10,000 citizens | 0152, 0153, 0154, 0159 (baseline only) | In progress (this directive) |
+| **R1 Emergency save protection** (DEC-005R stage P, DEC-012) | selected-revision binding; failed loads keep current and selected progress; one writer per profile with coordinated takeover; read-only secondaries; interrupted-write recovery; import bound to the staged bytes; nested validation of the reproduced case; deterministic legacy life ids | 0137, 0138, 0139, 0156 | In progress (this directive) |
+| R2 Simulation foundation (DEC-008, DEC-011) | command admission (full pause, read-only phone), ordered event queue, commit-point saves, occurrence identities, tier-correct timers, Wants on events | 0131, 0132, 0140–0143, 0155, 0157, 0163, 0165 | Designed; not authorized |
+| R3 Authoritative world state (DEC-009, DEC-013, DEC-014) | citizen store with mutation API and dirty tracking, stable ids and identity-preserving growth, one death transition, incident retention, witness provenance | 0144, 0146–0149, 0158, 0160–0162, 0164 | Designed; not authorized |
+| R4 Permanent persistence (DEC-005R stage R) | IndexedDB revisions with a transactional head, chunked citizens, journal, migration gates, full fencing | 0150, 0138 (full) | Designed; not authorized |
+| R5 Living world (embodiment reconstruction, former 4.1C) | whereabouts and embodiment registry, eligibility, journeys, nearby discovery and reporting | 0099, 0100, 0112, 0121, 0122, 0134, 0145 | Designed; not authorized |
+| R6 Integration (DEC-010) | named seeded RNG streams saved with state, event journal, canonical snapshot hash, core import lint enforced | 0151 | Designed; not authorized |
+| R7 Production qualification | performance and persistence at the four population levels; real-device acceptance | 0159 | Designed; not authorized |
+| R8 Unreal portability proof | specification, data and test parity against the browser reference | — | Future; not authorized |
+
+The earlier 4.1R plan (R0–R7, with interim R1b fixes) is superseded by this table; the R1b interim fixes for 0146/0148 are
+withdrawn by DEC-013 (no temporary patches for incident retention and witness provenance). Report: `AUDIT_RECONCILIATION_4_1R.md`.
 
 ## Phase 4.1 — authorized December 10, 2026 (4.1A and 4.1B implemented on branch `claude/sweet-cray-zqn9ht`, final game files `4bacc22`; `develop` and `main` not updated; not published; engineering acceptance withheld after the Codex audit, see Phase 4.1R)
 
