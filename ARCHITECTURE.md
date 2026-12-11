@@ -381,3 +381,22 @@ anything else loads.
   - ownership contracts for households and businesses (VITA-BUG-0121, 0122);
   - the event bus.
 
+
+## 11. Permanent architecture contracts (Controlled Architectural Reconstruction, December 11, 2026)
+Approved direction: DEC-005R, DEC-008, DEC-009, DEC-010, DEC-011 (refined), DEC-012 to DEC-015. These are the contracts every
+reconstruction step (R0–R8) builds toward. They are requirements, not a description of the current code; the "Now" column says
+how far the code is.
+
+| # | Contract | Now (after R0/R1) |
+|---|---|---|
+| C1 | **Layers.** State, commands, events, scheduling, persistence, rendering and platform adapters are separate. The simulation core imports nothing from three.js, the DOM or the UI. | Partly: `js/rand.js` and `js/clock.js` are pure of rendering; `people.js` (three, human, anim) and `story.js` (three) still are not (VITA-BUG-0151). Import lint reports it. |
+| C2 | **One owner per state domain** (ARCHITECTURE §2 table). Only the owner mutates; others ask through its API. No indiscriminate global event bus: events are typed and routed to declared subscribers. | Partly (Sim.addEvidence; DEC-006 kernel). Citizen mutation API is R3. |
+| C3 | **Commands are admitted at one boundary.** Input becomes commands, admitted at tick start against the pause state (DEC-011): full pause admits read-only and save-management commands only. | Not started (R2). |
+| C4 | **Time is ordered.** One tick and an event queue keyed `(t, seq)`; a skip processes the same events in the same order as stepping; saves only at commit points. | Not started (R2). The clock advance is one function (`js/clock.js`) shared by the game and the tests. |
+| C5 | **Randomness is seeded and named.** Each system draws from its own stream, saved with the state; no `Math.random` in the core. | Started: tests seed `Math.random` (R0); streams are R6. |
+| C6 | **Identity is stable.** A citizen id never changes meaning; growing the population keeps every identity, relationship, location, history and save (DEC-014). | Not started (R3; VITA-BUG-0149 open). |
+| C7 | **Knowledge is earned and kept separately**: world truth, citizen knowledge, police knowledge and player knowledge (DEC-013). | Partly (Phase 3/4 perception); retention and provenance are R3/R5. |
+| C8 | **One writer per save profile** (DEC-012); commits are acknowledged only when durable; a selected revision loads exactly; a failed operation keeps every acknowledged and selected record. | R1 (localStorage stage P). Full fencing and transactions: R4 (IndexedDB). |
+| C9 | **Migrations never destroy originals**: localStorage records stay readable for a defined compatibility window; no indefinitely writable legacy mirror; export and recovery always available; migration gates in DEC-005R. | Designed (R4). |
+| C10 | **Portability** is specifications, data, tests and a reference implementation; a canonical snapshot hash is the parity contract. No promise of literal code compatibility with Unreal. | Designed (R6, R8). |
+| C11 | **Tests are honest**: real modules, seeded, mandatory checks never skipped with exit 0, expected failures separated from regression checks. | R0 (`tests/run_all.mjs`). |
