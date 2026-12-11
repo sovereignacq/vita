@@ -236,6 +236,7 @@ async function rollbackContinue(label) { const f = join(rbRoot, 'store.json'); w
   const s = Sim.load();
   const rows = SV.list(Sim.checkSave).filter(x => !x.empty).map(x => ({ key: x.key, ok: x.ok, money: (() => { try { return JSON.parse(SV.read(x.key)).S.money; } catch (e) { return null; } })() }));
   let saved = null; if (s) { Sim.setState(s); s.money += 1; saved = Sim.save(); }
+  (await import('fs')).writeFileSync(process.env.RB_STORE, JSON.stringify(Object.fromEntries(store)));
   console.log('RBJSON' + JSON.stringify({ money: s ? s.money - (saved ? 1 : 0) : null, key: Sim.lastLoadResult && Sim.lastLoadResult.key, why: Sim.lastLoadError, rows, saved, after: [...store.keys()] })); })().catch(e => { console.log('RBJSON' + JSON.stringify({ error: String(e && e.stack || e) })); });`;
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...process.env, RB_ROOT: rbRoot, RB_STORE: f, NODE_OPTIONS: '' }, encoding: 'utf8', timeout: 180000 });
   const line = (r.stdout || '').split('\n').find(l => l.startsWith('RBJSON')); if (!line) return { error: (r.stderr || r.stdout || '').slice(-600) }; return JSON.parse(line.slice(6)); }
@@ -250,6 +251,10 @@ if (rbRoot) {
     const now = freshContinue(); check('R2 (R1 build, reference) continues the journal\'s $50', now.money === 50, JSON.stringify(now));
     const o = await rollbackContinue('journal'); check('R2 the 4bacc22 build continues the newest acknowledged progress ($50, held only in the R1 journal)', o.money === 50, JSON.stringify({ money: o.money, key: o.key, rows: o.rows, error: o.error }).slice(0, 600));
     check('R2 …or at least lists it under Load game', (o.rows || []).some(x => x.money === 50), JSON.stringify(o.rows || o.error).slice(0, 400));
+    // R4: roll forward again after the rollback build saved once (its record has no "ep"; its rev continues vita_rev)
+    const back = JSON.parse((await import('node:fs')).readFileSync(join(rbRoot, 'store.json'), 'utf8')); store.clear(); for (const [k, v] of Object.entries(back)) store.set(k, v);
+    const jBefore = [...store.keys()].filter(k => k.startsWith(SV0.WJ)); const C = await win('C', { locks: new LockMgr(), net: new Net() }); await C.boot(); C.SV.tidy(Sim.checkSave);
+    check('R4 rolling forward after the rollback build saved: B\'s acknowledged $50 (journal) still exists somewhere (boot housekeeping does not delete it)', holders(50).length > 0, JSON.stringify({ journalsBefore: jBefore, k50: holders(50), main: moneyOf(raw(SV0.MAIN)) }));
     locks.thaw('A'); net.thaw('A'); }
   // R3: a load interrupted after select (the chosen record exists only as a selection copy: PREV rotated meanwhile)
   reset(); { const locks = new LockMgr(), net = new Net(); const A = await win('A', { locks, net }); await A.boot(); A.SV.adopt({ key: 'none', raw: null, rev: 0 });
