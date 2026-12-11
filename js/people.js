@@ -1,7 +1,7 @@
 // VITA prototype — citizens, bodies, cars, traffic.
 import * as THREE from 'three';
 import * as M from './map.js';
-import { rng, hash2 } from './tex.js';
+import { rng, hash2 } from './rand.js';
 import * as HB from './human.js';
 import * as SG from './streets.js';
 import { poseGun } from './guns.js';

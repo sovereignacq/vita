@@ -13,7 +13,7 @@ import { citizens } from './people.js';
 import * as M from './map.js';
 import * as N from './nemesis.js';
 import * as GG from './gangs.js';
-import { rng, hash2 } from './tex.js';
+import { rng, hash2 } from './rand.js';
 
 export const mature = () => { try { return localStorage.getItem('vita_mature') !== '0'; } catch (e) { return true; } };
 export function setMature(on) { try { localStorage.setItem('vita_mature', on ? '1' : '0'); } catch (e) {} }

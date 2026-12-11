@@ -1,11 +1,8 @@
 // VITA prototype — procedural textures (no external images; everything is drawn).
 import * as THREE from 'three';
 
-export function rng(seed) {
-  let s = seed >>> 0 || 1;
-  return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return (s % 1e9) / 1e9; };
-}
-export function hash2(x, y) { let h = (x * 374761393 + y * 668265263) >>> 0; h = (h ^ (h >> 13)) * 1274126177 >>> 0; return (h ^ (h >> 16)) >>> 0; }
+import { rng, hash2 } from './rand.js'; // moved to a pure module (Phase 4.1R R0)
+export { rng, hash2 }; // re-exported for the rendering code
 
 function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d')]; }
 function toTex(c, repeat = 1) {

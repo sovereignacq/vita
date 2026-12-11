@@ -12,7 +12,7 @@ import { S, hooks as SH, dayIndex, sunInfo, addEvidence } from './sim.js';
 import { citizens } from './people.js';
 import * as M from './map.js';
 import * as N from './nemesis.js';
-import { rng, hash2 } from './tex.js';
+import { rng, hash2 } from './rand.js';
 
 // The renderer plugs in here. Defaults make the module run headless (node tests, far-away simulation).
 export const host = {

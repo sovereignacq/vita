@@ -1,6 +1,6 @@
 // VITA prototype — Port Sterling, generated from the user's world atlas (js/atlas.js).
 // The browser build is the same layout at 1/4 scale: 100 x 100 cells of 80 m = 8 x 8 km. North is -z.
-import { rng, hash2 } from './tex.js';
+import { rng, hash2 } from './rand.js';
 import * as A from './atlas.js';
 
 export const CELL = 80, N = 100, HALF = CELL * N / 2, ROAD_W = 12, WALK = 4;

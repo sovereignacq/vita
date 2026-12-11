@@ -1,7 +1,7 @@
 // VITA prototype — the shared state and every system that reads/writes it (the Mesh Rule: one state, no private machinery).
 import * as M from './map.js';
 import { citizens, TRAITS, PROFILES, CARS, carById, parked } from './people.js';
-import { rng, hash2 } from './tex.js';
+import { rng, hash2 } from './rand.js';
 import * as N from './nemesis.js';
 import * as EM from './empire.js';
 import * as CO from './coherence.js';
