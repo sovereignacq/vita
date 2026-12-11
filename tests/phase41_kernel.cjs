@@ -8,6 +8,11 @@
 //   __vita.Pause.{hold(reason)→token, release(token), frozen(), reasons()}  (also accepted: window.Pause)
 //   __vita.simCalls() → { frame: n, test: n }      __vita.speedCap() → { cap: 1, reason } | null
 //   __vita.invariants() → [{ name, ok, violations, dependency }]   (read only, reported as info)
+// R0 (VITA-BUG-0152, 0154; test-script change, NOT yet run): the frozen categories are t, needs (S.needs), stats (S.stats),
+//   injury (player S.injury/ill/intox) and health (citizen bleed / knocked-out timers), each with a moving control armed through
+//   the game's own life.js injure() and the player's intoxication; K6c/K6d assert the warrant's outcome (no-show, then arrest).
+//   Hooks relied on (js/game.js window.__vita): S, LF (injure, units, L, incById), M, P, Pause.reasons, setClock, interior,
+//   enterLot, exitLot, closePanel, Sim.crime, crimeCtx, setSpeed, player, runMini, chase, walkers, traffic, SG, unitVis.
 // Usage: VITA_THREE_DIR=…/node_modules/three/ [VITA_ROOT=…] node tests/phase41_kernel.cjs
 //   QA_ONLY=K1,K6 runs only those; QA_FROM=K4 resumes from that check (keeps earlier results in QA_RESULTS);
 //   QA_RESULTS=<jsonl> (default scratchpad). Exit 1 on any failure or any check NOT RUN.
@@ -39,13 +44,31 @@ const HELPERS = () => { const v = window.__vita;
   Q.snap = () => { const S = v.S, C = v.P.citizens, pl = v.player();
     if (!Q.sigKeys) { Q.sigKeys = [...v.SG.SIG.keys()].sort((a, b) => { const A = v.SG.SIG.get(a), B = v.SG.SIG.get(b); return Math.hypot(A.x - pl.x, A.z - pl.z) - Math.hypot(B.x - pl.x, B.z - pl.z); }).slice(0, 6); }
     const ch = v.chase(); const cs = Q.case != null ? S.cases.find(c => c.id === Q.case) : null;
-    return { t: S.t, needs: JSON.stringify(S.stats), injury: JSON.stringify([S.injury, S.health || null, S.intox]),
+    // VITA-BUG-0152 (R0): 'needs' is S.needs (it used to read S.stats); stats, the player's injury record and citizens' health
+    // clocks are their own categories. Precision is kept high enough that one ×1 frame of change is visible.
+    const hv = c => { const h = c.health || {}; return [c.id, h.state || 'ok', h.bleed == null ? null : +(+h.bleed).toFixed(6), h.out == null ? null : +(+h.out).toFixed(6)]; };
+    const armedIds = Q.armedBody ? Q.armedBody.ids : [];
+    return { t: S.t, needs: JSON.stringify(S.needs), stats: JSON.stringify(S.stats), injury: JSON.stringify([S.injury, S.ill, +(+S.intox || 0).toFixed(8)]),
       walkers: v.walkers.list.map(w => [w.cit ? w.cit.id : -1, +w.g.position.x.toFixed(4), +w.g.position.z.toFixed(4)]),
       traffic: v.traffic.list.filter(c => c.x != null).map((c, i) => [c.id ?? i, +c.x.toFixed(4), +c.z.toFixed(4)]),
       units: v.LF.units().map(u => [u.id, +u.x.toFixed(4), +u.z.toFixed(4), u.state, +(u.tt || 0).toFixed(4)]),
       signals: Q.sigKeys.map(k => { const s = v.SG.state(k, 'ns'); return [k, s.c, +(+s.left).toFixed(4)]; }),
       chase: ch ? [+ch.t.toFixed(4), +ch.lost.toFixed(4)] : null, ev: cs ? cs.ev : null,
-      health: C.filter(c => c.health && c.health.state !== 'ok').slice(0, 40).map(c => [c.id, c.health.state, JSON.stringify(c.health).length]) }; };
+      health: [...armedIds.map(id => C[id]), ...C.filter(c => c.health && c.health.state !== 'ok' && !armedIds.includes(c.id)).slice(0, 40)].map(hv) }; };
+  // moving controls for the injury and health categories (VITA-BUG-0152): without them both stay unchanged in the unheld control
+  // frames and every frozen check on them is vacuous (NOT RUN). Player: a mild intoxication (0.6, below every gameplay threshold
+  // of 1) that needsTick lowers every frame; S.injury itself only heals at dayTick, so the player part moves through intox only.
+  // Citizens: one shot in a limb (bleeding, state severe) and one knocked out (out timer), through the real life.js injure(),
+  // far from the player and with no incident; life.update lowers bleed and out by game minutes. Re-armed when they recover.
+  Q.armBody = () => { const S = v.S, C = v.P.citizens, pl = v.player(); const prev = Q.armedBody; const live = id => { const h = C[id] && C[id].health; return h && (h.bleed != null && ['severe', 'critical'].includes(h.state) || h.state === 'out'); };
+    let ids = prev && prev.ids.every(live) ? prev.ids : null;
+    if (!ids) { const far = v.M.lots.filter(L => L.kind === 'res' && L.door && Math.hypot(L.door.x - pl.x, L.door.z - pl.z) > 1500); const L0 = far[0]; if (!L0) return { err: 'no far lot' };
+      const pick = C.filter(c => c.alive !== false && !c.body && (!c.health || c.health.state === 'ok') && c.job !== 'officer' && c.job !== 'paramedic' && c.age >= 18 && c.id !== S.partner).slice(0, 2); if (pick.length < 2) return { err: 'no citizens' };
+      v.LF.injure(pick[0], { kind: 'gunshot', zone: 'limb', dmg: 1.2, by: null, inc: null, x: L0.door.x, z: L0.door.z });
+      v.LF.injure(pick[1], { kind: 'blunt', ko: true, by: null, inc: null, x: L0.door.x + 2, z: L0.door.z }); ids = pick.map(c => c.id); }
+    Q.armedBody = { ids, intox0: prev ? prev.intox0 : S.intox }; S.intox = Math.max(+S.intox || 0, .6);
+    return { ids, states: ids.map(id => C[id].health.state), intox: S.intox }; };
+  Q.disarmBody = () => { if (Q.armedBody) v.S.intox = Q.armedBody.intox0 || 0; return v.S.intox; };
   Q.diff = (a, b) => { const out = {}; for (const k of Object.keys(a)) { const A = JSON.stringify(a[k]), B = JSON.stringify(b[k]); if (A !== B) {
       if (Array.isArray(a[k]) && Array.isArray(b[k])) { const mb = new Map(b[k].map(r => [JSON.stringify(r[0]), r])); const ch = []; for (const r of a[k]) { const q = mb.get(JSON.stringify(r[0])); if (!q) ch.push(['gone', r]); else if (JSON.stringify(q) !== JSON.stringify(r)) ch.push([r, q]); } for (const r of b[k]) if (!a[k].some(x => JSON.stringify(x[0]) === JSON.stringify(r[0]))) ch.push(['new', r]); out[k] = { n: ch.length, of: a[k].length, first: ch.slice(0, 2) }; }
       else out[k] = { from: A.slice(0, 80), to: B.slice(0, 80) }; } } return out; };
@@ -96,10 +119,12 @@ const frames = (n, maxMs) => ev(([n, m]) => window.__qa.frames(n, m), [n, maxMs 
 const api = () => ev(() => window.__qa.api());
 
 // control (world moves when nothing holds it) + freeze under a hold: per category, so the report shows exactly what leaks
-const CATS = ['t', 'needs', 'walkers', 'traffic', 'units', 'signals', 'chase', 'ev'];
+const CATS = ['t', 'needs', 'stats', 'injury', 'health', 'walkers', 'traffic', 'units', 'signals', 'chase', 'ev'];
+const CAT_LABEL = { needs: 'needs (S.needs)', stats: 'stats (S.stats)', injury: 'player injury/illness/intoxication', health: 'citizen health clocks (bleed, knocked-out timer)' };
 async function controlMoves(n = 5) { const a = await ev(() => window.__qa.snap()); await frames(n); const b = await ev(() => window.__qa.snap()); return await ev(([a, b]) => window.__qa.diff(a, b), [a, b]); }
 async function freezeChecks(label, hold, release, n = 6) {
   await ev(() => window.__qa.clean()); await ev(() => window.__qa.armUnit()); const arm = await ev(() => window.__qa.armChase(40)); log(label + ' armed', JSON.stringify(arm));
+  const body = await ev(() => window.__qa.armBody()); log(label + ' injury/health controls armed', JSON.stringify(body));
   await frames(3);
   const moved = await controlMoves(5); log(label + ' control (unheld) moved:', Object.keys(moved).join(','));
   // take the hold and put the chase at its 'lost' edge in the same task (no frame between them)
@@ -108,10 +133,11 @@ async function freezeChecks(label, hold, release, n = 6) {
   check(`${label}: ${fr.frames} real frames ran while held`, fr.frames >= n && !fr.timeout, fr);
   for (const k of CATS) { const leaked = d[k]; const ctrl = k === 'chase' || k === 'ev' ? !!arm.case : !!moved[k];
     if (k === 'chase' && !a.chase) { check(`${label}: chase timer frozen`, null, 'no chase was running at the hold'); continue; }
-    if (!ctrl) { check(`${label}: ${k} frozen`, null, 'vacuous: did not change in the unheld control frames either'); continue; }
-    check(`${label}: ${k} frozen`, !leaked, leaked ? { changed: leaked } : ''); }
+    const name = CAT_LABEL[k] || k;
+    if (!ctrl) { check(`${label}: ${name} frozen`, null, 'vacuous: did not change in the unheld control frames either' + (k === 'injury' || k === 'health' ? ' (control arming: ' + JSON.stringify(body) + ')' : '')); continue; }
+    check(`${label}: ${name} frozen`, !leaked, leaked ? { changed: leaked } : ''); }
   const info = await ev(() => { const P = window.__qa.Pause(); return P ? { frozen: P.frozen(), reasons: P.reasons() } : 'no Pause API'; }); log(label + ' pause state', JSON.stringify(info));
-  await ev(release); return { d, info }; }
+  await ev(release); await ev(() => window.__qa.disarmBody()); return { d, info }; }
 
 const S = {};
 S.K1 = async () => { await freezeChecks('K1 pause menu', () => { window.__qa.quick('esc'); return window.__qa.panelTitle(); }, () => window.__qa.clickOpt('Resume')); };
@@ -237,7 +263,30 @@ S.K6 = async () => { await ev(() => window.__qa.clean());
   if (w && w.tries >= 1) { await ev(() => window.__qa.speedBtn(30)); let k = null; const s2 = Date.now();
     while (Date.now() - s2 < 600000) { await frames(5); k = await ev(id => { const v = window.__vita, I = v.LF.L().inc.filter(i => i.warrant && i.caseId === id).at(-1); return { panel: window.__qa.panelTitle(), served: I ? I.served || null : 'no incident', open: I ? I.open : null, inside: !!v.interior() }; }, r.id); if (k.panel === 'Knocking at the door' || k.served === 'nobody home') break; }
     check('K6b at ×30 the warrant knock is caught while the player is inside (not "nobody home")', k && k.panel === 'Knocking at the door', k);
-    await ev(() => { if (window.__qa.panelTitle() === 'Knocking at the door') window.__qa.clickOpt('Keep quiet'); window.__qa.speedBtn(1); }); }
+    // K6c (VITA-BUG-0154, R0): the warrant is EXECUTED, not only knocked. Branch 1, the player keeps quiet: the visit must end as
+    // a no-show (incident closed, served 'nobody home'), the case stays open with the 'ignored a warrant knock' evidence, no arrest.
+    const knocked = !!(k && k.panel === 'Knocking at the door');
+    const pre = await ev(id => { const S = window.__vita.S, cs = S.cases.find(x => x.id === id); return { record: S.record.length, ledger: (cs.ledger || []).map(e => e.src) }; }, r.id);
+    await ev(() => { if (window.__qa.panelTitle() === 'Knocking at the door') window.__qa.clickOpt('Keep quiet'); });
+    if (!knocked) check('K6c keeping quiet at the knock ends the visit as a no-show; the case stays open; no arrest', null, 'no knock panel appeared in K6b');
+    else { let q = null; const s3 = Date.now(); while (Date.now() - s3 < 420000) { await frames(5); q = await ev(id => { const v = window.__vita, S = v.S, I = v.LF.L().inc.filter(i => i.warrant && i.caseId === id).at(-1), cs = S.cases.find(x => x.id === id);
+        return { open: I ? I.open : null, served: I ? I.served || null : 'no incident', caseClosed: !!cs.closed, ignored: (cs.ledger || []).some(e => e.src === 'ignored a warrant knock'), record: S.record.length, waiting: S.waitingArrest, warrant: !!S.warrant, inside: !!v.interior() }; }, r.id); if (q.open === false) break; }
+      check('K6c keeping quiet at the knock ends the visit as a no-show; the case stays open; no arrest', q && q.open === false && q.served === 'nobody home' && !q.caseClosed && q.ignored && q.record === pre.record && q.waiting === r.id, { q, pre }); }
+    // K6d branch 2, the player opens the door at the NEXT visit: the arrest is executed (case closed, warrant cleared, the visit
+    // closed as 'arrested', one record entry of the case's kind). The wait between visits (600 + 240·tries game minutes) is skipped
+    // with __vita.setClock to S.warrant.next — the visit, the knock and the arrest are the game's own code.
+    const k6c = await ev(() => window.__vita.S.warrant ? { next: window.__vita.S.warrant.next, tries: window.__vita.S.warrant.tries, t: window.__vita.S.t } : null);
+    // (the speed stays ×30 from K6b through K6d; the final clean() returns it to ×1)
+    if (!knocked || !k6c) check('K6d opening the door at the next visit executes the arrest', null, !knocked ? 'no knock panel appeared in K6b' : 'no warrant left after K6c: ' + JSON.stringify(k6c));
+    else { await ev(t => window.__vita.setClock(t), k6c.next); let k2 = null; const s4 = Date.now();
+      while (Date.now() - s4 < 600000) { await frames(5); k2 = await ev(id => { const v = window.__vita, I = v.LF.L().inc.filter(i => i.warrant && i.caseId === id).at(-1); return { panel: window.__qa.panelTitle(), served: I ? I.served || null : 'no incident', open: I ? I.open : null, tries: v.S.warrant ? v.S.warrant.tries : null }; }, r.id);
+        if (k2.panel === 'Knocking at the door' || (k2.served === 'nobody home' && k2.tries > k6c.tries)) break; }
+      if (!(k2 && k2.panel === 'Knocking at the door')) check('K6d opening the door at the next visit executes the arrest', null, { why: 'the second visit did not knock', k2 });
+      else { const rec0 = await ev(id => { const S = window.__vita.S, kind = S.cases.find(x => x.id === id).kind; return S.record.filter(e => e.what === kind).length; }, r.id); await ev(() => window.__qa.clickOpt('Open the door'));
+        let a = null; const s5 = Date.now(); while (Date.now() - s5 < 600000) { await frames(5); a = await ev(id => { const v = window.__vita, S = v.S, cs = S.cases.find(x => x.id === id), I = v.LF.L().inc.filter(i => i.warrant && i.caseId === id).at(-1), P = window.__qa.Pause();
+            return { caseClosed: !!cs.closed, waiting: S.waitingArrest, warrant: S.warrant, served: I ? I.served || null : null, open: I ? I.open : null, record: S.record.filter(e => e.what === cs.kind).length, lastRecord: S.record.at(-1) || null, kind: cs.kind, inside: !!v.interior(), skipping: P ? P.reasons().includes('skip') : null }; }, r.id);
+          if (a.caseClosed && a.skipping === false) break; }
+        check('K6d opening the door at the next visit executes the arrest: case closed, warrant cleared, visit closed as arrested, one record entry of the case kind', a && a.caseClosed && a.waiting === false && a.warrant == null && a.served === 'arrested' && a.open === false && a.record === rec0 + 1 && !a.inside, { a, rec0 }); } } }
   await ev(() => { const S = window.__vita.S; S.waitingArrest = false; S.warrant = null; window.__qa.clean(); }); };
 
 (async () => {

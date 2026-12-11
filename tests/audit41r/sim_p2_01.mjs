@@ -1,3 +1,6 @@
+// COPY-BASED UNTIL R2. This script mirrors the LF.update(dt * k) call of game.js simStep (DOM-bound, not importable in
+// Node); the life.js code under test is real, the caller is a copy. Replace the copy with the real step when R2 (DEC-008)
+// moves simStep out of game.js. Until then a change to simStep is NOT seen by this script.
 // P2-01 (Phase 4.1R audit): responder on-scene timers for a DRAWN unit at ×1 vs ×30. DEC-006 says drawn life units step with
 // street dt. game.js simStep (js/game.js:409-410 at 4bacc22) calls LF.update(dt * k) for every unit, drawn or not; life.js
 // stepUnit adds that scaled dt to u.tt (life.js:~329). Mirror of the call; real life.js. Run: node tests/audit41r/sim_p2_01.mjs

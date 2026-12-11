@@ -2,8 +2,8 @@
 // storage with a quota counted like the browser does (characters of key + value) and injected faults (quota, SecurityError,
 // read-back mismatch). Every save text here is built by the real serializer (Sim.serialize / Sim.save) from a real new game.
 // Interrupted commits are tested by snapshotting the store after every single write of a commit and loading each snapshot.
-// Real saves from the live build (e584) and an older build (a2bd213, schema 2) are used when present in QA_SAVE_DIR;
-// otherwise those checks are printed as NOT RUN (never as passed).
+// Real saves from the live build (e584) and an older build (a2bd213, schema 2) are read from tests/fixtures/ (or QA_SAVE_DIR);
+// a missing fixture prints NOT RUN (never passed) and the run exits 1 (VITA-BUG-0153).
 // Run: node tests/persist_core.mjs   — exits non-zero on any failed check.
 import fs from 'fs';
 import { check, section } from './lib.mjs';
@@ -335,12 +335,16 @@ section('L. multiple lives');
 
 // =====================================================================================================================
 section('M. compatibility with real saves from the live build (e584) and an older build (a2bd213)');
-const DIR = process.env.QA_SAVE_DIR || '/tmp/claude-0/s/106474429993/scratchpad';
-const liveSrc = (() => { try { return fs.readFileSync(process.env.QA_LIVE_SIM || DIR + '/base/js/sim.js', 'utf8'); } catch (e) { return null; } })();
+// Fixtures live in tests/fixtures/ (see its README.md); QA_SAVE_DIR overrides the folder (the live sim.js is then read from
+// QA_SAVE_DIR/base/js/sim.js), QA_LIVE_SIM overrides the live sim.js path alone.
+const FIXTURES = new URL('./fixtures', import.meta.url).pathname;
+const DIR = process.env.QA_SAVE_DIR || FIXTURES;
+const LIVE_SIM = process.env.QA_LIVE_SIM || (process.env.QA_SAVE_DIR ? DIR + '/base/js/sim.js' : FIXTURES + '/live_e584_sim.js');
+const liveSrc = (() => { try { return fs.readFileSync(LIVE_SIM, 'utf8'); } catch (e) { return null; } })();
 const liveCheck = liveSrc && (() => { const i = liveSrc.indexOf('export function checkSave(raw)'); if (i < 0) return null; const j = liveSrc.indexOf('\n}\n', i); return new Function('return ' + liveSrc.slice(i, j + 2).replace('export function', 'function'))(); })();
 if (liveCheck) { resetAll(); Sim.setState(S0); adoptMain(); Sim.save(); const nm = raw(SV.MAIN); const r = liveCheck(nm);
   check('M1 the live build\'s checkSave accepts a record written by the new code', r.ok && r.d.S.name === S0.name, r.why); }
-else NOTRUN('M1 live build checkSave on a new record', 'live build sim.js not found at ' + DIR + '/base/js/sim.js');
+else NOTRUN('M1 live build checkSave on a new record', 'live build sim.js not found at ' + LIVE_SIM);
 for (const [label, fn, schema] of [['live build e584', 'save_live_e584.json', 3], ['older build a2bd213', 'save_old_a2bd213.json', 2]]) {
   let t = null; try { t = fs.readFileSync(DIR + '/' + fn, 'utf8'); } catch (e) {}
   if (!t) { NOTRUN(`M ${label}: accept / load / commit / before-update copy`, DIR + '/' + fn + ' not present'); continue; }
@@ -406,5 +410,6 @@ check('R3 checkSave refuses rev 1e300', !Sim.checkSave(raw(SV.MAIN).replace(/^\{
   resetAll(); Sim.setState(S0); adoptMain(); const d0 = S0.debt; S0.debt = NaN; const ok = Sim.save(); check('R7 NaN in S.debt does not block saving', ok && S0.debt === 0, JSON.stringify(Sim.lastSaveResult)); S0.debt = d0; }
 
 // summary (lib.mjs done() plus NOT RUN count)
-if (notRun) console.log(`\nNOT RUN: ${notRun} check group(s)`);
+// VITA-BUG-0153: every group here is required; NOT RUN must not read as a pass (same pattern as kernel_core.mjs)
+if (notRun) { console.log(`\nNOT RUN: ${notRun} check group(s)`); console.log('exit 1: required checks NOT RUN'); process.on('exit', () => { process.exitCode = 1; }); }
 const { done } = await import('./lib.mjs'); done();

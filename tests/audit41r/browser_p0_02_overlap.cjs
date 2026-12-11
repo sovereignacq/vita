@@ -17,7 +17,9 @@
 // Run: VITA_ROOT=<copy> VITA_THREE_DIR=<three>/ node tests/audit41r/browser_p0_02_overlap.cjs
 const boot = require('../boot.cjs');
 const { chromium } = require('playwright');
-const BUSY_MS = +process.env.BUSY_MS || 25000, MODE = process.env.QA_MODE || 'plain';
+const BUSY_MS = +process.env.BUSY_MS || 25000, MODE = process.env.QA_MODE || 'plain', EARLY = process.env.QA_ORDER === 'early';
+// QA_ORDER=early: tab A goes busy BEFORE tab B opens, so every write of tab B (its Continue autosave included) lands while A's
+// view of storage is stale. Without it, B's first autosave can reach A before A is busy and the old conflict check catches A.
 const t0 = Date.now(); const log = (...a) => console.log(`[+${((Date.now() - t0) / 1000).toFixed(0)}s]`, ...a);
 async function openTitle(ctx, errs) { const p = await ctx.newPage(); await boot.wireOnly(p, errs); await p.goto('http://localhost:8765/index.html', { timeout: 240000 }); await p.waitForSelector('#title:not(.hide)', { timeout: 300000 }); await p.waitForTimeout(1500); return p; }
 const clickOpt = async (p, label) => { const bs = await p.$$('#panel:not(.hide) .opts button'); for (const b of bs) { const t = (await b.textContent()).trim(); if (t.startsWith(label)) { await b.click({ timeout: 60000 }); return true; } } return false; };
@@ -36,10 +38,14 @@ const envOf = t => { const m = /^\{"rev":(\d+),"sid":"([A-Za-z0-9]*)",/.exec(t |
 (async () => { let b, code = 2;
   try { b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
     const ctx = await b.newContext({ viewport: { width: 900, height: 600 } }); ctx.setDefaultTimeout(240000); const errs = [];
-    log(`root=${process.env.VITA_ROOT || '(repo)'} mode=${MODE} busy=${BUSY_MS}ms`);
+    log(`root=${process.env.VITA_ROOT || '(repo)'} mode=${MODE} order=${EARLY ? 'early' : 'late'} busy=${BUSY_MS}ms`);
     const A = await openTitle(ctx, errs); await newGame(A); log('tab A: new game');
     const a0 = await A.evaluate(() => { const ok = window.__vita.Sim.save(); return { ok, code: window.__vita.Sim.lastSaveResult && window.__vita.Sim.lastSaveResult.code }; });
     log('tab A first save', JSON.stringify(a0)); if (!a0.ok) throw new Error('tab A could not save at all: ' + JSON.stringify(a0));
+    const busyRun = () => A.evaluate(ms => { localStorage.setItem('qa_busy', String(Date.now())); const s = Date.now(); while (Date.now() - s < ms) {} const end = Date.now();
+      window.__vita.S.money = 1; const ok = window.__vita.Sim.save(); const r = window.__vita.Sim.lastSaveResult || {};
+      return { ok, code: r.code, start: s, end, saveAt: Date.now(), main: (localStorage.getItem('vita_save_v2') || '').slice(0, 40) }; }, BUSY_MS);
+    let aRun = null; if (EARLY) { await A.evaluate(() => localStorage.removeItem('qa_busy')); aRun = busyRun(); }
     const Bp = await openTitle(ctx, errs);
     // after R1 the second tab may be asked whether to open read-only or take over; the plain mode just continues
     await continueGame(Bp); log('tab B: Continue');
@@ -47,10 +53,7 @@ const envOf = t => { const m = /^\{"rev":(\d+),"sid":"([A-Za-z0-9]*)",/.exec(t |
     if (MODE === 'forced') { const r = await Bp.evaluate(async () => { const v = window.__vita; if (!v.takeover) return { none: true }; return await v.takeover({ force: true }); });
       log('tab B forced takeover', JSON.stringify(r)); if (r && r.none) { console.log('NOT RUN — this build has no takeover hook (window.__vita.takeover)'); code = 2; return; } }
     // 3. A busy, announced first
-    await A.evaluate(() => localStorage.removeItem('qa_busy'));
-    const aRun = A.evaluate(ms => { localStorage.setItem('qa_busy', String(Date.now())); const s = Date.now(); while (Date.now() - s < ms) {} const end = Date.now();
-      window.__vita.S.money = 1; const ok = window.__vita.Sim.save(); const r = window.__vita.Sim.lastSaveResult || {};
-      return { ok, code: r.code, start: s, end, saveAt: Date.now(), main: (localStorage.getItem('vita_save_v2') || '').slice(0, 40) }; }, BUSY_MS);
+    if (!EARLY) { await A.evaluate(() => localStorage.removeItem('qa_busy')); aRun = busyRun(); }
     // 4. B saves inside A's busy window
     await Bp.waitForFunction(() => localStorage.getItem('qa_busy') != null, null, { timeout: 120000, polling: 200 });
     const bRes = await Bp.evaluate(() => { const v = window.__vita; v.S.money += 5555; const want = Math.round(v.S.money); const ok = v.Sim.save(); const r = v.Sim.lastSaveResult || {};
