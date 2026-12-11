@@ -326,10 +326,10 @@ export const newestAuto = pickContinue; // the name used before Phase 4.1A
 
 // ---------- Copies the player keeps ----------
 // copy the main save to a slot (the player confirmed overwriting what was there)
-export function toSlot(n, check) { CHK = check; const cur = get(MAIN); if (!cur || !check(cur).ok) return fail('invalid', 'there is no complete save to copy yet'); const e = put(SLOT + n, cur); return e ? e : { ok: true }; }
+export function toSlot(n, check) { CHK = check; { const g = ro(); if (g) return g; } const cur = get(MAIN); if (!cur || !check(cur).ok) return fail('invalid', 'there is no complete save to copy yet'); const e = put(SLOT + n, cur); return e ? e : { ok: true }; }
 // keep a record as an earlier life. text defaults to the main save. A copy identical to a stored slot or archive is not
 // stored twice. At ARCH_MAX the player has to choose (code 'archive-full', with the list).
-export function archive(check, text = get(MAIN), nextLife) { CHK = check; if (text == null) return { ok: true, none: true }; const r = check(text);
+export function archive(check, text = get(MAIN), nextLife) { CHK = check; if (text == null) return { ok: true, none: true }; { const g = ro(); if (g) return g; } const r = check(text);
   if (!r.ok && r.code !== 'newer-schema') { const k = keepUnreadable(text); return k.ok ? { ok: true, key: k.key, unreadable: true } : k; }
   for (const k of [...archKeys(), ...Array.from({ length: SLOTS }, (_, i) => SLOT + (i + 1))]) if (get(k) === text) return { ok: true, key: k, dup: true };
   { const main = get(MAIN), next = nextLife !== undefined ? nextLife : text !== main && main != null ? lifeOf(main) : null, L = lifeOf(text), al = archLives();
@@ -339,21 +339,57 @@ export function archive(check, text = get(MAIN), nextLife) { CHK = check; if (te
   const e = put(key, text); return e ? e : { ok: true, key, name: r.d && r.d.S && r.d.S.name }; }
 // Set the current main save aside before something else becomes the main save: a readable (or newer-version) one becomes an
 // earlier life, an unreadable one is kept as an unreadable copy. On success this window may replace exactly that record.
-export function setAside(check, nextLife) { const cur = get(MAIN); if (cur == null) { session.claim = null; return { ok: true, none: true }; }
+export function setAside(check, nextLife) { { const g = ro(); if (g) return g; } const cur = get(MAIN); if (cur == null) { session.claim = null; return { ok: true, none: true }; }
   const a = archive(check, cur, nextLife); if (!a.ok) return a; session.claim = hash(cur); session.stale = null; session.base = Math.max(session.base, env(cur).rev); return a; }
-// put a chosen save back as the main one; the main save it replaces is set aside first, never dropped
-export function promote(key, check) { CHK = check; const raw = get(key); const r = check(raw); if (!r.ok) return fail(r.code === 'newer-schema' ? 'newer-schema' : 'invalid', r.why);
-  if (key === MAIN) return { ok: true }; const a = setAside(check, lifeOf(raw)); if (!a.ok) return a; // kept until the player deletes it (same life: kept progress, DEC-007)
-  const w = writeMain(raw, check, { name: r.d.S.name, gameT: r.d.S.t, lifeId: r.d.S.lifeId }); return w.ok ? { ...w, archived: a.key } : w; }
+// VITA-BUG-0137: bind a load to the record the player picked. Called when the player picks it, before anything else is
+// written (the pre-load save rotates PREV and the generations). expect: the hash the Load game row was built from (list()).
+// A verified copy goes to vita_load_sel_<hash>; it is listed under Recovery until MAIN holds the same bytes. For a source the
+// commit path never rewrites (slot, earlier life, before-update, import, recovery copy) a copy that cannot be written (full
+// store) is not required; for PREV, a rolling generation or a journal it is, and the load is refused with nothing changed.
+// -> { ok, key, hash, copy, name } | { ok:false, code, why }
+export function select(key, check, expect) { CHK = check; { const g = ro(); if (g) return g; }
+  const raw = get(key); if (raw == null) return fail('changed', 'that save is no longer in this browser (another window may have changed it); nothing was changed');
+  const h = hash(raw); if (expect && h !== expect) return fail('changed');
+  const r = check(raw); if (!r.ok) return fail(r.code === 'newer-schema' ? 'newer-schema' : 'invalid', r.why);
+  if (key === MAIN || key.startsWith(SEL)) return { ok: true, key, hash: h, copy: key === MAIN ? null : key, name: r.d.S.name };
+  const rotating = key === PREV || key.startsWith(GEN) || key.startsWith(WJ); let copy = SEL + '_' + h;
+  if (get(copy) !== raw) { const e = put(copy, raw); if (e) { if (rotating) return fail(e.code, 'a safe copy of the chosen save could not be made first (' + e.why + '); nothing was changed. Export it (Load game → the row), or make room'); copy = null; } }
+  return { ok: true, key, hash: h, copy, name: r.d.S.name }; }
+// put a chosen save back as the main one; the main save it replaces is set aside first, never dropped. sel: a selection from
+// select() (the game), or a key (selected now). The text committed is exactly the selected text (hash checked); MAIN then
+// holds the same bytes apart from the envelope. On any failure the selected record and the current main save both remain.
+export function promote(sel, check) { CHK = check; { const g = ro(); if (g) return g; }
+  if (typeof sel === 'string') { if (sel === MAIN) return { ok: true }; const s = select(sel, check); if (!s.ok) return s; sel = s; }
+  if (!sel || !sel.key || !sel.hash) return fail('invalid', 'no save was chosen');
+  if (sel.key === MAIN) return { ok: true };
+  let raw = sel.copy ? get(sel.copy) : null; if (raw == null || hash(raw) !== sel.hash) raw = get(sel.key);
+  if (raw == null || hash(raw) !== sel.hash) return fail('changed', 'the chosen save is no longer the one that was picked (another window may have changed it); nothing was changed' + (sel.copy && get(sel.copy) != null ? '. The copy made when it was picked is under Load game → Recovery' : ''));
+  const r = check(raw); if (!r.ok) return fail(r.code === 'newer-schema' ? 'newer-schema' : 'invalid', r.why);
+  const a = setAside(check, lifeOf(raw)); if (!a.ok) return a; // kept until the player deletes it (same life: kept progress, DEC-007)
+  const w = writeMain(raw, check, { name: r.d.S.name, gameT: r.d.S.t, lifeId: r.d.S.lifeId });
+  if (!w.ok) return { ...w, kept: sel.copy && get(sel.copy) != null ? sel.copy : sel.key };
+  if (bare(get(MAIN)) !== bare(raw)) return fail('readback', 'the browser did not keep the chosen save as the current one; the chosen save is kept under Load game');
+  if (sel.copy && sel.copy !== MAIN) del(sel.copy); // MAIN now holds exactly these bytes: the selection copy has done its work
+  return { ...w, archived: a.key }; }
+// Housekeeping when this window becomes the writer (boot): a selection copy or a write journal that MAIN (or a record the
+// player keeps: slot, earlier life, before-update) already holds is removed; anything else stays under Recovery.
+export function tidy(check) { if (isReadOnly()) return { removed: [] }; CHK = check || CHK; const removed = [], main = get(MAIN), mb = bare(main), me = env(main);
+  const stable = () => keys().filter(k => k.startsWith(SLOT) || k.startsWith(ARCH) || k.startsWith(PREMIG)).map(get);
+  for (const k of selKeys()) { const v = get(k); if (v == null) continue; if ((mb != null && bare(v) === mb) || stable().includes(v)) { del(k); removed.push(k); } }
+  for (const k of wjKeys()) { if (k === WJ + session.sid) continue; const v = get(k); if (v == null) continue; const e = env(v);
+    // superseded: MAIN is the same commit, or a later one (a higher writer epoch, or the same epoch and a higher revision)
+    const sup = main === v || (main != null && valid(main) && me.ep != null && e.ep != null && (me.ep > e.ep || (me.ep === e.ep && me.rev >= e.rev)));
+    if (sup) { del(k); removed.push(k); } }
+  return { removed }; }
 // Keep an unreadable record aside with a verified write: vita_save_v2_unreadable first, then one more different copy.
 // Never replaces a different kept copy. -> { ok, key } or { ok:false, code, why }
-export function keepUnreadable(raw) { if (raw == null) return { ok: true, none: true }; const ks = unreadKeys();
+export function keepUnreadable(raw) { if (raw == null) return { ok: true, none: true }; { const g = ro(); if (g) return g; } const ks = unreadKeys();
   for (const k of ks) if (get(k) === raw) return { ok: true, key: k, already: true };
   if (ks.length >= UNREAD_MAX) return fail('unread-full', 'two damaged copies are already kept (Load game → Recovery); delete one there to keep this one');
   const key = get(UNREAD) == null ? UNREAD : UNREAD + '_' + hash(raw); const e = put(key, raw); return e ? e : { ok: true, key }; }
 // delete one stored copy after the player confirmed. Never the main save or PREV; a rolling generation only while PREV is good.
-export function remove(key) { if (key === MAIN || key === PREV || key === META) return fail('refused', 'that save cannot be deleted here');
-  const ok = key.startsWith(SLOT) || key.startsWith(ARCH) || key.startsWith(PREMIG) || key === UNREAD || key.startsWith(UNREAD + '_') || key === STAGED || (key.startsWith(GEN) && valid(get(PREV)));
+export function remove(key) { { const g = ro(); if (g) return g; } if (key === MAIN || key === PREV || key === META) return fail('refused', 'that save cannot be deleted here');
+  const ok = key.startsWith(SLOT) || key.startsWith(ARCH) || key.startsWith(PREMIG) || key === UNREAD || key.startsWith(UNREAD + '_') || isStagedKey(key) || key.startsWith(SEL) || key.startsWith(WJ) || (key.startsWith(GEN) && valid(get(PREV)));
   if (!ok) return fail('refused', 'that save cannot be deleted here'); del(key); return get(key) == null ? { ok: true } : fail('broken'); }
 
 // ---------- Export / import ----------
@@ -375,14 +411,27 @@ export function normaliseCode(text, aggressive) { let t = String(text == null ? 
     t = o; }
   t = t.trim(); while (/^VITA1:/i.test(t)) t = t.slice(6).trim(); return t; }
 // Import only checks and stages the code (verified write). The game then reloads, starts the staged save for real, and only
-// if that worked commits it (commitImport). -> { ok, staged, name, gameT, savedAt } or { ok:false, code, why, errors }
-export function importText(text, check) { CHK = check; let raw = normaliseCode(text); if (!raw) return fail('import-invalid', 'the box is empty');
+// if that worked commits it (commitImport). opts.tab: stage under a key of its own (vita_import_staged_<token>; the game
+// keeps the key and the hash in sessionStorage across the reload), so another window's import cannot replace it. Without it
+// the legacy shared key vita_import_staged is used (still listed and readable).
+// -> { ok, staged, key, hash, name, gameT, savedAt } or { ok:false, code, why, errors }
+export function importText(text, check, opts = {}) { CHK = check; let raw = normaliseCode(text); if (!raw) return fail('import-invalid', 'the box is empty');
   let r = check(raw); if (!r.ok && r.code !== 'newer-schema') { const raw2 = normaliseCode(text, true), r2 = check(raw2); if (r2.ok) { raw = raw2; r = r2; } } if (!r.ok) return fail(r.code === 'newer-schema' ? 'newer-schema' : 'import-invalid', r.code === 'newer-schema' ? 'that save was made by a newer version of VITA and cannot be loaded by this one' : 'that is not a complete VITA save (' + r.why + ')', { errors: r.errors || [] });
-  const e = put(STAGED, raw); if (e) return fail(e.code, 'the save could not be prepared for loading (' + e.why + ')');
-  return { ok: true, staged: true, name: r.d.S.name, gameT: r.d.S.t, savedAt: r.d.savedAt || null }; }
-// the staged import started: keep the current main save as an earlier life, then commit the import as the main save
-export function commitImport(check) { CHK = check; const raw = get(STAGED); const r = check(raw); if (!r.ok) return fail('import-invalid', 'the staged import is gone or damaged (' + r.why + ')');
+  const key = opts.tab ? STAGED + '_' + newId() : STAGED;
+  const e = put(key, raw); if (e) return fail(e.code, 'the save could not be prepared for loading (' + e.why + ')');
+  return { ok: true, staged: true, key, hash: hash(raw), name: r.d.S.name, gameT: r.d.S.t, savedAt: r.d.savedAt || null }; }
+// The staged import started: keep the current main save as an earlier life, then commit the import as the main save.
+// VITA-BUG-0139: only the exact bytes this window tried (adopt() recorded key + hash when the trial loaded) are committed;
+// bind (optional, { key, hash } from importText, kept by the game) must name the same record. Anything else is refused.
+export function commitImport(check, bind) { CHK = check; { const g = ro(); if (g) return g; } const t = session.trialRec;
+  if (!session.trial || !t) return fail('import-invalid', 'no import is being tried in this window');
+  if (bind && (bind.key !== t.key || bind.hash !== t.hash)) return fail('changed', 'the save being tried is not the one that was imported in this window; nothing was changed');
+  const raw = get(t.key); if (raw == null) return fail('import-invalid', 'the staged import is gone (it may have been removed in another window); nothing was changed. Export this game to keep it');
+  if (hash(raw) !== t.hash) return fail('changed', 'the staged import was replaced (another window imported a different save); nothing was changed. Export this game, or import it again');
+  const r = check(raw); if (!r.ok) return fail('import-invalid', 'the staged import is damaged (' + r.why + ')');
   const a = setAside(check, lifeOf(raw)); if (!a.ok) return a; session.trial = false;
   const w = writeMain(raw, check, { name: r.d.S.name, gameT: r.d.S.t, lifeId: r.d.S.lifeId }); if (!w.ok) { session.trial = true; return w; }
-  del(STAGED); return { ...w, archived: a.key || null, archivedName: a.name || null }; }
-export function discardStaged() { del(STAGED); session.trial = false; }
+  if (bare(get(MAIN)) === bare(raw)) del(t.key); session.trialRec = null; return { ...w, archived: a.key || null, archivedName: a.name || null }; }
+// drop a staged import (key: the one this window staged or tried; no key: the legacy shared key and this window's trial)
+export function discardStaged(key) { const ks = key ? [key] : [STAGED, session.trialRec && session.trialRec.key].filter(Boolean);
+  for (const k of ks) if (isStagedKey(k)) del(k); if (!key || (session.trialRec && session.trialRec.key === key)) { session.trial = false; session.trialRec = null; } }

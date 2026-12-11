@@ -457,7 +457,7 @@ export function checkSave(raw, partial) {
   if (!TY.o(d)) return { ok: false, code: 'structure', why: 'the save has no character in it', errors: ['the save must be a record'] };
   field(d, 'schema', 'i', ''); if (Number.isInteger(d.schema) && d.schema > SV.SCHEMA) return { ok: false, code: 'newer-schema', d, why: 'it was made by a newer version of VITA (save format ' + d.schema + '; this version reads up to ' + SV.SCHEMA + ')', errors: [] };
   const S = d.S; if (!TY.o(S)) return { ok: false, code: 'structure', why: 'the save has no character in it', errors: ['S must be a record'] };
-  field(d, 'savedAt', 'n_', ''); field(d, 'rev', 'i', ''); if (Number.isInteger(d.rev) && (d.rev < 0 || d.rev > SV.REV_MAX)) bad('rev', 'between 0 and 1e9'); field(d, 'sid', 's', ''); field(d, 'cit', 'a_', ''); field(d, 'stolen', 'a_', ''); field(d, 'gangs', 'a_', '');
+  field(d, 'savedAt', 'n_', ''); field(d, 'rev', 'i', ''); if (Number.isInteger(d.rev) && (d.rev < 0 || d.rev > SV.REV_MAX)) bad('rev', 'between 0 and 1e9'); field(d, 'sid', 's', ''); field(d, 'ep', 'i', ''); field(d, 'cit', 'a_', ''); field(d, 'stolen', 'a_', ''); field(d, 'gangs', 'a_', '');
   if (Number.isInteger(d.schema) && d.schema < 2) bad('schema', 'at least 2');
   for (const k in S_REQ) { if (S[k] === undefined) { if (!partial || k === 'name' || k === 'look' || k === 't') bad('S.' + k, 'present'); } else field(S, k, S_REQ[k], 'S.'); }
   for (const k in S_OPT) field(S, k, S_OPT[k], 'S.');
@@ -478,8 +478,17 @@ export function checkSave(raw, partial) {
   if (TY.a(S.biz)) S.biz.forEach((b, i) => { if (TY.o(b) && !(Number.isInteger(b.lot) && lot(b.lot) && b.lot >= 0)) bad(`S.biz[${i}].lot`, 'a place in this city'); });
   if (TY.o(S.lotPins)) for (const k in S.lotPins) if (!TY.o(S.lotPins[k])) bad('S.lotPins.' + k, 'a record');
   if (TY.o(S.grudges)) for (const k in S.grudges) { const r = S.grudges[k]; if (!TY.o(r)) { bad('S.grudges.' + k, 'a record'); continue; } field(r, 'inc', 'a', `S.grudges.${k}.`); field(r, 'why', 'a', `S.grudges.${k}.`); field(r, 'allies', 'a', `S.grudges.${k}.`); field(r, 'hits', 'o', `S.grudges.${k}.`); }
+  // S.life (life.js): the lists Life.update walks every frame are checked element by element (VITA-BUG-0139: pend [null]
+  // passed and then threw on every frame). Only types of what is present; fields a record lacks are not required.
   if (TY.o(S.life)) { const L = S.life; for (const k of ['inc', 'pend', 'active', 'log']) field(L, k, 'a', 'S.life.'); field(L, 'units', 'a_', 'S.life.'); field(L, 'props', 'o', 'S.life.');
-    if (TY.a(L.units)) L.units.forEach((u, i) => { if (!TY.o(u)) bad(`S.life.units[${i}]`, 'a record'); }); if (TY.a(L.inc)) L.inc.forEach((u, i) => { if (!TY.o(u)) bad(`S.life.inc[${i}]`, 'a record'); }); }
+    field(L, 'nextInc', 'n', 'S.life.'); field(L, 'nextItem', 'n', 'S.life.'); field(L, 'lastT', 'n_', 'S.life.');
+    if (TY.a(L.units)) L.units.forEach((u, i) => { if (!TY.o(u)) return bad(`S.life.units[${i}]`, 'a record'); for (const [k, t] of [['id', 's'], ['kind', 's'], ['state', 's'], ['crew', 'a'], ['x', 'n'], ['z', 'n'], ['home', 'i']]) field(u, k, t, `S.life.units[${i}].`); });
+    if (TY.a(L.inc)) L.inc.forEach((u, i) => { if (!TY.o(u)) return bad(`S.life.inc[${i}]`, 'a record'); for (const k of ['types', 'victims', 'dead', 'witnesses', 'reports', 'police', 'ems', 'evidence']) field(u, k, 'a', `S.life.inc[${i}].`);
+      for (const [k, t] of [['id', 'n'], ['x', 'n'], ['z', 'n'], ['t', 'n'], ['type', 's'], ['status', 's']]) field(u, k, t, `S.life.inc[${i}].`); });
+    if (TY.a(L.pend)) L.pend.forEach((p, i) => { if (!TY.o(p)) return bad(`S.life.pend[${i}]`, 'a record'); field(p, 'at', 'n', `S.life.pend[${i}].`); field(p, 'what', 's', `S.life.pend[${i}].`); });
+    if (TY.a(L.active)) L.active.forEach((x, i) => { if (!Number.isInteger(x)) bad(`S.life.active[${i}]`, 'a whole number'); });
+    if (TY.a(L.log)) L.log.forEach((x, i) => { if (!TY.s(x)) bad(`S.life.log[${i}]`, 'text'); });
+    if (TY.o(L.props)) for (const k in L.props) if (!TY.o(L.props[k])) bad('S.life.props.' + k, 'a record'); }
   if (TY.o(S.edu)) { field(S.edu, 'courses', 'o', 'S.edu.'); field(S.edu, 'certs', 'a', 'S.edu.'); }
   if (TY.o(S.emp)) { field(S.emp, 'stashes', 'a', 'S.emp.'); field(S.emp, 'crew', 'a', 'S.emp.'); }
   if (TY.o(S.tut)) field(S.tut, 'step', 'n', 'S.tut.');
@@ -508,7 +517,7 @@ export function load(key) { lastLoadError = null; lastLoadResult = null;
   const out = (code, why, x) => { lastLoadError = why; lastLoadResult = { ok: false, code, why, ...x }; return null; };
   const st = SV.storage(); if (!st.ok && !SV.any()) return out(st.code, st.code === 'denied' || st.code === 'unavailable' ? 'This browser is blocking storage, so the save can\'t be read (' + st.why + ').' : 'The browser\'s storage isn\'t working, so the save can\'t be read (' + st.why + ').');
   if (key) { const raw = SV.read(key), r = checkSave(raw); if (!r.ok) return out(r.code === 'newer-schema' ? 'newer-schema' : 'corrupt', r.code === 'newer-schema' ? NEWER : 'That save couldn\'t be read (' + r.why + ').', { key, errors: r.errors });
-    return finish(key, raw, r.d, null, 'none', key === SV.STAGED); }
+    return finish(key, raw, r.d, null, 'none', SV.isStagedKey(key)); }
   const raw = SV.read(SAVE_KEY), r = raw != null ? checkSave(raw) : null;
   if (r && r.code === 'newer-schema') return out('newer-schema', NEWER, { key: SAVE_KEY });
   const p = SV.pickContinue(checkSave); // the most recent committed automatic save (main, backup, rolling generations)
@@ -534,4 +543,5 @@ export function hasSave() { return SV.any(); }
 // A newer save is never migrated (it is refused before this point; the check here is a second guard).
 function migrate(d) { const v = d.schema || 2; if (v > SV.SCHEMA) throw new Error('save format ' + v + ' is newer than this version');
   if (v < 3) { d.S.misc = d.S.misc || {}; (d.S.migrated ||= []).push({ v: 'schema2to3', t: d.S.t }); }
-  if (typeof d.S.lifeId !== 'string') d.S.lifeId = SV.newId(); d.schema = SV.SCHEMA; return d; }
+  if (typeof d.S.lifeId !== 'string') d.S.lifeId = SV.legacyLifeId(d.S); // VITA-BUG-0156: deterministic, the fingerprint saves.js lifeOf groups by
+  d.schema = SV.SCHEMA; return d; }

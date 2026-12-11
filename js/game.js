@@ -84,6 +84,8 @@ async function boot() {
   if (THREE.REVISION !== '160') BOOT.warnings.push('three.js r' + THREE.REVISION + ' (expected r160)');
   if (!renderer.getContext()) return BOOT.fail('3D graphics are unavailable', 'This browser could not start WebGL.');
   try { localStorage.setItem('vita_probe', '1'); localStorage.removeItem('vita_probe'); BOOT.storage = true; } catch (e) { BOOT.storage = false; BOOT.warnings.push('storage unavailable: progress cannot be saved'); }
+  // R1 (VITA-BUG-0138): one window per browser profile saves. The claim runs while the city loads; the title waits for it.
+  writerP = SV.coordinate({ onAsk: ownerAsked, onLost: writerLost }).then(r => { try { SV.tidy(Sim.checkSave); } catch (e) {} const w = SV.writerInfo(); BOOT.writer = w.mode + ':' + w.role; if (w.degraded) BOOT.warnings.push('single-writer: degraded (lease)'); return r; }, e => { console.warn('[VITA save] single-writer setup failed', e); return { ok: false }; });
   const stage = async (name, label, frac, fn) => { BOOT.mark(name, label, frac); await nextFrame(); try { return await fn(); } catch (e) { e.vitaStage = name; throw e; } };
   const surfP = TX.loadSurfaces().catch(e => { console.warn('photo surfaces failed to load; keeping drawn ones', e); BOOT.warnings.push('photo surfaces unavailable'); return null; }); // decode in parallel
   try {
@@ -109,25 +111,29 @@ setTimeout(boot, 30);
 // ---------- Title ----------
 function showTitle() { mode = 'title'; $('title').classList.remove('hide'); $('hud').classList.add('hide'); $('bCont').disabled = !Sim.hasSave(); titleSaveNote();
   // vita_auto: continue at once (after Load game); vita_import_trial: start the staged import for real, then commit it
-  let auto = false, trial = false; try { auto = sessionStorage.getItem('vita_auto') === '1'; sessionStorage.removeItem('vita_auto'); trial = sessionStorage.getItem('vita_import_trial') === '1'; sessionStorage.removeItem('vita_import_trial'); } catch (e) {}
-  if (trial && SV.read(SV.STAGED) != null) setTimeout(importTrial, 50); else if (auto && Sim.hasSave()) setTimeout(() => $('bCont').click(), 50);
+  // vita_import_trial: { key, hash } of the staged import (VITA-BUG-0139; '1' from an older build = the shared legacy key)
+  let auto = false, trial = null; try { auto = sessionStorage.getItem('vita_auto') === '1'; sessionStorage.removeItem('vita_auto'); const v = sessionStorage.getItem('vita_import_trial'); sessionStorage.removeItem('vita_import_trial');
+    if (v === '1') trial = { key: SV.STAGED }; else if (v) { const o = JSON.parse(v); if (o && SV.isStagedKey(o.key)) trial = { key: o.key, hash: typeof o.hash === 'string' ? o.hash : null }; } } catch (e) {}
+  if (trial && SV.read(trial.key) != null) setTimeout(() => asWriter(() => importTrial(trial)), 50); else if (auto && Sim.hasSave()) setTimeout(() => $('bCont').click(), 50);
   { const ex = M.stationByName('The Exchange').pos, mo = M.stationByName('Morrow Riverfront').pos; camShow = { x: mo[0] + 30, z: mo[1] + 70, tx: ex[0], tz: ex[1], y: 22 }; } envHour = 15.3; }
 let camShow = null, envHour = null;
 // a new life never silently replaces the current save: it is set aside first (an earlier life; an unreadable one under
 // Recovery; one made by a newer version is kept unchanged). If that copy can't be made, nothing starts.
-$('bNew').onclick = () => { const cur = SV.list(Sim.checkSave).find(x => x.kind === 'main'); const go = () => { closePanel(); $('title').classList.add('hide'); startIntake(); };
+$('bNew').onclick = () => asWriter(newLifeAsked);
+function newLifeAsked() { const cur = SV.list(Sim.checkSave).find(x => x.kind === 'main'); const go = () => { closePanel(); $('title').classList.add('hide'); startIntake(); };
   if (!cur) return go();
-  const keep = () => { const r = SV.setAside(Sim.checkSave); if (r.ok) return go(); if (r.code === 'archive-full' || r.code === 'keep-full') return archiveFull(() => $('bNew').onclick(), r.code);
+  const keep = () => { const r = SV.setAside(Sim.checkSave); if (r.ok) return go(); if (r.code === 'archive-full' || r.code === 'keep-full') return archiveFull(() => $('bNew').onclick(), r.code); if (r.code === 'read-only') return ownedElsewhere(newLifeAsked);
     panel('Couldn\'t keep the current save', r.why + '. Nothing was changed and no new life was started. Export it first, or make room under Load game.', [{ label: 'Export it', fn: () => exportMenu(SV.read(SV.MAIN), cur.name || 'save') }, { label: 'Load game', fn: () => loadMenu() }, { label: 'Cancel', fn: closePanel }]); over(); };
   panel('Start a new life?', cur.ok ? `${cur.name}'s life (${gameWhen(cur.gameT)}) will be kept under Load game → Earlier life.` : cur.code === 'newer-schema' ? `The save made by a newer version of VITA${cur.name ? ' (' + cur.name + ')' : ''} will be kept, unchanged, under Load game → Earlier life.` : 'The current save can\'t be read. It will be kept under Load game → Recovery.',
-    [{ label: 'Start a new life', fn: keep }, { label: 'Cancel', fn: closePanel }]); over(); };
+    [{ label: 'Start a new life', fn: keep }, { label: 'Cancel', fn: closePanel }]); over(); }
 $('bLoad').onclick = () => { loadMenu(); over(); };
 $('bImport').onclick = () => { exportMenu(); over(); };
-$('bCont').onclick = () => { let s = null; try { s = Sim.load(); } catch (e) { return startFailed(e, true); } const why = Sim.lastLoadError, code = Sim.lastLoadResult && Sim.lastLoadResult.code; if (why) (BOOT.warnings ||= []).push('save: ' + why);
+$('bCont').onclick = () => asWriter(continueGame);
+function continueGame() { let s = null; try { s = Sim.load(); } catch (e) { return startFailed(e, true); } const why = Sim.lastLoadError, code = Sim.lastLoadResult && Sim.lastLoadResult.code; if (why) (BOOT.warnings ||= []).push('save: ' + why);
   // on the title screen the HUD (and its toasts) is hidden, so a problem with the save is shown in a panel the player has to answer
   if (!s) { panel(code === 'newer-schema' ? 'Made by a newer version of VITA' : why ? 'Your save couldn\'t be loaded' : 'No save found', why || 'There is no saved life in this browser yet.', [...(SV.anyStored() ? [{ label: 'Load game', fn: () => loadMenu() }] : []), { label: 'OK', fn: closePanel }]); over(); return; }
   $('title').classList.add('hide'); try { beginPlay(s); } catch (e) { return startFailed(e, true); }
-  if (why) panel('Loaded your backup save', why, [{ label: 'Continue', fn: closePanel }]); };
+  if (why) panel('Loaded your backup save', why, [{ label: 'Continue', fn: closePanel }]); }
 // entering the world failed part-way: say so, keep the save as it is (nothing is written), and offer a clean reload — or,
 // for a saved life, the newest backup instead (the record that failed is skipped for this tab's session: vita_skip)
 function startFailed(e, fromSave) { console.error(e); mode = 'title'; try { (window.__vitaBoot || {}).errors?.push({ stage: 'enter-world', detail: String(e && e.message).slice(0, 300) }); } catch (er) {}
@@ -137,17 +143,28 @@ function startFailed(e, fromSave) { console.error(e); mode = 'title'; try { (win
     { label: 'Reload and try again', fn: () => { leaving = true; location.reload(); } }]); over(); }
 // The import trial (after the reload that importText asked for): the staged save goes through the real load and beginPlay.
 // Only if that worked is the current save kept as an earlier life and the import committed. A failure changes nothing.
-function importTrial() { const failed = why => { SV.discardStaged(); try { sessionStorage.setItem('vita_exit_note', 'The imported save could not be started: ' + why + ' Your current save was not changed.'); } catch (e) {} leaving = true; location.reload(); };
-  let s = null; try { s = Sim.load(SV.STAGED); } catch (e) { console.error(e); return failed(String(e && e.message || e).slice(0, 120) + '.'); }
-  if (!s) { SV.discardStaged(); panel('The imported save could not be started', (Sim.lastLoadError || 'It could not be read.') + ' Your current save was not changed.', [{ label: 'OK', fn: closePanel }]); over(); return; }
+// VITA-BUG-0139: the trial is bound to the staged bytes (key + hash kept across the reload), and the commit waits for
+// IMPORT_FRAMES frames in which the world actually ran without an error, so a save that breaks the game every frame is never
+// committed. Until then nothing is written (saves.js refuses with 'trial'); closing the page leaves the current save as it was.
+const IMPORT_FRAMES = 12; let importGate = null, errCount = 0;
+function importTrial(t) { t = t || { key: SV.STAGED }; const failed = why => { SV.discardStaged(t.key); try { sessionStorage.setItem('vita_exit_note', 'The imported save could not be started: ' + why + ' Your current save was not changed.'); } catch (e) {} leaving = true; location.reload(); };
+  if (t.hash && SV.hash(SV.read(t.key) || '') !== t.hash) { panel('The import was replaced', 'The staged import is no longer the save you chose (another window may have imported a different one). Nothing was loaded and your current save was not changed. Import the code again.', [{ label: 'OK', fn: closePanel }]); over(); return; }
+  let s = null; try { s = Sim.load(t.key); } catch (e) { console.error(e); return failed(String(e && e.message || e).slice(0, 120) + '.'); }
+  if (!s) { SV.discardStaged(t.key); panel('The imported save could not be started', (Sim.lastLoadError || 'It could not be read.') + ' Your current save was not changed.', [{ label: 'OK', fn: closePanel }]); over(); return; }
+  const tried = SV.sessionInfo().trialRec; if (t.hash && (!tried || tried.hash !== t.hash)) { mode = 'title'; return failed('the staged save changed while it was being read.'); }
   $('title').classList.add('hide'); try { beginPlay(s); } catch (e) { console.error(e); mode = 'title'; return failed('something failed while placing you in the city (' + String(e && e.message || e).slice(0, 120) + ').'); }
-  importCommit(); }
-function importCommit() { const r = SV.commitImport(Sim.checkSave);
+  importGate = { t: { key: tried.key, hash: tried.hash }, frames: 0, errs: errCount }; }
+// called once per frame after the frame ran (frame()): counts frames in which the world ran; an error ends the trial
+function importGateStep() { const g = importGate; if (!g || mode !== 'play') return;
+  if (errCount > g.errs) { importGate = null; holdMenu(); return panel('The imported save failed while running', 'Something went wrong in the first moments of the imported game (' + ([...seenErr].pop() || 'an error') + '). It was not saved, and your current save was not changed.', [
+    { label: 'Back to the title (the import is not kept)', fn: () => { SV.discardStaged(g.t.key); leaving = true; location.reload(); } }, { label: 'Export this game', fn: () => exportMenu() }]); }
+  if (Pause.frozen()) return; if (++g.frames >= IMPORT_FRAMES) { importGate = null; importCommit(g.t); } }
+function importCommit(t) { const r = SV.commitImport(Sim.checkSave, t);
   if (r.ok) { holdMenu(); return panel('Imported', `${S.name} is now your current save.` + (r.archivedName ? ` ${r.archivedName}'s life is kept under Load game → Earlier lives.` : r.archived ? ' The save it replaced is kept under Load game.' : ''), [{ label: 'Continue', fn: resume }]); }
   holdMenu(); panel('The import isn\'t saved yet', r.why + '. Your current save was not changed. You are playing the imported game, but it is not saved in this browser until this works.', [
-    ...(r.code === 'archive-full' || r.code === 'keep-full' ? [{ label: 'Make room', fn: () => archiveFull(importCommit, r.code) }] : []),
-    { label: 'Try again', fn: importCommit }, { label: 'Export this game', fn: () => exportMenu() },
-    { label: 'Back to the title (the import is not kept)', fn: () => { SV.discardStaged(); leaving = true; location.reload(); } }]); }
+    ...(r.code === 'archive-full' || r.code === 'keep-full' ? [{ label: 'Make room', fn: () => archiveFull(() => importCommit(t), r.code) }] : []),
+    ...(r.code === 'read-only' ? [] : [{ label: 'Try again', fn: () => importCommit(t) }]), { label: 'Export this game', fn: () => exportMenu() },
+    { label: 'Back to the title (the import is not kept)', fn: () => { SV.discardStaged(t && t.key); leaving = true; location.reload(); } }]); }
 $('bHelp').onclick = () => showHelp();
 
 // ---------- Intake: your file, not a questionnaire ----------
@@ -490,6 +507,7 @@ function diagMenu(tab) { const row = (k, v) => `<dt>${esc(k)}</dt><dd>${esc(Stri
     const grp = g => L.filter(x => x.group === g).map(x => x.label + (x.ok ? '' : ' (' + (x.code || '?') + ')')).join(', ') || 'none';
     html = `<dl class="sv">${row('Storage', st.ok ? 'available' : st.code + ': ' + st.why)}${row('Main save', raw ? `${(raw.length / 1024).toFixed(0)} KB, ${head}` : 'none')}
       ${row('This window', 'based on revision ' + ses.base + (ses.stale ? ' · out of date (another window saved revision ' + ses.stale.rev + ')' : '') + (ses.trial ? ' · import being tried' : ''))}
+      ${(w => row('Single writer', (w.mode === 'locks' ? 'Web Locks' : w.mode === 'lease' ? 'degraded (lease)' : w.mode) + ' · this window: ' + (w.role === 'writer' ? 'writer, epoch ' + (w.ep ?? 'none') + (w.journal ? ', journal on (forced takeover)' : '') : w.role + (w.lost ? ' (' + w.lost + ')' : '')) + (w.why ? ' · ' + w.why : '')))(ses.writer)}${m.fenced ? row('Late write kept', 'revision ' + m.fenced.rev + ' from epoch ' + m.fenced.ep + ' → ' + (m.fenced.kept || '?')) : ''}
       ${row('Last save (this session)', sr ? (sr.ok ? 'ok, revision ' + sr.rev : sr.code + ': ' + sr.why) : 'none yet')}${row('Last load (this session)', lr ? lr.code + (lr.why ? ': ' + lr.why : '') : 'none')}
       ${row('Last good save', m.lastOk ? new Date(m.lastOk).toLocaleString() : 'never')}${row('Last error', m.lastErr ? (m.lastErr.code ? m.lastErr.code + ': ' : '') + m.lastErr.why + ' (' + new Date(m.lastErr.at).toLocaleTimeString() + ')' : 'none')}
       ${row('This life', grp(0))}${row('Slots', grp(1))}${row('Earlier lives', new Set(L.filter(x => x.kind === 'archive' && !x.kept).map(x => x.life)).size + ' of ' + SV.ARCH_MAX)}${(u => row('Storage used', Math.round(u.used / 1000) + ' of about ' + Math.round(u.budget / 1000) + ' thousand characters (' + Math.round(u.share * 100) + '%)'))(SV.usage())}${row('Recovery', grp(3))}
@@ -509,13 +527,13 @@ function diagMenu(tab) { const row = (k, v) => `<dt>${esc(k)}</dt><dd>${esc(Stri
 function over() { if (mode !== 'play') $('panel').style.zIndex = 60; }
 // a message the player sees: a toast while playing, a panel on the title screen (where toasts are hidden)
 function tell(msg, after) { if (mode === 'play') return notify(msg, 'warn'); panel('VITA', msg, [{ label: 'OK', fn: after || closePanel }]); over(); }
-function saveFailed(then) { if (SV.isStale()) return stalePanel(); notify('Couldn\'t save: ' + Sim.lastSaveError, 'warn'); if (then) then(); }
+function saveFailed(then) { if (SV.isStale()) return stalePanel(); if (SV.isReadOnly()) return readOnlyPanel(SV.writerInfo().lost); notify('Couldn\'t save: ' + Sim.lastSaveError, 'warn'); if (then) then(); }
 // Every way out of a running game (Return to title, Save and exit, Settings → Save & quit, Load game, Import) goes through
 // guardedExit: it saves first; if that fails it says why and offers Stay / Export this game (from memory) / Leave without
 // saving, naming what is lost. It never reloads after a failed save unless the player chose to. A window that is out of date
 // (another window saved this life later) gets its own choice. proceed(saved) runs only after a good save or that choice.
 function guardedExit(kind, proceed) { if (mode !== 'play' || !S) return proceed(false); notePos(); if (Sim.save()) return proceed(true);
-  $('phone').classList.add('hide'); if (SV.isStale()) return stalePanel();
+  $('phone').classList.add('hide'); if (SV.isStale()) return stalePanel(); if (SV.isReadOnly()) return readOnlyPanel(SV.writerInfo().lost);
   const m = SV.getMeta(), r = Sim.lastSaveResult || {}; holdMenu();
   panel('Couldn\'t save', 'The game couldn\'t save just now: ' + (r.why || Sim.lastSaveError) + '.', [
     { label: 'Stay', fn: pauseMenu }, { label: 'Export this game first', fn: () => exportMenu() },
@@ -526,7 +544,30 @@ function leave(saveFirst) { guardedExit(saveFirst ? 'exit' : 'title', saved => {
   leaving = true; location.reload(); }); }
 // Another window saved this life after this one loaded it: this window no longer saves (saves.js refuses), and says so.
 let staleShown = false;
-function showStale() { if (staleShown || mode !== 'play') return; staleShown = true; if (mgActive) return notify('This life was saved in another window, so this window is out of date and no longer saves. Pause for your options.', 'warn'); stalePanel(); }
+function showStale() { if (staleShown || mode !== 'play') return; staleShown = true; if (SV.isReadOnly() && !SV.isStale()) return readOnlyPanel(SV.writerInfo().lost); if (mgActive) return notify('This life was saved in another window, so this window is out of date and no longer saves. Pause for your options.', 'warn'); stalePanel(); }
+// ---------- One writer per browser (R1, VITA-BUG-0138) ----------
+let writerP = null;
+// the title's actions that write (Continue, New life, Load game, the import trial) run only in the window that saves
+function asWriter(fn) { Promise.resolve(writerP).then(() => SV.claim()).then(r => r && r.ok ? fn() : ownedElsewhere(fn), e => { console.warn(e); fn(); }); }
+function ownedElsewhere(fn) { panel('VITA is open in another window', 'Another window or tab of VITA is the one that saves in this browser. This window only reads, so two windows never overwrite each other\'s progress.', [
+  { label: 'Play here instead', right: 'the other window saves, then stops', fn: () => writerTakeover(fn) }, { label: 'Cancel', fn: closePanel }]); over(); }
+function writerTakeover(fn) { panel('Asking the other window…', 'It saves its game first, then hands over. This takes a few seconds at most.', []); over();
+  SV.requestTakeover().then(r => { if (r.ok) { closePanel(); return fn(); }
+    const when = r.lastOk ? 'The last save in this browser is from ' + ago(r.lastOk) + '.' : 'There is no record of a save in this browser.';
+    panel(r.code === 'unsaved' ? 'The other window couldn\'t save' : 'The other window didn\'t answer', (r.code === 'unsaved' ? 'It could not save its game (' + r.why + '), so it keeps playing it for now. ' : 'It may be closed, frozen or asleep in the background. ') + 'If you take over anyway, anything that window has not saved is lost. ' + when + ' That window stops saving and offers to export its game.', [
+      { label: 'Take over anyway', fn: () => SV.claim({ steal: true }).then(c => { closePanel(); if (c.ok) return fn(); tell('Couldn\'t take over: ' + c.why + '.'); }) },
+      { label: 'Cancel', fn: closePanel }]); over(); }); }
+// another window asked to take over: save first; only a good save lets it go (saves.js then yields and tells the other window)
+function ownerAsked() { if (mode !== 'play' || !S) return importGate ? { ok: false, why: 'an imported save is still being tried here' } : { ok: true };
+  if (SV.isStale()) return { ok: false, why: 'this window is out of date and cannot save' }; if (importGate || SV.sessionInfo().trial) return { ok: false, why: 'an imported save is still being tried here' };
+  notePos(); let ok = false; try { ok = Sim.save(); } catch (e) {} return ok ? { ok: true } : { ok: false, why: Sim.lastSaveError || 'saving failed' }; }
+function writerLost(reason) { if (mode === 'play' && S) return readOnlyPanel(reason);
+  if (mode === 'title') { closePanel(); panel('VITA continues in another window', 'Another window of VITA is now the one that saves. This window only reads; Continue here asks it to hand over.', [{ label: 'OK', fn: closePanel }]); over(); } }
+function readOnlyPanel(reason) { staleShown = true; holdMenu(); $('phone').classList.add('hide');
+  const msg = reason === 'handed-over' ? 'Another window took over, and this game was saved first. This window no longer saves.'
+    : 'Another window took over without this window saving first. This window no longer saves: export this game now to keep what happened here since the last save' + (SV.getMeta().lastOk ? ' (' + ago(SV.getMeta().lastOk) + ')' : '') + '.';
+  panel('This game continued in another window', msg, [{ label: 'Export this window\'s game', fn: () => exportMenu() }, { label: 'Reload (the window that saves keeps playing)', fn: () => { leaving = true; location.reload(); } },
+    { label: 'Stay (nothing in this window is saved)', fn: resume }]); }
 const reloadNewest = () => { try { sessionStorage.setItem('vita_auto', '1'); } catch (e) {} leaving = true; location.reload(); };
 function stalePanel() { const st = SV.sessionInfo().stale || {}; holdMenu(); $('phone').classList.add('hide');
   panel('This window is out of date', `This life was saved in another window${st.savedAt ? ' at ' + new Date(st.savedAt).toLocaleTimeString() : ''}${st.name ? ' (' + st.name + ')' : ''} — this window is out of date, so it no longer saves.`, [
@@ -567,9 +608,18 @@ function archiveFull(retry, code) { const kept = code === 'keep-full', all = SV.
   panel(kept ? 'Kept saves of this life are full' : 'Earlier lives are full', kept ? `This browser keeps up to ${SV.KEEP_MAX} earlier saves of the same life. Export or delete one you no longer need to make room. Nothing is deleted without your say.` : `This browser keeps up to ${SV.ARCH_MAX} earlier lives (other characters). Export or delete one you no longer need to make room. Nothing is deleted without your say.`,
     L.map(x => ({ label: rowText(x), right: rowRight(x), fn: () => panel(rowText(x), kept ? 'What should happen to this kept save?' : 'What should happen to this earlier life?', [{ label: 'Export it', fn: () => exportMenu(SV.read(x.key), rowText(x)) }, { label: 'Delete it…', fn: () => confirmDelete(x, () => archiveFull(retry, code)) }, { label: 'Back', fn: () => archiveFull(retry, code) }]) })).concat([
       { label: 'Try again', fn: retry }, { label: 'Cancel', fn: back }])); over(); }
-function chooseLoad(x) { const go = () => { if (x.role === 'staged') { try { sessionStorage.setItem('vita_import_trial', '1'); } catch (e) {} leaving = true; return location.reload(); }
-    const r = x.kind === 'main' ? { ok: true } : SV.promote(x.key, Sim.checkSave);
-    if (!r.ok) { if (r.code === 'archive-full' || r.code === 'keep-full') return archiveFull(() => chooseLoad(x), r.code); if (r.code === 'conflict') return stalePanel(); return tell('Couldn\'t load: ' + r.why + '. Nothing was changed.'); }
+// VITA-BUG-0137: the row the player picked is bound at once (saves.js select: its exact text and hash, and a verified copy
+// under Recovery) before the pre-load save can rotate the backups; promote then commits exactly those bytes. A failure at any
+// step leaves both the current save (and this game in memory, which Export still offers) and the chosen save in storage.
+function chooseLoad(x, held) { if (mode !== 'play' && !held) return asWriter(() => chooseLoad(x, true));
+  if (x.role === 'staged') { const go = () => { try { sessionStorage.setItem('vita_import_trial', JSON.stringify({ key: x.key, hash: x.hash })); } catch (e) { return tell('Couldn\'t load it: this browser blocks the session record the import needs. Nothing was changed.'); } leaving = true; location.reload(); };
+    if (mode !== 'play') return go(); return panel('Load ' + x.name + '?', 'Your current game is saved first. The imported save is then started; only if it runs does it become your current save.', [{ label: 'Load', fn: () => guardedExit('load', go) }, { label: 'Back', fn: loadMenu }]); }
+  const sel = x.kind === 'main' ? { ok: true, key: x.key, hash: x.hash } : SV.select(x.key, Sim.checkSave, x.hash);
+  if (!sel.ok) { if (sel.code === 'read-only') return mode === 'play' ? readOnlyPanel(SV.writerInfo().lost) : ownedElsewhere(() => chooseLoad(x, true)); return tell('Couldn\'t load: ' + sel.why + (sel.code === 'changed' ? '' : '. Nothing was changed.'), loadMenu); }
+  const go = () => { const r = x.kind === 'main' ? { ok: true } : SV.promote(sel, Sim.checkSave);
+    if (!r.ok) { if (r.code === 'archive-full' || r.code === 'keep-full') return archiveFull(() => go(), r.code); if (r.code === 'conflict') return stalePanel(); if (r.code === 'read-only') return readOnlyPanel(SV.writerInfo().lost);
+      const kept = sel.copy ? ' The save you chose is kept under Load game' + (sel.copy !== x.key ? ' → Recovery' : '') + '.' : '';
+      return tell('Couldn\'t load: ' + r.why + '. Your current save was not replaced.' + kept + (mode === 'play' ? ' The game you are playing is still running; Export keeps it.' : '')); }
     try { sessionStorage.setItem('vita_auto', '1'); } catch (e) {} leaving = true; location.reload(); };
   if (mode !== 'play') return go();
   panel('Load ' + x.name + '?', 'Your current game is saved first and kept, so you can come back to it from Load game.', [{ label: 'Load', fn: () => guardedExit('load', go) }, { label: 'Back', fn: loadMenu }]); }
@@ -596,11 +646,11 @@ function loadFile() { const inp = document.createElement('input'); inp.type = 'f
   try { inp.click(); } catch (e) { tell('This viewer does not allow choosing a file: paste the save code instead.'); } }
 // import: checked and staged by saves.js; then (after saving the current game) the page reloads and the staged save is
 // started for real (importTrial). Only a save that started becomes the current one.
-function doImport(text) { const r = SV.importText(text, Sim.checkSave);
+function doImport(text) { const r = SV.importText(text, Sim.checkSave, { tab: true }); // VITA-BUG-0139: a staging key of this tab's own
   if (!r.ok) return tell('Couldn\'t import: ' + r.why + '.' + (r.errors && r.errors.length > 1 ? ' Also: ' + r.errors.slice(1, 3).join('; ') + '.' : '') + ' Nothing was changed.', () => exportMenu());
-  const go = () => { try { sessionStorage.setItem('vita_import_trial', '1'); } catch (e) { SV.discardStaged(); return tell('Couldn\'t import: this browser blocks the session record the import needs. Nothing was changed.'); } leaving = true; location.reload(); };
+  const go = () => { try { sessionStorage.setItem('vita_import_trial', JSON.stringify({ key: r.key, hash: r.hash })); } catch (e) { SV.discardStaged(r.key); return tell('Couldn\'t import: this browser blocks the session record the import needs. Nothing was changed.'); } leaving = true; location.reload(); };
   if (mode !== 'play') return go();
-  panel('Load ' + r.name + '?', 'Your current game is saved first. The imported save is then started; only if it starts does it become your current save, and your current life is kept under Load game → Earlier lives.', [{ label: 'Load it', fn: () => guardedExit('import', go) }, { label: 'Cancel', fn: () => { SV.discardStaged(); back(); } }]); }
+  panel('Load ' + r.name + '?', 'Your current game is saved first. The imported save is then started; only if it starts does it become your current save, and your current life is kept under Load game → Earlier lives.', [{ label: 'Load it', fn: () => guardedExit('import', go) }, { label: 'Cancel', fn: () => { SV.discardStaged(r.key); back(); } }]); }
 // the title screen says why there is no save, instead of only greying out Continue
 function titleSaveNote() { let note = ''; try { note = sessionStorage.getItem('vita_exit_note') || ''; sessionStorage.removeItem('vita_exit_note'); } catch (e) {}
   const st = SV.storage(), m = SV.getMeta(), has = Sim.hasSave(); $('bLoad').disabled = !SV.anyStored(); const main = has ? Sim.checkSave(SV.read(SV.MAIN)) : null;
@@ -1474,13 +1524,13 @@ function invSignature() { if (!S) return ''; return JSON.stringify([Math.round(S
 // sim clock is capped per frame and skips while panels or minigames hold the world, which on a slow phone could leave a purchase unsaved for minutes.
 // A window that is out of date (another window saved this life later) stops autosaving and shows its choice once.
 const autoSave = () => { notePos(); if (!Sim.save() && SV.isStale()) showStale(); };
-function autosave() { if (mode !== 'play' || !S) return; if (SV.isStale()) return showStale(); const now = performance.now(); if (now - invT < 1000) return; invT = now; const sg = invSignature(); if (sg !== invSig) { invSig = sg; autoSave(); saveT = now; return; } if (now - saveT > 30000) { saveT = now; autoSave(); } }
+function autosave() { if (mode !== 'play' || !S) return; if (SV.isStale() || SV.isReadOnly()) return showStale(); const now = performance.now(); if (now - invT < 1000) return; invT = now; const sg = invSignature(); if (sg !== invSig) { invSig = sg; autoSave(); saveT = now; return; } if (now - saveT > 30000) { saveT = now; autoSave(); } }
 // where you are is part of the save too (it never was: every load put you back at your front door). In a car: the car's
 // spot is written into its own record and you are put beside it; inside a building, S.inside brings you back in.
 function notePos() { if (!player || !S || mode !== 'play') return; if (driving) { const m = driving.mesh; if (driving.data) { driving.data.x = m.position.x; driving.data.z = m.position.z; driving.data.rot = driving.rot; }
     S.pos = { x: m.position.x + Math.cos(driving.rot) * 2.2, z: m.position.z - Math.sin(driving.rot) * 2.2 }; } else if (!interior && !player.ko) S.pos = { x: player.x, z: player.z }; }
 const saveNow = () => { try { if (mode === 'play' && S && !leaving) { notePos(); Sim.save(); } } catch (e) {} };
-addEventListener('pagehide', saveNow); addEventListener('beforeunload', saveNow); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); else if (mode === 'play' && SV.observe()) showStale(); });
+addEventListener('pagehide', saveNow); addEventListener('pagehide', e => { if (!e.persisted) SV.releaseWriter(); }); addEventListener('beforeunload', saveNow); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(); else if (mode === 'play' && SV.observe()) showStale(); });
 // another window of this game wrote the main save with a later revision: this window is out of date at once (saves.js observe)
 addEventListener('storage', e => { if (e.key === SV.MAIN && mode === 'play' && SV.observe(e.newValue)) showStale(); });
 async function arrest(c, voluntary) {
@@ -2008,11 +2058,11 @@ let sdt = 1 / 60; const camFocus = new THREE.Vector3(); let camK = 1, camFov = 5
 const _fr = new THREE.Frustum(), _pm = new THREE.Matrix4(), _sp = new THREE.Sphere(new THREE.Vector3(), 4);
 function inView(x, z) { _sp.center.set(x, 1.2, z); return _fr.intersectsSphere(_sp); }
 // one bad frame must never stop the game: the loop always reschedules, errors are shown once and play goes on
-const seenErr = new Set(); function reportErr(e) { const m = String(e && (e.message || e)).slice(0, 140); console.error(e); if (seenErr.has(m) || seenErr.size > 6) return; seenErr.add(m); try { notify('Glitch (game kept running): ' + m, 'bad'); } catch (er) {} }
+const seenErr = new Set(); function reportErr(e) { errCount++; const m = String(e && (e.message || e)).slice(0, 140); console.error(e); if (seenErr.has(m) || seenErr.size > 6) return; seenErr.add(m); try { notify('Glitch (game kept running): ' + m, 'bad'); } catch (er) {} }
 addEventListener('error', e => reportErr(e.error || e.message)); addEventListener('unhandledrejection', e => reportErr(e.reason));
 let glLost = false; renderer.domElement.addEventListener('webglcontextlost', e => { e.preventDefault(); glLost = true; let saved = false; try { if (S && mode === 'play') saved = Sim.save(); } catch (er) {} $('fade').textContent = saved ? 'The graphics driver reset. Your game is saved — hold on…' : 'The graphics driver reset — hold on…'; $('fade').classList.add('on'); });
 renderer.domElement.addEventListener('webglcontextrestored', () => { glLost = false; $('fade').classList.remove('on'); if (GFX === 'high') { disposeFx(); setGfx('low'); notify('Graphics dropped to Fast after a driver reset.', 'warn'); } });
-function frame() { requestAnimationFrame(frame); try { autosave(); const now = performance.now(); if (touchState && now - touchT > 150) { touchT = now; touchState(); } if (invDebug && mode === 'play' && S) INV.sample(invHost, now); } catch (e) { reportErr(e); } if (glLost) return; try { frameInner(); } catch (e) { reportErr(e); } }
+function frame() { requestAnimationFrame(frame); try { autosave(); const now = performance.now(); if (touchState && now - touchT > 150) { touchT = now; touchState(); } if (invDebug && mode === 'play' && S) INV.sample(invHost, now); } catch (e) { reportErr(e); } if (glLost) return; try { frameInner(); } catch (e) { reportErr(e); } if (importGate) try { importGateStep(); } catch (e) { reportErr(e); } }
 function frameInner() { if (mode !== 'intake' && camera.view && camera.view.enabled) camera.clearViewOffset(); camera.updateMatrixWorld(); _pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); _fr.setFromProjectionMatrix(_pm); const raw0 = clock.getDelta(); watchFps(raw0); const raw = Math.min(raw0, .066); sdt = Math.abs(raw - sdt) < sdt * .25 ? sdt + (raw - sdt) * .2 : raw; const dt = sdt; t += dt; try { padPoll(dt); } catch (e) {}
   if (mode === 'load') return;
   if (mode === 'title' || mode === 'intake') { updateEnv(t);
