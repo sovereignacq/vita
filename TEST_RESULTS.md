@@ -5,6 +5,50 @@ Rules for this record:
 - Changes to test scripts are listed separately from game fixes.
 - Every browser result comes from headless Chromium with software GL (swiftshader) in a container. There is no real GPU and no real phone (see "Environment limits").
 
+## Phase 4.1R — independent audit reconciliation (December 11, 2026; investigation only, no game change)
+
+Game files under test: `4bacc22`. All results are automated (Node, or software-GL Chromium). **None is real-device evidence.**
+
+**Reproduction scripts** (`tests/audit41r/`; exit 1 means the defect reproduced; the primary session reran every one):
+
+| Script | Finding | Bug | Result |
+|---|---|---|---|
+| `p0_01_backup_load.mjs` | Codex P0-01 | 0137 | REPRODUCED |
+| `p0_02_concurrent_windows.mjs` | P0-02 | 0138 | REPRODUCED (protocol level) |
+| `p1_01_import_staging.mjs` | P1-01 | 0139 | REPRODUCED |
+| `p1_09_scale.mjs` | P1-09 | 0150 | REPRODUCED at 10,000×1 and 2,600×16; NOT REPRODUCED at 2,600×1 |
+| `p2_02_legacy_lives.mjs` | P2-02 | 0156 | REPRODUCED |
+| `sim_p1_02.mjs` (uses copied `advance`/`lifeSkip`) | P1-02 | 0140 | REPRODUCED |
+| `sim_p1_03.mjs` (uses copied `doShift` end) | P1-03 | 0141 | REPRODUCED |
+| `sim_p1_05.mjs` | P1-05 | 0144 | REPRODUCED |
+| `sim_p1_06.mjs` | P1-06 | 0145 | REPRODUCED |
+| `sim_p1_07.mjs` | P1-07 | 0146–0148 | REPRODUCED |
+| `sim_p1_08.mjs` | P1-08 | 0149 | REPRODUCED |
+| `sim_p2_01.mjs` (hard-codes `LF.update(dt*k)`) | P2-01 | 0155 | REPRODUCED |
+| `sim_p2_03.mjs` | P2-03 | 0157 | REPRODUCED |
+| `sim_p2_04.mjs` | P2-04 | 0158 | REPRODUCED |
+| `browser_p1_04_pause.cjs` (browser; log `browser_p1_04_pause-results.log`) | P1-04 | 0132; 0143 | REPRODUCED: jump at speed 0 through player input; skip under the menu hold through a test hook |
+
+Four scripts exercise copies of `js/game.js` code. The independent review compared them with the source and found them faithful at `4bacc22`. They must be rewritten against the real code (R0) before they can serve as regression tests.
+
+**Corrected pause checks (VITA-BUG-0152):**
+- `tests/audit41r/kernel_corrected_probe.cjs` is a copy of `phase41_kernel.cjs` with `S.needs` captured as needs, and stats, injury and health added. It was run with `QA_ONLY=K1,K2,K3,K4`.
+- Result: **56 passed, 0 failed, 10 NOT RUN** (log `tests/audit41r/kernel_corrected_K1-K4-results.log`).
+- Needs and stats are frozen under the pause menu, speed 0, a minigame and K4a/K4b.
+- Injury and health are NOT RUN in every case: they did not change in the unheld control frames either. A moving control is needed (R0).
+- So the earlier "needs frozen" passes were measuring `S.stats`. Needs are now shown to freeze as well.
+
+**Intermittent `phase41_save` failure:**
+- The root cause is test over-specification: tab B committed again (rev 12 → 13, same sid, same money).
+- Which trigger made it commit is not proven: the hidden-tab save or the 30 s autosave.
+
+**K9 NOT RUN:** unverified. A controlled scene is planned in R2.
+
+**Test-integrity findings, open:**
+- 0152: the kernel suite labels `S.stats` as needs. Corrected by probe; the suite itself is not yet changed.
+- 0153: `persist_core` exits 0 on NOT RUN, and its fixtures are outside the repo.
+- 0154: the warrant outcome is never asserted.
+
 ## Phase 4.1B — simulation kernel (December 10, 2026; branch `claude/sweet-cray-zqn9ht` only, `develop` not updated, not published)
 
 All runs are automated, in this container: headless Chromium with software GL (about 1 fps), or Node. **None of this is real-device acceptance.**

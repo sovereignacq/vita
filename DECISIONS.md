@@ -265,7 +265,7 @@ Full reasoning, evidence, migration and rollback: `AUDIT_RECONCILIATION_4_1R.md`
   All are reproduced in Node at `4bacc22`.
 - **Options:**
   - (a) Local localStorage patches only.
-  - (b) **Stage P:** hash-bound loads, copy-aside before rotation, re-read before write, per-session staging, deep validation with a detached trial tick, deterministic legacy ids, and a Web Locks single writer with a fallback. No format change.
+  - (b) **Stage P:** hash-bound loads, copy-aside before rotation, re-read before write, per-session staging, deep validation, commit only after N real trial frames, deterministic legacy ids, and a Web Locks single writer (if the artifact sandbox allows it; unverified) with a re-read fallback. No format change.
   - (c) **Stage R:** IndexedDB immutable revisions with a transactional head pointer, chunked citizen storage, bounded checkpoints, a synchronous pagehide journal, and a migration with dual-write of a `vita_save_v2` mirror.
 - **Recommendation:** (b) now, then (c) after the citizen store (DEC-009), so there is one migration.
   - (a) alone cannot close 0138 across processes and cannot fix 0150.
@@ -295,6 +295,9 @@ Full reasoning, evidence, migration and rollback: `AUDIT_RECONCILIATION_4_1R.md`
     - drawn units' timers on street dt.
 - **Recommendation:** (b).
   - It keeps DEC-006: the Pause holds, the ×1 street tier and Christian's automatic ×1 rules.
+  - **It reopens DEC-006's rejected alternative 2** (a fixed-step rewrite). The objection then was that walkers would race at ×6 and ×30. Here the tick governs only the clock, the far tier and the rules, and the street stays ×1 presentation.
+  - Interface operations stay admitted under the speed-0 and menu holds, per DEC-011. Which phone actions count needs Christian's decision.
+  - R2 and R3 are gated on invariants and multi-seed outcomes. Hash parity applies after R2.
   - The defect class "mutation outside the kernel" has recurred twice.
 - **Consequences:**
   - Calibrated outcomes may shift.

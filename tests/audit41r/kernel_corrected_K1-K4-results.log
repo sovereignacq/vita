@@ -1,0 +1,105 @@
+[14:20:18 +0s] === check K1 ===
+[14:20:18 +0s] booting the game (software GL; a few minutes)
+[14:24:33 +255s] booted; api {"Pause":true,"simCalls":true,"speedCap":true,"setClock":true,"invariants":true,"addEvidence":true}
+[14:24:39 +261s] K1 pause menu armed {"case":1,"ev":1.5,"lead":12,"d":40}
+[14:25:00 +282s] K1 pause menu control (unheld) moved: t,needs,stats,walkers,traffic,units,signals,chase
+[14:25:03 +285s] K1 pause menu hold taken "Paused"
+[14:25:24 +306s] PASS [K1] K1 pause menu: 6 real frames ran while held — {"frames":6,"ms":13074.800000000047}
+[14:25:24 +306s] PASS [K1] K1 pause menu: t frozen
+[14:25:24 +306s] PASS [K1] K1 pause menu: needs frozen
+[14:25:24 +306s] PASS [K1] K1 pause menu: walkers frozen
+[14:25:24 +306s] PASS [K1] K1 pause menu: traffic frozen
+[14:25:24 +306s] PASS [K1] K1 pause menu: units frozen
+[14:25:24 +306s] PASS [K1] K1 pause menu: signals frozen
+[14:25:24 +306s] PASS [K1] K1 pause menu: chase frozen
+[14:25:24 +306s] PASS [K1] K1 pause menu: ev frozen
+[14:25:24 +306s] PASS [K1] K1 pause menu: stats frozen
+[14:25:24 +306s] NOT RUN [K1] K1 pause menu: injury frozen — vacuous: did not change in the unheld control frames either
+[14:25:24 +306s] NOT RUN [K1] K1 pause menu: health frozen — vacuous: did not change in the unheld control frames either
+[14:25:27 +309s] K1 pause menu pause state {"frozen":true,"reasons":["menu"]}
+[14:25:27 +309s] === check K2 ===
+[14:25:27 +309s] K2 speed 0 armed {"case":1,"ev":1.5,"lead":17,"d":40}
+[14:25:48 +330s] K2 speed 0 control (unheld) moved: t,needs,stats,walkers,traffic,units,signals,chase
+[14:25:53 +335s] K2 speed 0 hold taken "0"
+[14:26:08 +350s] PASS [K2] K2 speed 0: 6 real frames ran while held — {"frames":6,"ms":9847.399999999907}
+[14:26:08 +350s] PASS [K2] K2 speed 0: t frozen
+[14:26:08 +350s] PASS [K2] K2 speed 0: needs frozen
+[14:26:08 +350s] PASS [K2] K2 speed 0: walkers frozen
+[14:26:08 +350s] PASS [K2] K2 speed 0: traffic frozen
+[14:26:08 +350s] PASS [K2] K2 speed 0: units frozen
+[14:26:08 +350s] PASS [K2] K2 speed 0: signals frozen
+[14:26:08 +350s] PASS [K2] K2 speed 0: chase frozen
+[14:26:08 +350s] PASS [K2] K2 speed 0: ev frozen
+[14:26:08 +350s] PASS [K2] K2 speed 0: stats frozen
+[14:26:08 +350s] NOT RUN [K2] K2 speed 0: injury frozen — vacuous: did not change in the unheld control frames either
+[14:26:08 +350s] NOT RUN [K2] K2 speed 0: health frozen — vacuous: did not change in the unheld control frames either
+[14:26:10 +352s] K2 speed 0 pause state {"frozen":true,"reasons":["user"]}
+[14:26:12 +354s] === check K3 ===
+[14:26:18 +360s] K3 minigame armed {"case":1,"ev":4.5,"lead":45,"d":40}
+[14:26:39 +381s] K3 minigame control (unheld) moved: t,needs,stats,walkers,traffic,units,signals,chase
+[14:26:43 +385s] K3 minigame hold taken true
+[14:27:04 +406s] PASS [K3] K3 minigame: 6 real frames ran while held — {"frames":6,"ms":12966.400000000023}
+[14:27:04 +406s] PASS [K3] K3 minigame: t frozen
+[14:27:04 +406s] PASS [K3] K3 minigame: needs frozen
+[14:27:04 +406s] PASS [K3] K3 minigame: walkers frozen
+[14:27:04 +406s] PASS [K3] K3 minigame: traffic frozen
+[14:27:04 +406s] PASS [K3] K3 minigame: units frozen
+[14:27:04 +406s] PASS [K3] K3 minigame: signals frozen
+[14:27:04 +406s] PASS [K3] K3 minigame: chase frozen
+[14:27:04 +406s] PASS [K3] K3 minigame: ev frozen
+[14:27:04 +406s] PASS [K3] K3 minigame: stats frozen
+[14:27:04 +406s] NOT RUN [K3] K3 minigame: injury frozen — vacuous: did not change in the unheld control frames either
+[14:27:04 +406s] NOT RUN [K3] K3 minigame: health frozen — vacuous: did not change in the unheld control frames either
+[14:27:06 +408s] K3 minigame pause state {"frozen":true,"reasons":["minigame"]}
+[14:27:15 +417s] PASS [K3] K3b a second minigame started over the first returns null at once and takes no hold — {"r2":null,"during":["minigame"],"after":[],"hidden":true}
+[14:27:15 +417s] PASS [K3] K3b after skipping, no minigame hold is left and the overlay is closed — {"r2":null,"during":["minigame"],"after":[],"hidden":true}
+[14:27:15 +417s] === check K4 ===
+[14:27:21 +423s] K4a pause menu then help panel closed + phone toggled armed {"case":1,"ev":7.5,"lead":71,"d":40}
+[14:27:42 +444s] K4a pause menu then help panel closed + phone toggled control (unheld) moved: t,needs,stats,walkers,traffic,units,signals,chase
+[14:27:46 +448s] K4a pause menu then help panel closed + phone toggled hold taken {"t1":"Paused","t2":"Guide","after":"Paused"}
+[14:28:07 +469s] PASS [K4] K4a pause menu then help panel closed + phone toggled: 6 real frames ran while held — {"frames":6,"ms":13195.29999999993}
+[14:28:07 +469s] PASS [K4] K4a pause menu then help panel closed + phone toggled: t frozen
+[14:28:07 +469s] PASS [K4] K4a pause menu then help panel closed + phone toggled: needs frozen
+[14:28:07 +469s] PASS [K4] K4a pause menu then help panel closed + phone toggled: walkers frozen
+[14:28:07 +469s] PASS [K4] K4a pause menu then help panel closed + phone toggled: traffic frozen
+[14:28:07 +469s] PASS [K4] K4a pause menu then help panel closed + phone toggled: units frozen
+[14:28:07 +469s] PASS [K4] K4a pause menu then help panel closed + phone toggled: signals frozen
+[14:28:07 +469s] PASS [K4] K4a pause menu then help panel closed + phone toggled: chase frozen
+[14:28:07 +469s] PASS [K4] K4a pause menu then help panel closed + phone toggled: ev frozen
+[14:28:07 +469s] PASS [K4] K4a pause menu then help panel closed + phone toggled: stats frozen
+[14:28:07 +469s] NOT RUN [K4] K4a pause menu then help panel closed + phone toggled: injury frozen — vacuous: did not change in the unheld control frames either
+[14:28:07 +469s] NOT RUN [K4] K4a pause menu then help panel closed + phone toggled: health frozen — vacuous: did not change in the unheld control frames either
+[14:28:07 +469s] K4a pause menu then help panel closed + phone toggled pause state {"frozen":true,"reasons":["menu"]}
+[14:28:07 +469s] K4b speed 0 + pause menu, Resume pressed armed {"case":1,"ev":7.5,"lead":103,"d":40}
+[14:28:29 +491s] K4b speed 0 + pause menu, Resume pressed control (unheld) moved: t,needs,stats,walkers,traffic,units,signals,chase
+[14:28:32 +494s] K4b speed 0 + pause menu, Resume pressed hold taken {"t":"Paused","resumed":true,"panel":null}
+[14:28:47 +509s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: 6 real frames ran while held — {"frames":6,"ms":9489.699999999953}
+[14:28:47 +509s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: t frozen
+[14:28:47 +509s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: needs frozen
+[14:28:47 +509s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: walkers frozen
+[14:28:47 +509s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: traffic frozen
+[14:28:47 +509s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: units frozen
+[14:28:47 +509s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: signals frozen
+[14:28:47 +509s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: chase frozen
+[14:28:47 +509s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: ev frozen
+[14:28:47 +509s] PASS [K4] K4b speed 0 + pause menu, Resume pressed: stats frozen
+[14:28:47 +509s] NOT RUN [K4] K4b speed 0 + pause menu, Resume pressed: injury frozen — vacuous: did not change in the unheld control frames either
+[14:28:47 +509s] NOT RUN [K4] K4b speed 0 + pause menu, Resume pressed: health frozen — vacuous: did not change in the unheld control frames either
+[14:28:49 +511s] K4b speed 0 + pause menu, Resume pressed pause state {"frozen":true,"reasons":["user"]}
+[14:28:53 +515s] PASS [K4] K4c Pause API: two holds, releasing one keeps frozen(); releasing both (one twice) unfreezes — {"f2":true,"f1":true,"rs":["user"],"f0":false}
+[14:29:18 +540s] PASS [K4] K4d Esc from the phone opened over the pause menu: still paused, back on the pause menu — {"s0":{"menu":true,"frozen":true,"panel":"Paused","phone":false},"s1":{"menu":true,"frozen":true,"panel":"Paused","phone":true},"s2":{"menu":true,"frozen":true,"panel":"Paused","phone":false}}
+[14:29:18 +540s] PASS [K4] K4d Esc from Load game opened from the pause menu: still paused, back on the pause menu — {"s3":{"menu":true,"frozen":true,"panel":"Load game","phone":false},"s4":{"menu":true,"frozen":true,"panel":"Paused","phone":false}}
+[14:29:18 +540s] PASS [K4] K4d Esc on the pause menu itself resumes — {"menu":false,"frozen":false,"panel":null,"phone":false}
+
+SUMMARY: 56 passed, 0 failed, 10 NOT RUN; checks run: K1, K2, K3, K4; steps NOT RUN: K5, K7, K10, K8, K6, K9
+  NOT RUN [K1] K1 pause menu: injury frozen — vacuous: did not change in the unheld control frames either
+  NOT RUN [K1] K1 pause menu: health frozen — vacuous: did not change in the unheld control frames either
+  NOT RUN [K2] K2 speed 0: injury frozen — vacuous: did not change in the unheld control frames either
+  NOT RUN [K2] K2 speed 0: health frozen — vacuous: did not change in the unheld control frames either
+  NOT RUN [K3] K3 minigame: injury frozen — vacuous: did not change in the unheld control frames either
+  NOT RUN [K3] K3 minigame: health frozen — vacuous: did not change in the unheld control frames either
+  NOT RUN [K4] K4a pause menu then help panel closed + phone toggled: injury frozen — vacuous: did not change in the unheld control frames either
+  NOT RUN [K4] K4a pause menu then help panel closed + phone toggled: health frozen — vacuous: did not change in the unheld control frames either
+  NOT RUN [K4] K4b speed 0 + pause menu, Resume pressed: injury frozen — vacuous: did not change in the unheld control frames either
+  NOT RUN [K4] K4b speed 0 + pause menu, Resume pressed: health frozen — vacuous: did not change in the unheld control frames either
+EXIT 1

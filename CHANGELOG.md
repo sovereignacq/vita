@@ -6,6 +6,27 @@ are local (`git tag -l`) because this environment's git proxy refused tag pushes
 
 ---
 
+## Phase 4.1R — independent audit reconciliation — December 11, 2026 (no game change; not published)
+- **Live build:** unchanged, **1796782298-e584**. `main` and `develop` are unchanged. Game files are still `4bacc22`.
+- **Attempted:** reconcile every Codex finding against `4bacc22`, reproduce, evaluate the architecture, and plan. Implementation was not authorized.
+- **Commits** on `claude/sweet-cray-zqn9ht`:
+
+  | Commit | What |
+  |---|---|
+  | `9c11a9f` | pause probe |
+  | `a3e2926` | persistence reproductions |
+  | `616eb12` | simulation reproductions (labelled work in progress when committed; verified afterwards, unchanged) |
+  | `0bcb5a0` | bug registry |
+  | `da3e83a` | report draft, 0165 |
+  | `bcb79dc` | decisions and stale statuses |
+  | this commit | review corrections, results, logs |
+
+- **Verified:** see TEST_RESULTS.md "Phase 4.1R". The report is `AUDIT_RECONCILIATION_4_1R.md`; it was independently reviewed, and the corrections are applied.
+- **Unresolved:** every reproduced defect stays open (P0: 0137, and 0138, which is provisional). Decisions are listed in the report, section 16.
+- **Rollback:** not needed (records and tests only).
+
+---
+
 ## Phase 4.1B — simulation kernel, and DEC-007 save hierarchy — December 10, 2026 (branch `claude/sweet-cray-zqn9ht` only; `develop` and `main` not updated; no new build, not published)
 - **Live build:** unchanged, **1796782298-e584**. `main` is unchanged.
 - **Commits** on `claude/sweet-cray-zqn9ht`:

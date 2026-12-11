@@ -1,0 +1,5 @@
+booted 270s
+REPRODUCED P1-04a jump at speed 0 changes player velocity or Movement progress  {"before":{"reasons":["user"],"vy":0,"y":0,"xp":0,"mv":0,"t":480.48400000000106},"after":{"reasons":["user"],"vy":4.2,"y":0,"xp":0.2,"mv":0,"t":480.48400000000106}}
+REPRODUCED P1-04b a time skip runs (clock advances) while the pause-menu hold is active  {"reasons":["menu"],"t0":480.51700000000113,"t1":540.5170000000012,"after":["menu"]}
+
+2 reproduced
