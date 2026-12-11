@@ -1,0 +1,17 @@
+[+0s] root=/tmp/claude-0/s/106474429993/scratchpad/frozen_4bacc22 mode=plain order=early busy=400000ms
+[+178s] tab A: new game
+[+180s] tab A first save {"ok":true,"code":"none"}
+[+219s] tab B: Continue
+[+591s] tab B save {"ok":true,"code":"none","at":1797023536785,"want":11255,"main":"{\"rev\":19,\"sid\":\"rbvhqs1u1atpw\",\"schema\""}
+[+591s] tab A save after its busy task {"ok":true,"code":"none","start":1797023128612,"end":1797023528612,"saveAt":1797023528615,"main":"{\"rev\":6,\"sid\":\"1nbad8a7smh2w\",\"schema\":"}
+[+591s] B saved inside A's busy window: false
+[+599s]   key vita_rev money=null len=2 20
+[+599s]   key vita_gen_1 money=5700 len=56120 {"rev":5,"sid":"1nbad8a7smh2w","schema":
+[+599s]   key vita_gen_0 money=5700 len=50826 {"rev":1,"sid":"1nbad8a7smh2w","schema":
+[+599s]   key qa_busy money=null len=13 1797023128612
+[+599s]   key vita_save_v2 money=11255 len=57043 {"rev":20,"sid":"rbvhqs1u1atpw","schema"
+[+599s]   key vita_save_meta money=null len=236 {"main":{"name":"Jordan Hale","gameT":48
+[+599s]   key vita_save_v2_prev money=11255 len=57043 {"rev":19,"sid":"rbvhqs1u1atpw","schema"
+[+599s] main: money=11255; tab B's money 11255 survives in: vita_save_v2, vita_save_v2_prev
+[+599s] tab A's acknowledged money 1 survives in: NOWHERE
+REPRODUCED — tab A's acknowledged save (none, made from a stale view: it saw {"rev":6,"sid":"1nbad8a7smh2w","schema":) survives in no stored record; tab B overwrote it without a conflict
