@@ -114,7 +114,66 @@ S.failexit = async () => { const errs = []; const ctx = await newCtx(); const p 
   check('the backup (PREV) is unchanged by the failed attempts', (await p.evaluate(() => localStorage.getItem('vita_save_v2_prev'))) === prev0);
   const pe = errs.filter(e => e.startsWith('PAGEERR')); check('no page errors', !pe.length, pe.slice(0, 2).join(' | ').slice(0, 300)); await ctx.close(); };
 
+// Test-script change (R1, qa-engineer, reported): since R1 (VITA-BUG-0138) a second tab of the same profile is a read-only
+// secondary; it continues only through a takeover. The old step (B continues freely, A is refused later by 'conflict') tested
+// the pre-R1 protocol and is kept below as S.twotabsPreR1 (not in STEPS) for reference. The property kept: no acknowledged
+// save is lost; the newest acknowledged progress is what a new tab continues.
+const SVmod = p => p.evaluate(async () => { const SV = await import(new URL('js/saves.js', location.href).href); return { w: SV.writerInfo(), ro: SV.isReadOnly() }; });
+const snapshot = p => p.evaluate(() => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); o[k] = localStorage.getItem(k); } return o; });
+const changedKeys = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => a[k] !== b[k]);
+const envOfT = t => { const m = /^\{"rev":(\d+),"sid":"([A-Za-z0-9]*)",(?:"ep":(\d+),)?/.exec(t || ''); return m ? { rev: +m[1], sid: m[2], ep: m[3] != null ? +m[3] : null } : null; };
+const moneyOfT = t => { try { return Math.round(JSON.parse(t).S.money); } catch (e) { return null; } };
 S.twotabs = async () => { const errs = []; const ctx = await newCtx(); const A = await openTitle(ctx, errs); await newGame(A); log('tab A: new game');
+  await pause(A); await clickOpt(A, 'Save game'); await A.waitForTimeout(800); await clickOpt(A, 'Resume');
+  const aw = await SVmod(A); check('tab A (first tab) is the writer', aw.w.role === 'writer' && !aw.ro, JSON.stringify(aw.w));
+  // 1. B opens: read-only
+  const Bp = await openTitle(ctx, errs);
+  await Bp.waitForFunction(async () => { const SV = await import(new URL('js/saves.js', location.href).href); return SV.writerInfo().role !== 'pending'; }, null, { timeout: 120000, polling: 1000 });
+  const bw = await SVmod(Bp); check('tab B (second tab, same profile) is read-only', bw.ro && bw.w.role === 'reader', JSON.stringify(bw.w));
+  const before = await snapshot(Bp);
+  await Bp.waitForFunction(() => !document.getElementById('bCont').disabled, null, { timeout: 60000 }); await Bp.click('#bCont', { timeout: 180000 }); await Bp.waitForTimeout(3000);
+  const bt = await panelTitle(Bp), bo = await optLabels(Bp).catch(() => []);
+  check('tab B Continue: "VITA is open in another window" with Play here instead / Cancel; not playing', bt === 'VITA is open in another window' && bo.some(o => o.startsWith('Play here instead')) && bo.some(o => o.startsWith('Cancel')) && !(await playing(Bp)), `${bt} | ${bo.join(' / ')}`);
+  // a save attempt from B is refused: the game's own Sim.save over the state B can read (Sim.load: B has no UI path into play while read-only)
+  const bTry = await Bp.evaluate(() => { const v = window.__vita, s = v.Sim.load(); if (!s) return { loaded: false, why: v.Sim.lastLoadError }; v.Sim.setState(s); s.money += 999; const ok = v.Sim.save(); return { loaded: true, ok, code: v.Sim.lastSaveResult && v.Sim.lastSaveResult.code }; });
+  const afterTry = await snapshot(Bp); const ch = changedKeys(before, afterTry);
+  check('tab B save attempt is refused with code read-only', bTry.loaded && bTry.ok === false && bTry.code === 'read-only', JSON.stringify(bTry));
+  // tab A is a live game: its autosaves may legitimately change A's keys meanwhile, so "nothing written by B" = no record carries B's session
+  const bSid = await Bp.evaluate(async () => (await import(new URL('js/saves.js', location.href).href)).sessionInfo().sid);
+  const bWrote = Object.entries(afterTry).filter(([k, v]) => typeof v === 'string' && (v.includes('"sid":"' + bSid + '"') || v.includes(bSid))).map(([k]) => k);
+  check('…and B wrote nothing (no stored record or metadata carries tab B\'s session id)', bWrote.length === 0, `B sid ${bSid}; keys with it: ${bWrote.join(',') || 'none'}; keys changed meanwhile (A is live): ${ch.join(',') || 'none'}`);
+  // 2. A makes progress it has not saved yet
+  const aMoney = await A.evaluate(() => { window.__vita.S.money += 777; return Math.round(window.__vita.S.money); });
+  // 3. B takes over through the game's own UI (coordinated, not forced)
+  await clickOpt(Bp, 'Play here instead'); log('tab B: Play here instead (coordinated takeover)');
+  await Bp.waitForFunction(() => { const t = document.querySelector('#panel:not(.hide) h3')?.textContent; return (window.__vita && window.__vita.S && document.getElementById('title').classList.contains('hide')) || /didn't answer|couldn't save/i.test(t || ''); }, null, { timeout: 300000, polling: 1000 });
+  const bt2 = await panelTitle(Bp), bPlay = await playing(Bp);
+  check('tab B: the coordinated takeover succeeds (not "didn\'t answer" / "couldn\'t save") and B is playing', bPlay && !/didn't answer|couldn't save/i.test(bt2 || ''), `playing ${bPlay}, panel ${bt2}`);
+  await Bp.waitForTimeout(2500);
+  const bw2 = await SVmod(Bp); check('tab B is now the writer (not forced: no journal)', bw2.w.role === 'writer' && !bw2.w.journal, JSON.stringify(bw2.w));
+  await A.waitForTimeout(3000); const at = await panelTitle(A), atx = await panelText(A); const aw2 = await SVmod(A);
+  check('tab A yielded with its progress saved: read-only, panel says it was saved first', aw2.ro && aw2.w.lost === 'handed-over' && at === 'This game continued in another window' && /was saved first/.test(atx), `${JSON.stringify(aw2.w)} | ${at}`);
+  const bLoaded = await Bp.evaluate(() => Math.round(window.__vita.S.money));
+  check('tab B loaded the newest acknowledged progress (A\'s unsaved +777 was saved by the hand-over and is what B continues)', bLoaded === aMoney, `B money ${bLoaded}, A's money at hand-over ${aMoney}`);
+  // 4. B saves its own progress
+  const bMoney = await Bp.evaluate(() => { window.__vita.S.money += 5555; return Math.round(window.__vita.S.money); });
+  await pause(Bp); await clickOpt(Bp, 'Save game'); await Bp.waitForTimeout(1500); const afterB = await mainRaw(Bp);
+  check('tab B saved its progress', moneyOfT(afterB) === bMoney && envOfT(afterB) && envOfT(afterB).sid === bSid, JSON.stringify({ money: moneyOfT(afterB), env: envOfT(afterB) }));
+  await clickOpt(Bp, 'Resume').catch(() => {});
+  // 5. A cannot write
+  await A.bringToFront(); await A.waitForTimeout(2000);
+  const res = await A.evaluate(() => { window.__vita.S.money = 1; const ok = window.__vita.Sim.save(); return { ok, code: window.__vita.Sim.lastSaveResult && window.__vita.Sim.lastSaveResult.code }; });
+  check('tab A save is refused (read-only)', !res.ok && res.code === 'read-only', JSON.stringify(res));
+  { const nowMain = await mainRaw(A); const eB = envOfT(afterB), eM = envOfT(nowMain);
+    check('the main save still holds tab B\'s progress (tab B\'s session, same or later revision, tab B\'s money)', nowMain === afterB || (!!eB && !!eM && eM.sid === eB.sid && eM.rev >= eB.rev && moneyOfT(nowMain) === bMoney),
+      JSON.stringify({ identical: nowMain === afterB, afterB: eB, main: eM, money: moneyOfT(nowMain), bMoney })); }
+  await A.close({ runBeforeUnload: true }); await Bp.close({ runBeforeUnload: true }); await new Promise(r => setTimeout(r, 1500));
+  const C = await openTitle(ctx, errs); await continueGame(C); const cm = await C.evaluate(() => Math.round(window.__vita.S.money));
+  check('closing both tabs (pagehide saves) lost nothing; a new tab Continue loads tab B\'s progress, never A\'s 1', cm === bMoney, `${cm} vs ${bMoney}`);
+  const pe = errs.filter(e => e.startsWith('PAGEERR')); check('no page errors', !pe.length, pe.slice(0, 2).join(' | ').slice(0, 300)); await ctx.close(); };
+
+// the pre-R1 step (reference only; not in STEPS: under R1 tab B cannot Continue without a takeover)
+S.twotabsPreR1 = async () => { const errs = []; const ctx = await newCtx(); const A = await openTitle(ctx, errs); await newGame(A); log('tab A: new game');
   await pause(A); await clickOpt(A, 'Save game'); await A.waitForTimeout(800); await clickOpt(A, 'Resume');
   const Bp = await openTitle(ctx, errs); await continueGame(Bp); log('tab B: Continue');
   const bMoney = await Bp.evaluate(() => { window.__vita.S.money += 5555; return Math.round(window.__vita.S.money); });

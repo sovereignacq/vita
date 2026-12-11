@@ -13,6 +13,15 @@
 // After R1 the expected outcome is different: B is a read-only secondary (its save is refused with 'read-only', so nothing
 // acknowledged is lost), and in mode QA_MODE=forced B takes ownership by a forced takeover first; then B's acknowledged commit
 // must survive somewhere (journal), whatever the busy old writer does.
+// Test-script change (R1 run, qa-engineer, reported): under R1 tab B cannot Continue at all while A owns the writer lock (the
+// game shows "VITA is open in another window"), so the old flow (B Continue, then save) timed out as a harness failure.
+//   plain:  B's Continue must show that panel; B then tries the game's own Sim.save over the state it can read (Sim.load,
+//           read-only) and must be refused with code 'read-only', writing no record carrying its session id; B then asks a
+//           coordinated takeover (__vita.takeover()), which A cannot answer while busy (expected: refused, B stays read-only).
+//           A refused save of B is therefore "never acknowledged", and the verdict additionally requires the refusal code
+//           to be 'read-only' (any other outcome for B = R1 CHECK FAILED, exit 1).
+//   forced: B steals (__vita.takeover({ force: true })) BEFORE Continue, then Continue loads the newest commit and B saves.
+// The loss verdict (every acknowledged commit of either tab survives in some record) is unchanged.
 // Exit 1 = REPRODUCED (defect present), 0 = NOT REPRODUCED, 2 = harness failure / NOT RUN (never a pass).
 // Run: VITA_ROOT=<copy> VITA_THREE_DIR=<three>/ node tests/audit41r/browser_p0_02_overlap.cjs
 const boot = require('../boot.cjs');
@@ -47,19 +56,33 @@ const envOf = t => { const m = /^\{"rev":(\d+),"sid":"([A-Za-z0-9]*)",/.exec(t |
       return { ok, code: r.code, start: s, end, saveAt: Date.now(), main: (localStorage.getItem('vita_save_v2') || '').slice(0, 40) }; }, BUSY_MS);
     let aRun = null; if (EARLY) { await A.evaluate(() => localStorage.removeItem('qa_busy')); aRun = busyRun(); }
     const Bp = await openTitle(ctx, errs);
-    // after R1 the second tab may be asked whether to open read-only or take over; the plain mode just continues
-    await continueGame(Bp); log('tab B: Continue');
-    const procs = await Promise.all([A, Bp].map(p => p.evaluate(() => performance.timeOrigin)));
-    if (MODE === 'forced') { const r = await Bp.evaluate(async () => { const v = window.__vita; if (!v.takeover) return { none: true }; return await v.takeover({ force: true }); });
-      log('tab B forced takeover', JSON.stringify(r)); if (r && r.none) { console.log('NOT RUN — this build has no takeover hook (window.__vita.takeover)'); code = 2; return; } }
+    const SVinfo = p => p.evaluate(async () => { try { const SV = await import(new URL('js/saves.js', location.href).href); return { ...SV.writerInfo(), ro: SV.isReadOnly(), sid: SV.sessionInfo().sid }; } catch (e) { return { none: String(e) }; } });
+    await Bp.waitForFunction(async () => { try { const SV = await import(new URL('js/saves.js', location.href).href); return SV.writerInfo().role !== 'pending'; } catch (e) { return true; } }, null, { timeout: 120000, polling: 1000 });
+    const bInfo0 = await SVinfo(Bp); log('tab B writer state at the title', JSON.stringify(bInfo0));
+    const hasR1 = await Bp.evaluate(() => !!(window.__vita && window.__vita.takeover));
+    let bPlain = null; // plain mode: what B's Continue and takeover did
+    if (MODE === 'forced') { if (!hasR1) { console.log('NOT RUN — this build has no takeover hook (window.__vita.takeover)'); code = 2; return; }
+      const r = await Bp.evaluate(async () => await window.__vita.takeover({ force: true })); log('tab B forced takeover (before Continue)', JSON.stringify(r));
+      await continueGame(Bp); log('tab B: Continue'); }
+    else if (!hasR1) { await continueGame(Bp); log('tab B: Continue (pre-R1 build)'); }
+    else { await Bp.waitForFunction(() => !document.getElementById('bCont').disabled, null, { timeout: 60000 }); await Bp.click('#bCont', { timeout: 180000 }); await Bp.waitForTimeout(4000);
+      const ttl = await Bp.evaluate(() => document.querySelector('#panel:not(.hide) h3')?.textContent || null), playing = await Bp.evaluate(() => document.getElementById('title').classList.contains('hide'));
+      bPlain = { continuePanel: ttl, playing }; log('tab B: Continue ->', JSON.stringify(bPlain));
+      await Bp.evaluate(() => window.__vita.closePanel && window.__vita.closePanel()).catch(() => {}); }
     // 3. A busy, announced first
     if (!EARLY) { await A.evaluate(() => localStorage.removeItem('qa_busy')); aRun = busyRun(); }
     // 4. B saves inside A's busy window
     await Bp.waitForFunction(() => localStorage.getItem('qa_busy') != null, null, { timeout: 120000, polling: 200 });
-    const bRes = await Bp.evaluate(() => { const v = window.__vita; v.S.money += 5555; const want = Math.round(v.S.money); const ok = v.Sim.save(); const r = v.Sim.lastSaveResult || {};
-      return { ok, code: r.code, at: Date.now(), want, main: (localStorage.getItem('vita_save_v2') || '').slice(0, 40) }; });
+    const bRes = bPlain ? await Bp.evaluate(() => { const v = window.__vita; const s = v.Sim.load(); if (!s) return { ok: false, code: 'no-load: ' + v.Sim.lastLoadError, at: Date.now(), want: null };
+        v.Sim.setState(s); s.money += 5555; const want = Math.round(s.money); const ok = v.Sim.save(); const r = v.Sim.lastSaveResult || {};
+        return { ok, code: r.code, at: Date.now(), want, main: (localStorage.getItem('vita_save_v2') || '').slice(0, 40) }; })
+      : await Bp.evaluate(() => { const v = window.__vita; v.S.money += 5555; const want = Math.round(v.S.money); const ok = v.Sim.save(); const r = v.Sim.lastSaveResult || {};
+        return { ok, code: r.code, at: Date.now(), want, main: (localStorage.getItem('vita_save_v2') || '').slice(0, 40) }; });
     log('tab B save', JSON.stringify(bRes));
+    if (bPlain) { bPlain.takeover = await Bp.evaluate(async () => await window.__vita.takeover()); bPlain.after = await SVinfo(Bp); log('tab B coordinated takeover while A is busy', JSON.stringify(bPlain.takeover), JSON.stringify(bPlain.after)); }
     const aRes = await aRun; log('tab A save after its busy task', JSON.stringify(aRes));
+    await A.waitForTimeout(8000); const aInfo = await SVinfo(A), bInfo = await SVinfo(Bp); log('writer state 8 s after A\'s busy task: A', JSON.stringify(aInfo), 'B', JSON.stringify(bInfo));
+    if (bPlain && aInfo.role !== 'writer' && bInfo.role !== 'writer') log('!! FINDING: no window is the writer now (A yielded after its busy task although B had given up asking; B stays read-only)');
     const overlap = bRes.at > aRes.start && bRes.at < aRes.end; log('B saved inside A\'s busy window: ' + overlap);
     // B's explicit save need not fall inside A's window: in QA_ORDER=early, B's autosaves do. The verdict below is about acknowledged
     // commits, whatever their order: each tab's last acknowledged commit must survive in some stored record.
@@ -74,11 +97,15 @@ const envOf = t => { const m = /^\{"rev":(\d+),"sid":"([A-Za-z0-9]*)",/.exec(t |
     log(`main: money=${main && main.money}; tab B's money ${bRes.want} survives in: ${scan.survives.join(', ') || 'NOWHERE'}`);
     const aKept = scan.out.filter(x => x.money === 1).map(x => x.k); log(`tab A's acknowledged money 1 survives in: ${aKept.join(', ') || 'NOWHERE'}`);
     const lostA = aRes.ok && aKept.length === 0;
+    if (bPlain) { const bSidRecs = scan.out.filter(x => bInfo0.sid && x.head.includes('"sid":"' + bInfo0.sid + '"')).map(x => x.k);
+      const r1ok = bPlain.continuePanel === 'VITA is open in another window' && !bPlain.playing && !bRes.ok && bRes.code === 'read-only' && bSidRecs.length === 0;
+      log(`R1 plain-mode check (B read-only: Continue panel, save refused 'read-only', no record with B's session): ${r1ok ? 'PASS' : 'FAIL'} ` + JSON.stringify({ panel: bPlain.continuePanel, playing: bPlain.playing, save: { ok: bRes.ok, code: bRes.code }, recordsWithBsid: bSidRecs, takeover: bPlain.takeover }));
+      if (!r1ok) { console.log('R1 CHECK FAILED — in plain mode the second window was not a refused read-only secondary (see the line above); P0-02 verdict below is still printed'); code = 1; } }
     const lost = bRes.ok && scan.survives.length === 0;
     if (lostA && !lost) { console.log(`REPRODUCED — tab A's acknowledged save (${aRes.code}, made from a stale view: it saw ${aRes.main}) survives in no stored record; tab B ${bRes.ok ? 'overwrote it without a conflict' : 'did not save'}`); code = 1; return; }
     if (errs.length) log('page errors: ' + errs.slice(0, 3).join(' | '));
     if (lost && aRes.ok) { console.log(`REPRODUCED — both tabs reported a successful save (A ${aRes.code}, B ${bRes.code}); tab B's acknowledged progress survives in no stored record`); code = 1; }
     else if (lost) { console.log(`REPRODUCED — tab B's acknowledged save (${bRes.code}) survives in no stored record (A: ${JSON.stringify({ ok: aRes.ok, code: aRes.code })})`); code = 1; }
-    else console.log(`NOT REPRODUCED — B: ${JSON.stringify({ ok: bRes.ok, code: bRes.code })}, A: ${JSON.stringify({ ok: aRes.ok, code: aRes.code })}; B's progress ${bRes.ok ? 'kept in ' + scan.survives.join(', ') : 'was never acknowledged'}`);
+    else { console.log(`NOT REPRODUCED — B: ${JSON.stringify({ ok: bRes.ok, code: bRes.code })}, A: ${JSON.stringify({ ok: aRes.ok, code: aRes.code })}; B's progress ${bRes.ok ? 'kept in ' + scan.survives.join(', ') : 'was never acknowledged'}`); if (code !== 1) code = 0; }
   } catch (e) { console.log('NOT RUN — harness failure: ' + (e && e.stack || e)); code = 2; }
   finally { try { if (b) await b.close(); } catch (e) {} process.exit(code); } })();

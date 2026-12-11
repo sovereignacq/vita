@@ -11,17 +11,40 @@ function build() { reset(); const s = Sim.newState(file({})); Sim.setState(s); S
   F.log = []; return s; }
 const where = () => ['vita_save_v2', 'vita_save_v2_prev', ...[...store.keys()].filter(k => k.startsWith('vita_gen_') || k.startsWith('vita_archive_')).sort()].map(k => k.replace('vita_', '') + '=$' + moneyOf(raw(k))).join(' ');
 
-// ---- A. in play ----
+// ---- A. in play: the game's real order since R1 (game.js chooseLoad: bind = SV.select(x.key, checkSave, x.hash) when the
+// player confirms -> guardedExit('load') -> Sim.save() -> SV.promote(sel)). This is the verdict path.
+// Test-script change (R1, qa-engineer): the pre-R1 order (Sim.save, then promote(key)) is kept below as A0, information only.
 build(); out.push('A setup:  ' + where());
-{ const row = SV.list(Sim.checkSave).find(x => x.key === SV.PREV); out.push(`A Load game row chosen: key=${row.key} label="${row.label}" (money in the row's record now: $${moneyOf(raw(row.key))})`);
+{ const row = SV.list(Sim.checkSave).find(x => x.key === SV.PREV); const chosen = raw(row.key);
+  out.push(`A Load game row chosen: key=${row.key} label="${row.label}" hash=${row.hash} (money in the row's record now: $${moneyOf(chosen)})`);
+  const sel = SV.select(row.key, Sim.checkSave, row.hash); out.push(`A select -> ok=${sel.ok} code=${sel.code} copy=${sel.copy}`);
+  if (!sel.ok) { bad = true; out.push('A => select refused an unchanged row: ' + sel.why); }
   const saved = Sim.save(); // guardedExit('load'): "Your current game is saved first"
   out.push(`A guardedExit save ok=${saved}; after it: ` + where());
-  const r = SV.promote(row.key, Sim.checkSave); out.push(`A promote(${row.key}) -> ok=${r.ok} code=${r.code} archived=${r.archived}`);
+  const r = sel.ok ? SV.promote(sel, Sim.checkSave) : { ok: false, code: 'not-selected' }; out.push(`A promote(sel) -> ok=${r.ok} code=${r.code} archived=${r.archived}`);
+  const landed = raw(SV.MAIN); const same = SV.bare(landed) === SV.bare(chosen);
+  out.push(`A MAIN now holds the selected bytes (modulo the rev/sid/ep envelope): ${same}`);
+  if (r.ok && !same) { bad = true; out.push('A => promote reported success but MAIN does not hold the selected bytes.'); }
+  if (!r.ok) { bad = true; out.push('A => the load of the chosen backup failed: ' + r.code + ' ' + r.why); }
   const s = Sim.load(); // reload with vita_auto -> Continue
   out.push(`A after reload + Continue: loaded $${s && s.money} (key ${Sim.lastLoadResult.key}); stores: ` + where());
   const h = holders(200); out.push(`A records holding $200 anywhere in storage: ${h.length ? h.join(',') : 'NONE'}`);
   if (r.ok && s && s.money !== 200) { bad = true; out.push('A => the player chose the $200 backup, the call reported success, and $' + s.money + ' was loaded.'); }
-  if (!h.length) { bad = true; out.push('A => the $200 revision no longer exists in any key (rolling generations included).'); } }
+  if (!h.length) { bad = true; out.push('A => the $200 revision no longer exists in any key (rolling generations included).'); }
+  const h3 = holders(300); out.push(`A records holding $300 (the game saved before the load) anywhere: ${h3.length ? h3.join(',') : 'NONE'}`);
+  if (!h3.length) { bad = true; out.push('A => the $300 progress saved by the pre-load save was lost.'); }
+  const sels = [...store.keys()].filter(k => k.startsWith(SV.SEL)); out.push(`A selection copies left after the load: ${sels.join(',') || 'none'}`); }
+
+// ---- A0. in play, pre-R1 order (Sim.save, then promote(key)): INFORMATION ONLY, not part of the verdict ----
+build(); out.push('A0 (info) setup:  ' + where());
+{ const row = SV.list(Sim.checkSave).find(x => x.key === SV.PREV); out.push(`A0 Load game row chosen: key=${row.key} label="${row.label}" (money in the row's record now: $${moneyOf(raw(row.key))})`);
+  const saved = Sim.save();
+  out.push(`A0 guardedExit save ok=${saved}; after it: ` + where());
+  const r = SV.promote(row.key, Sim.checkSave); out.push(`A0 promote(${row.key}) -> ok=${r.ok} code=${r.code} archived=${r.archived}`);
+  const s = Sim.load();
+  out.push(`A0 after reload + Continue: loaded $${s && s.money} (key ${Sim.lastLoadResult.key}); stores: ` + where());
+  const h = holders(200); out.push(`A0 records holding $200 anywhere in storage: ${h.length ? h.join(',') : 'NONE'}`);
+  out.push(`A0 (info) the old order ${r.ok && s && s.money !== 200 ? 'still loads $' + (s && s.money) + ' for a $200 row (expected: the binding lives in select, which this order skips)' : 'loaded $' + (s && s.money)}`); }
 
 // ---- B1. title screen (a new page session), the main write is refused (SecurityError) during promote ----
 build(); { const T = await fresh(); out.push('B1 setup: ' + where());
