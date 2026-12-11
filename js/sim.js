@@ -168,6 +168,9 @@ export const jobDef = j => JOBS.find(x => x.id === j.id);
 export function wageOf(j) { return Math.round(jobDef(j).wage * (1 + j.level * .18) * 100) / 100; }
 export function isWorkday(j, d = dayIndex()) { return !j.off.includes((d + DAY0 + 4) % 7); }
 export function shiftWindow(j) { const h = hourOf(); return isWorkday(j) && h >= j.start - .75 && h <= j.start + 1; }
+// the end of a worked shift as the game settles it (moved from game.js doShift in Phase 4.1R R0, unchanged): pay and
+// attendance, then every fifth attended shift forgives one strike
+export function settleShift(j, played, score) { completeShift(j, played, score); j.misses = Math.max(0, j.misses - (j.att % 5 === 0 ? 1 : 0)); }
 export function completeShift(j, played, score = 0, tipsExtra = 0) {
   const def = jobDef(j); const pay_ = Math.round(wageOf(j) * def.hours); earn(pay_, `${def.ladder[j.level]} shift (${def.hours}h × ${fmtMoney(wageOf(j))})`);
   if (def.tips) { const tip = Math.round(20 + Math.random() * 40 + score * 60 + tipsExtra); earn(tip, 'Tips'); }
