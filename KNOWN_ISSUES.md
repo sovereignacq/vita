@@ -102,6 +102,7 @@ Detailed root-cause write-ups: Phase 1 → `VITA_PROTOTYPE_AUDIT.md` §1, Phase 
 | VITA-BUG-0162 | P3 | `storyProgression` gives a retired 77-year-old the job 'staff' while the role stays 'retired' | Source-confirmed by simulation-engineer (4.1R) | Same mutation API |
 | VITA-BUG-0163 | P3 | `doShift` lateness line `j.misses = Math.max(0, j.misses)` has no effect | Source-confirmed by simulation-engineer (4.1R); `js/game.js` ~1141 | Decide the intended lateness rule |
 | VITA-BUG-0164 | P3 | Dating pairs ignore kinship, so siblings placed for the player could be paired | Source reading only (simulation-engineer), not reproduced | Exclude kin in pairing |
+| VITA-BUG-0165 | P1 | `Sim.save()` runs inside `advance()` (every second game hour), so a time skip commits a torn snapshot: the clock, needs and hourly ticks are advanced while the life tier (`lifeSkip`) is not; a reload repeats or loses part of the skip | systems-architect (4.1R), source-confirmed: `js/game.js` 700; consistent with `tests/audit41r/sim_p1_02.mjs` (stale `S.life.lastT` in the mid-skip autosave) | Save only at commit points between events (DEC-008 proposal) |
 
 ## Open findings of December 10, 2026: details
 
