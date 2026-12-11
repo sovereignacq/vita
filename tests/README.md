@@ -46,3 +46,10 @@ Each phase has a time limit, and progress lines are timestamped.
 - `VITA_OLD_ROOT=/path/to/an/older/checkout` sets the build that makes the old save (default: the dev worktree of `a2bd213`). `VITA_TAG=name` names the results file `tests/startup-results-<name>.json`.
 - Movement is checked against idle drift, because software GL runs at about 1 fps and each frame's step is clamped. The live state is compared with the save while the clock runs, so the clock may only move forward and trained stats may drift by < 0.05; every other field must match exactly.
 - Don't run two browser suites at once on a small machine: the gameplay scenarios have timing windows that a shared CPU can miss.
+
+## Mandatory Node runner (Phase 4.1R R0)
+`node tests/run_all.mjs [--json out.json] [--seed N] [--logs dir]` runs every Node regression suite (must pass; a missing
+suite counts as NOT RUN = failure) and, separately, the `tests/audit41r` reproductions of open bugs as **expected failures**
+(REPRODUCED = open, as expected; NOT REPRODUCED = needs review). Browser suites are listed, not run. Exit 1 when any
+regression suite fails, times out or is NOT RUN. `tests/seed.mjs` is preloaded into every process to seed `Math.random`
+(`VITA_SEED`, default 1). Real-save fixtures live in `tests/fixtures/` (see its README).
